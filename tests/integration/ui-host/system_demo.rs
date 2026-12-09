@@ -1,0 +1,223 @@
+extern crate alloc;
+
+#[allow(dead_code)]
+#[rustfmt::skip]
+#[path = "../../../rust/builder/src/s31/module/abi.rs"]
+mod abi;
+#[rustfmt::skip]
+#[path = "../../../rust/builder/src/s31/module/number.rs"]
+mod number;
+#[allow(dead_code, unused_imports)]
+#[rustfmt::skip]
+#[path = "../../../rust/builder/src/s31/module/sdk.rs"]
+mod sdk;
+
+#[allow(unused_parens, unused_variables, unused_imports, while_true)]
+mod app {
+    include!(concat!(env!("OUT_DIR"), "/system_demo.rs"));
+}
+
+use embedts_ui_rslvgl::{Adapter, wire as view_wire};
+use rs_lvgl_sys as lv;
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    future::{Future, poll_fn},
+    pin::pin,
+    ptr::{self, NonNull},
+    task::{Context, Poll, Waker},
+};
+
+struct Host {
+    adapter: RefCell<Adapter>,
+    root: NonNull<lv::lv_obj_t>,
+    store: RefCell<Option<String>>,
+    taps: Cell<u32>,
+    elapsed: Cell<u64>,
+    messages: RefCell<Vec<String>>,
+    fail_operation: Cell<Option<&'static str>>,
+}
+
+impl sdk::Host for Host {
+    fn print(&self, text: &str) {
+        self.messages.borrow_mut().push(text.to_owned());
+    }
+    fn now_ms(&self) -> u64 {
+        self.elapsed.get()
+    }
+    fn open(&self) -> sdk::Result<sdk::Info> {
+        unreachable!()
+    }
+    fn close(&self) {
+        unreachable!()
+    }
+    fn begin(&self, _: u32) -> sdk::Result<()> {
+        unreachable!()
+    }
+    fn draw(&self, _: abi::Draw) -> sdk::Result<()> {
+        unreachable!()
+    }
+    fn text(&self, _: i32, _: i32, _: &str, _: i32, _: u32) -> sdk::Result<()> {
+        unreachable!()
+    }
+    async fn present(&self) -> sdk::Result<bool> {
+        unreachable!()
+    }
+    async fn sleep(&self, millis: u32) -> sdk::Result<()> {
+        self.elapsed.set(self.elapsed.get() + u64::from(millis));
+        let mut first = true;
+        poll_fn(|_| {
+            if std::mem::take(&mut first) {
+                Poll::Pending
+            } else {
+                Poll::Ready(Ok(()))
+            }
+        })
+        .await
+    }
+    async fn request_json(&self, operation: &str, args: &str) -> sdk::Result<Value> {
+        if self.fail_operation.get() == Some(operation) {
+            return Err(format!("injected {operation} failure").into());
+        }
+        let args: Value = serde_json::from_str(args).unwrap();
+        assert_eq!(args[0], "launches.txt");
+        Ok(match operation {
+            "storage.exists" => json!(self.store.borrow().is_some()),
+            "storage.read_text" => json!(self.store.borrow().as_deref().unwrap()),
+            "storage.write_text" => {
+                self.store
+                    .replace(Some(args[1].as_str().unwrap().to_owned()));
+                Value::Null
+            }
+            _ => unreachable!("{operation}"),
+        })
+    }
+
+    async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
+        if request == [view_wire::POLL_ACTIONS] && self.taps.get() > 0 {
+            // SAFETY: run on the LVGL owner thread after mounting the demo's three widgets.
+            unsafe {
+                let screen = lv::lv_obj_get_child(self.root.as_ptr(), 0);
+                let button = lv::lv_obj_get_child(screen, 2);
+                assert!(!button.is_null());
+                lv::lv_obj_send_event(
+                    button,
+                    lv::lv_event_code_t_LV_EVENT_CLICKED,
+                    ptr::null_mut(),
+                );
+            }
+            self.taps.set(self.taps.get() - 1);
+        }
+        Ok(self.adapter.borrow_mut().request(request)?)
+    }
+}
+
+fn ready<F: Future>(future: F) -> F::Output {
+    let Poll::Ready(result) = pin!(future).poll(&mut Context::from_waker(Waker::noop())) else {
+        panic!("expected an immediate result from the test host");
+    };
+    result
+}
+
+fn children(host: &Host) -> u32 {
+    // SAFETY: the test display and its active screen outlive the host.
+    unsafe { lv::lv_obj_get_child_count(host.root.as_ptr()) }
+}
+
+fn check_mount_rollback(context: &sdk::Context<'_, Host>) {
+    let host = context.host;
+    let node = |key: &str, text: &str| {
+        sdk::view::Node::new(key.into(), text.into(), [0., 0., 80., 32.], None).unwrap()
+    };
+    let mount = |text| {
+        ready(sdk::view::mount(
+            context,
+            sdk::Array::from_vec(vec![node("first", "Test"), node("second", text)]),
+        ))
+    };
+    let error = mount("invalid\0text").err().expect("mount must fail");
+    assert_eq!(error, "UI text contains a NUL");
+    assert_eq!(children(host), 0);
+    assert!(mount("valid").is_ok());
+    assert_eq!(children(host), 1);
+    let error = mount("duplicate").err().expect("duplicate mount must fail");
+    assert_eq!(error, "a view is already mounted");
+    assert_eq!(children(host), 1);
+    host.adapter.borrow_mut().release();
+}
+
+fn check_launch(context: &sdk::Context<'_, Host>, count: &str) {
+    let host = context.host;
+    host.taps.set(2);
+    host.messages.borrow_mut().clear();
+    {
+        let mut app = pin!(app::main(context));
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..3 {
+            assert!(app.as_mut().poll(&mut cx).is_pending());
+        }
+    }
+    assert_eq!(host.store.borrow().as_deref(), Some(count));
+    let messages = host.messages.borrow();
+    assert_eq!(messages.len(), 3);
+    assert!(messages[0].starts_with(&format!("system-demo ready launches={count} ")));
+    assert!(messages[1].starts_with("system-demo refresh=1 "));
+    assert!(messages[2].starts_with("system-demo refresh=2 "));
+    // SAFETY: the generated app mounted its status label on this thread.
+    unsafe {
+        let screen = lv::lv_obj_get_child(host.root.as_ptr(), 0);
+        let status = lv::lv_obj_get_child(screen, 1);
+        assert!(!status.is_null());
+        let text = CStr::from_ptr(lv::lv_label_get_text(status))
+            .to_str()
+            .unwrap();
+        assert!(text.starts_with(&format!("启动 {count} 次 · 刷新 2 次")));
+    }
+    host.adapter.borrow_mut().release();
+    assert_eq!(children(host), 0);
+}
+
+#[test]
+fn generated_system_demo_uses_native_views_and_storage() {
+    // The test owns LVGL and its display on this thread.
+    let display = unsafe {
+        lv::lv_init();
+        lv::lv_display_create(480, 480)
+    };
+    assert!(!display.is_null());
+    let root = NonNull::new(unsafe { lv::lv_display_get_screen_active(display) }).unwrap();
+    {
+        let host = Host {
+            adapter: RefCell::new(unsafe { Adapter::new(root) }),
+            root,
+            store: RefCell::new(None),
+            taps: Cell::new(0),
+            elapsed: Cell::new(1024),
+            messages: RefCell::new(Vec::new()),
+            fail_operation: Cell::new(None),
+        };
+        let context = sdk::Context {
+            args: &Value::Null,
+            host: &host,
+        };
+        check_mount_rollback(&context);
+        check_launch(&context, "1");
+        check_launch(&context, "2");
+        for invalid in ["null", "bad JSON", "-1", "1.5", "1e999", "9007199254740991"] {
+            host.store.replace(Some(invalid.into()));
+            check_launch(&context, "1");
+        }
+        for operation in ["storage.read_text", "storage.write_text"] {
+            host.fail_operation.set(Some(operation));
+            let error = ready(app::main(&context)).unwrap_err();
+            assert_eq!(error.to_string(), format!("injected {operation} failure"));
+            assert_eq!(children(&host), 0);
+            assert_eq!(host.store.borrow().as_deref(), Some("1"));
+        }
+    }
+    unsafe {
+        lv::lv_display_delete(display);
+        lv::lv_deinit();
+    }
+}

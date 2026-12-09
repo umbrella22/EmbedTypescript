@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "embedts-ui-host-tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "system_demo"
+path = "system_demo.rs"
+
+[build-dependencies]
+embedts-builder = { path = "../../../rust/builder" }
+
+[dev-dependencies]
+embedts-ui-rslvgl = { path = "../../../rust/ui-rslvgl" }
+libm = "0.2"
+rs_lvgl_sys = { version = "0.8", default-features = false, features = ["use-vendored-config"] }
+serde_json = "1"

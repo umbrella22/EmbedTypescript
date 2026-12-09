@@ -30,6 +30,9 @@
       "@dango/sdk/ui": [
         "./packages/sdk/src/api/ui.ts"
       ],
+      "@dango/sdk/view": [
+        "./packages/sdk/src/api/view.d.ts"
+      ],
       "@dango/sdk/schema": [
         "./packages/sdk/src/api/schema.ts"
       ],
@@ -49,40 +52,10 @@
         "./packages/sdk/src/api/default-brain.ts"
       ],
       "@dango/sdk/native": [
-        "./packages/sdk/src/api/dango.d.ts"
+        "./packages/sdk/src/api/host.d.ts"
       ],
       "@dango/sdk/game": [
         "./packages/sdk/src/helpers/game.ts"
-      ],
-      "dango:system": [
-        "./packages/sdk/src/api/system.ts"
-      ],
-      "dango:hardware": [
-        "./packages/sdk/src/api/hardware.ts"
-      ],
-      "dango:storage": [
-        "./packages/sdk/src/api/storage.ts"
-      ],
-      "dango:ui": [
-        "./packages/sdk/src/api/ui.ts"
-      ],
-      "dango:schema": [
-        "./packages/sdk/src/api/schema.ts"
-      ],
-      "dango:display": [
-        "./packages/sdk/src/api/display.ts"
-      ],
-      "dango:image": [
-        "./packages/sdk/src/api/image.ts"
-      ],
-      "dango:thread": [
-        "./packages/sdk/src/api/thread.ts"
-      ],
-      "dango:brain": [
-        "./packages/sdk/src/api/brain.ts"
-      ],
-      "dango:default-brain": [
-        "./packages/sdk/src/api/default-brain.ts"
       ]
     }
   },

@@ -25,7 +25,7 @@ rust/target/debug/embedts push artifacts/snake/snake --port PORT --run
 
 `doctor` 和构建命令会在交互终端提示安装缺失的 Rust 目标。在 CI 中可显式传入 `--install-target`。应用源码目录使用 `embedts.workspace.json` 选择 SDK，例如 `{"sdk":"node_modules/@dango/sdk"}`。命令行 `--sdk SDK_DIR` 优先于项目配置。
 
-团子 OS 的 `cargo fw-ts` 选择 S31 原生加载器。同应用 ID 的更新会重新启动当前应用，继续使用 `/data/appdata/<id>`。已有的 S31 ABI 2 `.s31app` 可直接安装，旧 `.etb` 应用须重新编译。
+EmbedTS 0.4.0 与 [dangoOS v0.8.0 的 EmbedTS 固件](https://github.com/umbrella22/dangoOS/releases/tag/v0.8.0) 一起使用。升级到 ABI 3 需更新固件并重新构建 `.etapp`。沿用应用 ID 安装会继续使用 `/data/appdata/<id>`。
 
 ## 使用 pnpm 工作区
 

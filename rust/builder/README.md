@@ -16,7 +16,7 @@ embedts push dist/APP_ID --port PORT --run
 - `build` 输出单个 `.etapp`，编译成功后才替换已有文件。
 - `app` 创建新目录，包含 `APP_ID/launcher.json`、编译入口、应用资源与构建报告。应用 ID 来自清单。
 - `app . --port PORT --run --follow` 构建到临时目录、安装并输出串口日志。应用也可先构建后使用 `push`。
-- S31 是默认目标，可显式指定 `--target s31`。设备还接受 ABI 2 的旧 `.s31app`。
+- S31 是默认目标，可显式指定 `--target s31`。构建、SDK 和设备均使用 ABI 3 `.etapp`。
 
 ### Rust 目标检测
 
@@ -26,7 +26,11 @@ embedts push dist/APP_ID --port PORT --run
 
 入口导出零参数 `main()`，返回 `void`、`number` 或对应的 `Promise`。同文件的类型、数据和函数可用于原生降级。系统、framebuffer、游戏辅助及 JSON 请求支持范围见 [SDK](../../typescript/packages/sdk/README.md) 和[源码示例](../../typescript/examples/README.md)。`check` 会定位未支持的导入与表达式。
 
-`embedts.workspace.json` 的 `sdk` 相对于配置文件解析。`--sdk SDK_DIR` 相对于当前目录解析并覆盖配置。SDK 包声明的 `embedts.s31.abi` 必须匹配构建器。应用报告记录 `.etapp` 摘要、工具链身份和 SDK 版本。
+`embedts.workspace.json` 的 `sdk` 相对于配置文件解析。`--sdk SDK_DIR` 相对于当前目录解析并覆盖配置。SDK 包声明的 `embedts.s31.abi` 必须匹配构建器。编译器按所选包的 `name`、`exports` 和 `embedts.s31.capabilities` 识别原生接口。应用报告记录 `.etapp` 摘要、工具链身份和 SDK 清单。
+
+能力表将 `runtime`、`surface`、`game`、`numeric`、`host`、`storage` 或 `view` 映射到包导出。只需登记 SDK 提供的能力。例如，`"capabilities": {"runtime": "./clock"}` 将 `./clock` 导出的时钟、日志和休眠接口接到运行时。每项能力使用固定的函数契约，SDK 可自行决定包名和导出子路径。`host` 和 `numeric` 使用 `.d.ts`。原生 host 模块的成员必须由所选 SDK 的 `host` 声明提供。
+
+`embedts.s31.capabilities` 是必填对象。`embedts.sources` 可指定包内的源码目录，默认读取 `src`。应用从包导出导入接口，例如 `@dango/sdk/native` 和 `@dango/sdk/system`。迁移旧 SDK 时，在清单中登记现有能力并将应用的 `dango:*` 导入改成对应的包导出。
 
 ### 定宽数值与 Rust 算法
 

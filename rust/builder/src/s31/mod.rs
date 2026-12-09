@@ -7,6 +7,7 @@ mod toolchain;
 #[path = "module/number.rs"]
 mod number;
 
+pub(crate) use image::validate_abi;
 pub(crate) use lower::{lower, Lowered};
 pub use toolchain::TargetInstall;
 
@@ -22,7 +23,7 @@ use std::{
 };
 
 pub const RUST_TARGET: &str = "riscv32imafc-unknown-none-elf";
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 const MODULE_MANIFEST: &str = include_str!("module/Cargo.toml");
 const MODULE_LOCK: &str = include_str!("module/Cargo.lock");
 
@@ -150,6 +151,11 @@ fn link_cached(
         ("src/main.rs", include_str!("module/main.rs")),
         ("src/number.rs", include_str!("module/number.rs")),
         ("src/sdk.rs", include_str!("module/sdk.rs")),
+        ("src/view.rs", include_str!("module/view.rs")),
+        (
+            "src/view_wire.rs",
+            include_str!("../../../ui-rslvgl/src/wire.rs"),
+        ),
         ("src/abi.rs", include_str!("module/abi.rs")),
         ("src/app.rs", rust),
     ] {

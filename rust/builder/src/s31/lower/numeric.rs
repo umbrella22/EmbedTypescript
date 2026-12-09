@@ -1,28 +1,8 @@
-use super::{unparenthesized, Ast, Lower, ValueKind};
+use super::{unparenthesized, Ast, Lower};
 use crate::Result;
-use std::path::Path;
-use tsrs_ast::{self as ast, Kind};
-use tsrs_checker::Type;
-use tsrs_core::P;
+use tsrs_ast::Kind;
 
 impl Lower<'_> {
-    pub(super) fn numeric_kind(&self, ty: P<Type>) -> Option<ValueKind> {
-        let declaration = self.workspace.numeric_declaration.as_deref()?;
-        let symbol = ty.symbol()?;
-        if !symbol.declarations().iter().any(|&node| {
-            ast::get_source_file_of_node(node)
-                .is_some_and(|file| Path::new(file.file_name()) == declaration)
-        }) {
-            return None;
-        }
-        match symbol.name() {
-            "F32" => Some(ValueKind::F32),
-            "U32" => Some(ValueKind::U32),
-            "F32Buffer" => Some(ValueKind::F32Buffer),
-            _ => None,
-        }
-    }
-
     pub(super) fn numeric_constructor(
         &mut self,
         node: Ast,

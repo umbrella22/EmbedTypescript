@@ -1,0 +1,38 @@
+/** A pixel rectangle relative to the native screen. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+declare const actionType: unique symbol;
+declare const mountedType: unique symbol;
+
+export interface ViewNode<Action extends string> {
+  readonly [actionType]: Action;
+}
+export type View<Action extends string> = ViewNode<Action>[];
+export interface MountedView<Action extends string> {
+  readonly [mountedType]: Action;
+}
+
+export function label(key: string, text: string, bounds: Bounds): ViewNode<never>;
+export function button<Action extends string>(
+  key: string,
+  text: string,
+  bounds: Bounds,
+  onClick: Action,
+): ViewNode<Action>;
+
+/** Show a view in the app's foreground screen. The host releases it when the app stops. */
+export function mount<Action extends string>(view: View<Action>): Promise<MountedView<Action>>;
+
+/** Update text and bounds for the same ordered keys, widget types and actions. */
+export function render<Action extends string>(
+  mounted: MountedView<Action>,
+  view: View<NoInfer<Action>>,
+): Promise<void>;
+
+/** Drain native click events in arrival order as application actions. */
+export function pollActions<Action extends string>(mounted: MountedView<Action>): Promise<Action[]>;

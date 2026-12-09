@@ -1,5 +1,4 @@
-/// <reference path="./dango.d.ts" />
-import { call, request, callBytes, callVoid, requestBytes, requestReply, requestVoid } from "dango:host";
+import { call, request, callBytes, callVoid, requestBytes, requestReply, requestVoid } from "./host.js";
 export type Json =
   | null
   | boolean

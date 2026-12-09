@@ -1,5 +1,7 @@
 /target/
 /rust/target/
+/rust/ui-rslvgl/target/
+/tests/integration/ui-host/target/
 /artifacts/
 node_modules/
 dist/

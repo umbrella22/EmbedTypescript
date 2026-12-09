@@ -1,5 +1,5 @@
 //! dangoOS mosaico-push v1 over a USB CDC serial port.
-use crate::{app, Result};
+use crate::{app, s31, Result};
 use serialport::SerialPort;
 use std::{
     fs,
@@ -167,20 +167,20 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
     let entry = manifest["entry"]
         .as_str()
         .ok_or("launcher requires an entry")?;
-    if entry.ends_with(".etb") {
-        return Err("EmbedTS bytecode is retired. Rebuild the TypeScript source as .etapp".into());
+    if !entry.ends_with(".etapp") {
+        return Err("rebuild the TypeScript app as an ABI 3 .etapp".into());
     }
     // The device VFS accepts repeated separators and current-directory components.
     let entry_parts = entry.split('/').filter(|part| !matches!(*part, "" | "."));
-    if entry.starts_with('/')
-        || !files
-            .iter()
-            .any(|file| file.name.split('/').eq(entry_parts.clone()))
-    {
-        return Err(format!(
-            "launcher entry is missing from the package: {entry}"
-        ));
-    }
+    let payload = files
+        .iter()
+        .find(|file| !entry.starts_with('/') && file.name.split('/').eq(entry_parts.clone()))
+        .ok_or_else(|| format!("launcher entry is missing from the package: {entry}"))?;
+    let mut header = [0; 12];
+    fs::File::open(&payload.path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|error| format!("{entry}: {error}"))?;
+    s31::validate_abi(&header)?;
     if run && manifest["visible"].as_bool() == Some(false) {
         return Err("set launcher visible to true to run this app".into());
     }

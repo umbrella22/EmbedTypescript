@@ -25,6 +25,17 @@ jobs:
           cargo fmt --all --check
           cargo test --workspace --locked --offline
           cargo build -p embedts-builder --locked --offline
+      - name: Install libclang for the LVGL host tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libclang-dev
+      - name: Check the LVGL adapter with and without EmbedScope
+        working-directory: rust/ui-rslvgl
+        run: |
+          cargo fetch --locked
+          cargo fmt --all --check
+          cargo test --locked --offline
+          cargo test --locked --offline --features escope
       - name: Restore integration sources
         run: git sparse-checkout disable
       - name: Check real SDK and integration protocols
@@ -32,6 +43,12 @@ jobs:
           EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts
         run: |
           python3 -m unittest discover -s tests/integration -p 'test_*.py'
+      - name: Run the generated system-demo with native LVGL
+        working-directory: tests/integration/ui-host
+        run: |
+          cargo fetch --locked
+          cargo fmt --all --check
+          cargo test --locked --offline
       - run: python3 scripts/build_examples.py artifacts/apps --compiler rust/target/debug/embedts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

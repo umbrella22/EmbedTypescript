@@ -1,4 +1,4 @@
-import { emit } from "dango:host";
+import { emit } from "@dango/sdk/native";
 
 export function main(): number {
   emit(42);

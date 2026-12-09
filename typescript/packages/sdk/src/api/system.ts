@@ -1,5 +1,5 @@
 import { sync, syncVoid } from "./bridge.js";
-import { nowMs, sleep, delayUs } from "dango:host";
+import { nowMs, sleep, delayUs } from "./host.js";
 export { nowMs, sleep, delayUs };
 /** Audio service status; PCM stream playback is not part of this SDK API. */
 export interface AudioStatus {
@@ -74,6 +74,15 @@ export function args(): unknown {
 }
 export function parseJson(text: string): unknown {
   return JSON.parse(text) as unknown;
+}
+/** Read a finite JSON number, or return the caller's fallback. */
+export function parseJsonNumber(text: string, fallback: number): number {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
 }
 export function services(): Services {
   return sync("services");

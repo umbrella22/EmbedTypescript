@@ -43,7 +43,13 @@ impl Lower<'_> {
                 _ => Err(self.error(node, "host values require an explicit decoded result type")),
             };
         }
-        if awaited != (external == Some("sleep")) || json_cast {
+        let asynchronous = matches!(
+            external,
+            Some(
+                "sleep" | "exists" | "readText" | "writeText" | "mount" | "render" | "pollActions"
+            )
+        );
+        if awaited != asynchronous || json_cast {
             return Err(self.error(node, "await requires a supported OS operation"));
         }
         if self.rust_imports.contains_key(&symbol) {
@@ -51,6 +57,27 @@ impl Lower<'_> {
         }
         if let Some(name @ ("f32" | "u32" | "f32Buffer")) = external {
             return self.numeric_constructor(node, name, args);
+        }
+        if let Some("label" | "button") = external {
+            let (key, text, bounds, click) = match args {
+                [key, text, bounds] if external == Some("label") => (key, text, bounds, None),
+                [key, text, bounds, action] if external == Some("button") => {
+                    (key, text, bounds, Some(action))
+                }
+                _ => return Err(self.error(node, "invalid view node arguments")),
+            };
+            let key = self.expression(*key)?;
+            let text = self.expression(*text)?;
+            self.check_view_bounds(*bounds)?;
+            let bounds = self.expression(*bounds)?;
+            let click = match click {
+                Some(action) => format!("Some({})", self.expression(*action)?),
+                None => "None".into(),
+            };
+            return Ok(format!(
+                "{{ let key = {key}; let text = {text}; let bounds = {bounds}; \
+                 sdk::view::Node::new(key, text, [bounds.f_x, bounds.f_y, bounds.f_width, bounds.f_height], {click})? }}"
+            ));
         }
         let array_operation = match (external, args.len()) {
             (Some("at"), 2) => Some("at"),
@@ -77,8 +104,24 @@ impl Lower<'_> {
             Some("open") if arity == 0 => ("sdk.open", "?"),
             Some("nowMs") if arity == 0 => ("sdk.now_ms", ""),
             Some("print") if arity == 1 => ("sdk.print", ""),
+            Some("parseJsonNumber") if arity == 2 => ("sdk::parse_json_number", ""),
             Some("emit") if arity == 1 => ("sdk.emit", "?"),
             Some("sleep") if arity == 1 => ("sdk.sleep", ".await?"),
+            Some("exists") if arity == 1 => ("sdk.storage_exists", ".await?"),
+            Some("readText") if arity == 1 => ("sdk.storage_read_text", ".await?"),
+            Some("writeText") if arity == 2 => ("sdk.storage_write_text", ".await?"),
+            Some("mount" | "pollActions") if arity == 1 => {
+                values.insert(0, "sdk".into());
+                if external == Some("mount") {
+                    ("sdk::view::mount", ".await?")
+                } else {
+                    ("sdk::view::poll_actions", ".await?")
+                }
+            }
+            Some("render") if arity == 2 => {
+                values.insert(0, "sdk".into());
+                ("sdk::view::render", ".await?")
+            }
             Some("boolArg") if arity == 2 => ("sdk.bool_arg", ""),
             Some("colorArg") if arity == 2 => ("sdk.color_arg", ""),
             Some("numberArg") if (2..=4).contains(&arity) => {
@@ -94,6 +137,30 @@ impl Lower<'_> {
             _ => return Err(self.error(node, format!("unsupported call to {}", callee.text()))),
         };
         Ok(format!("{}({}){}", target.0, values.join(", "), target.1))
+    }
+
+    fn check_view_bounds(&mut self, bounds: Ast) -> Result<()> {
+        let ty = self.checker.get_type_at_location(bounds);
+        let properties = self.checker.get_properties_of_type_exported(ty);
+        for name in ["x", "y", "width", "height"] {
+            let field_type = properties
+                .iter()
+                .copied()
+                .find(|field| {
+                    field.name() == name && !field.flags().intersects(SymbolFlags::Optional)
+                })
+                .and_then(|field| {
+                    self.checker
+                        .get_type_of_symbol_at_location(field, Some(bounds))
+                });
+            if field_type.is_none_or(|ty| self.kind(ty) != ValueKind::Number) {
+                return Err(self.error(
+                    bounds,
+                    format!("view bounds require a number field {name:?}"),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn member_call(
@@ -210,7 +277,7 @@ impl Lower<'_> {
 
     fn screen_call(&mut self, node: Ast, target: &str, name: &str, args: &[Ast]) -> Result<String> {
         let (method, arity, suffix) = match name {
-            // ABI 2 always supplies a clear color. Alpha zero leaves the one
+            // The surface ABI supplies a clear color. Alpha zero leaves the one
             // framebuffer's pixels and its damage list unchanged.
             "begin" if args.is_empty() => return Ok(format!("({target}).begin(0.0_f64)?")),
             "begin" => ("begin", 1, "?"),

@@ -21,9 +21,9 @@ pnpm --filter @dango-apps/snake build
 从同一套经过校验的分发取得命令入口包、SDK 包和当前平台的原生清单及二进制。以下命令在新的应用目录执行；路径指向下载文件，平台名按当前主机选择。
 
 ```sh
-npm install --save-dev /downloads/embedts-builder-0.3.0.tgz
-npm install /downloads/dango-sdk-0.3.0.tgz
-npx --no-install embedts-toolchain install /downloads/embedts-0.3.0-darwin-arm64.json
+npm install --save-dev /downloads/embedts-builder-0.4.0.tgz
+npm install /downloads/dango-sdk-0.4.0.tgz
+npx --no-install embedts-toolchain install /downloads/embedts-0.4.0-darwin-arm64.json
 ```
 
 清单与二进制放在同一目录。安装器也接受 JSON 清单的 HTTP(S) URL，读取其同目录的二进制。原生安装检查平台、SHA-256、命令入口版本、真实编译器身份以及项目锁定的S31 目标和原生 ABI。首次安装生成 `embedts-toolchain.json`；该文件可以提交到应用仓库。已有锁文件不被安装操作覆盖。

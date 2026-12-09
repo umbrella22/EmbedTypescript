@@ -10,9 +10,32 @@ pub(crate) struct Workspace {
     pub sdk_files: Vec<PathBuf>,
     pub sdk: Option<Value>,
     pub modules: BTreeMap<String, PathBuf>,
-    pub numeric_declaration: Option<PathBuf>,
+    pub sdk_capabilities: BTreeMap<SdkCapability, String>,
     pub rust_modules: BTreeMap<String, RustModule>,
     _assets: tempfile::TempDir,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SdkCapability {
+    Runtime,
+    Surface,
+    Game,
+    Numeric,
+    Host,
+    Storage,
+    View,
+}
+
+impl SdkCapability {
+    const MANIFEST_KEYS: [(&str, Self); 7] = [
+        ("runtime", Self::Runtime),
+        ("surface", Self::Surface),
+        ("game", Self::Game),
+        ("numeric", Self::Numeric),
+        ("host", Self::Host),
+        ("storage", Self::Storage),
+        ("view", Self::View),
+    ];
 }
 
 #[derive(Clone)]
@@ -116,6 +139,16 @@ fn manifest(directory: &Path) -> Result<Value> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+fn export_specifier(name: &str, subpath: &str) -> Option<String> {
+    if subpath == "." {
+        Some(name.to_owned())
+    } else {
+        subpath
+            .strip_prefix("./")
+            .map(|subpath| format!("{name}/{subpath}"))
+    }
+}
+
 fn exports(
     directory: &Path,
     manifest: &Value,
@@ -126,6 +159,8 @@ fn exports(
         .ok_or("source package requires a name")?;
     if let Some(exports) = manifest["exports"].as_object() {
         for (subpath, target) in exports {
+            let specifier = export_specifier(name, subpath)
+                .ok_or_else(|| format!("invalid TypeScript source export: {name}/{subpath}"))?;
             let file = directory
                 .join(
                     target
@@ -136,23 +171,50 @@ fn exports(
                 .map_err(|e| format!("{name}/{subpath}: {e}"))?;
             if !file.starts_with(directory)
                 || file.extension().is_none_or(|ext| ext != "ts")
-                || !(subpath == "." || subpath.starts_with("./"))
+                || !file.is_file()
             {
                 return Err(format!(
                     "invalid TypeScript source export: {name}/{subpath}"
                 ));
             }
-            let specifier = if subpath == "." {
-                name.to_string()
-            } else {
-                format!("{name}{}", &subpath[1..])
-            };
             if modules.insert(specifier.clone(), file).is_some() {
                 return Err(format!("duplicate workspace export: {specifier}"));
             }
         }
     }
     Ok(())
+}
+
+fn sdk_capabilities(
+    entries: &Value,
+    name: &str,
+    modules: &BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<SdkCapability, String>> {
+    let mut capabilities = BTreeMap::new();
+    for (key, export) in entries
+        .as_object()
+        .ok_or("SDK requires an embedts.s31.capabilities object")?
+    {
+        let &(_, capability) = SdkCapability::MANIFEST_KEYS
+            .iter()
+            .find(|(name, _)| name == key)
+            .ok_or_else(|| format!("unsupported SDK S31 capability {key:?}"))?;
+        let (specifier, file) = export
+            .as_str()
+            .and_then(|export| export_specifier(name, export))
+            .and_then(|specifier| modules.get_key_value(&specifier))
+            .ok_or_else(|| format!("SDK S31 capability {key:?} must name a package export"))?;
+        if matches!(capability, SdkCapability::Host | SdkCapability::Numeric)
+            && !file.to_string_lossy().ends_with(".d.ts")
+        {
+            return Err(format!(
+                "SDK intrinsic types require a .d.ts export: {}",
+                file.display()
+            ));
+        }
+        capabilities.insert(capability, specifier.clone());
+    }
+    Ok(capabilities)
 }
 
 fn sdk_source_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -219,15 +281,16 @@ impl Workspace {
         let mut modules = BTreeMap::new();
         let mut sdk = None;
         let mut sdk_files = Vec::new();
-        let mut numeric_declaration = None;
+        let mut capabilities = BTreeMap::new();
         if let Some(path) = sdk_path {
             let directory = path
                 .canonicalize()
                 .map_err(|e| format!("SDK {}: {e}", path.display()))?;
             let package = manifest(&directory)?;
-            if package["name"] != "@dango/sdk" {
-                return Err("selected SDK must be the @dango/sdk source package".into());
-            }
+            let name = package["name"]
+                .as_str()
+                .filter(|name| !name.is_empty() && !name.contains(':'))
+                .ok_or("SDK requires a package name")?;
             let version = package["version"]
                 .as_str()
                 .filter(|v| !v.is_empty())
@@ -238,48 +301,39 @@ impl Workspace {
                     ABI_VERSION
                 ));
             }
-            let api_directory = directory
-                .join("src/api")
-                .canonicalize()
-                .map_err(|e| format!("SDK src/api: {e}"))?;
-            if !api_directory.starts_with(&directory) {
-                return Err("SDK API directory must stay inside the selected SDK".into());
-            }
             exports(&directory, &package, &mut modules)?;
-            numeric_declaration = modules.get("@dango/sdk/numeric").cloned();
-            let native_file = modules
-                .get("@dango/sdk/native")
-                .ok_or("SDK requires a ./native declaration export")?
-                .clone();
-            if !native_file.starts_with(&api_directory)
-                || !native_file.to_string_lossy().ends_with(".d.ts")
-            {
-                return Err("SDK ./native must export a declaration inside src/api".into());
-            }
+            let entries = &package["embedts"]["s31"]["capabilities"];
+            capabilities = sdk_capabilities(entries, name, &modules)?;
             // SDK source is compiled, including private relative modules in
             // node_modules that tsrs otherwise classifies as external libraries.
             // Every SDK source file must be a depth-zero compilation input.
             sdk_files.extend(modules.values().cloned());
-            sdk_source_files(&directory.join("src"), &mut sdk_files)?;
+            let sources = package["embedts"].get("sources");
+            let source = directory.join(match sources {
+                Some(path) => path
+                    .as_str()
+                    .ok_or("SDK sources must be a directory path")?,
+                None => "src",
+            });
+            if sources.is_some() || source.is_dir() {
+                let source = source
+                    .canonicalize()
+                    .map_err(|e| format!("SDK source directory {}: {e}", source.display()))?;
+                if !source.starts_with(&directory) {
+                    return Err("SDK source directory must stay inside the selected SDK".into());
+                }
+                sdk_source_files(&source, &mut sdk_files)?;
+            }
+            if sdk_files.iter().any(|file| !file.starts_with(&directory)) {
+                return Err("SDK source files must stay inside the selected SDK".into());
+            }
             sdk_files.sort();
             sdk_files.dedup();
-            for name in [
-                "system",
-                "hardware",
-                "storage",
-                "ui",
-                "schema",
-                "display",
-                "image",
-                "thread",
-                "brain",
-                "default-brain",
-            ] {
-                if let Some(file) = modules.get(&format!("@dango/sdk/{name}")).cloned() {
-                    modules.insert(format!("dango:{name}"), file);
-                }
-            }
-            sdk = Some(json!({"name":"@dango/sdk", "version":version, "s31":{"abi":ABI_VERSION}}));
+            sdk = Some(json!({
+                "name": name,
+                "version": version,
+                "s31": {"abi": ABI_VERSION, "capabilities": entries}
+            }));
         }
         if let Some(packages) = config.get("packages") {
             for package in packages
@@ -336,7 +390,7 @@ impl Workspace {
             sdk_files,
             sdk,
             modules,
-            numeric_declaration,
+            sdk_capabilities: capabilities,
             rust_modules,
             _assets: assets,
         })

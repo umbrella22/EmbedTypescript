@@ -10,7 +10,10 @@ fn sdk(root: &Path, abi: u32) -> BuildOptions {
     fs::write(
         directory.join("package.json"),
         json!({
-            "name":"@dango/sdk", "version":"1.2.3", "embedts":{"s31":{"abi":abi}},
+            "name":"@dango/sdk", "version":"1.2.3",
+            "embedts":{"s31":{"abi":abi,"capabilities":{
+                "runtime":"./system", "host":"./native", "game":"./game"
+            }}},
             "exports":{
                 "./system":"./src/api/system.ts",
                 "./native":"./src/api/native.d.ts",
@@ -22,7 +25,7 @@ fn sdk(root: &Path, abi: u32) -> BuildOptions {
     .unwrap();
     fs::write(
         directory.join("src/api/native.d.ts"),
-        "declare module 'dango:host' {export function emit(value:number):void;}",
+        "export function emit(value:number):void;",
     )
     .unwrap();
     fs::write(
@@ -100,6 +103,101 @@ fn explicit_sdk_overrides_project_and_is_read_on_every_check() {
 }
 
 #[test]
+fn capabilities_select_imports_from_a_renamed_sdk_and_arbitrary_exports() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("sdk");
+    fs::create_dir_all(directory.join("contracts")).unwrap();
+    let package = directory.join("package.json");
+    let mut manifest = json!({
+            "name":"@acme/embedded", "version":"0.1.0",
+            "exports":{
+                "./clock":"./contracts/core.d.ts",
+                "./numbers":"./contracts/scalars.d.ts",
+                "./native":"./contracts/host.d.ts",
+                "./unrelated":"./contracts/other.d.ts"
+            },
+            "embedts":{
+                "sources":"contracts",
+                "s31":{"abi":S31_ABI,"capabilities":{
+                    "runtime":"./clock","numeric":"./numbers","host":"./native"
+                }}
+            }
+    });
+    fs::write(&package, manifest.to_string()).unwrap();
+    fs::write(
+        directory.join("contracts/core.d.ts"),
+        "export function nowMs(): number;",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("contracts/other.d.ts"),
+        "export function nowMs(): number;",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("contracts/host.d.ts"),
+        "export function emit(value: number): void;",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("contracts/scalars.d.ts"),
+        "export { f32, type Float as F32 } from './scalar-types.js';",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("contracts/scalar-types.d.ts"),
+        "declare const brand: unique symbol; \
+         export interface Float { readonly [brand]: 'f32'; } \
+         export function f32(value: number): Float; \
+         export namespace f32 { function toNumber(value: Float): number; }",
+    )
+    .unwrap();
+    let entry = root.path().join("main.ts");
+    let source = r#"
+        import { nowMs } from "@acme/embedded/clock";
+        import { emit } from "@acme/embedded/native";
+        import { f32, type F32 } from "@acme/embedded/numbers";
+        function seconds(value: F32): F32 { return value; }
+        export function main(): number {
+            const value = f32.toNumber(seconds(f32(nowMs())));
+            emit(value);
+            return value;
+        }
+    "#;
+    fs::write(&entry, source).unwrap();
+    let options = BuildOptions {
+        sdk: Some(directory),
+        ..Default::default()
+    };
+    let generated = check_with_options(&entry, &options).unwrap();
+    assert!(generated.contains("sdk.now_ms()"));
+    assert!(generated.contains("sdk.emit("));
+    assert!(generated.contains("sdk::Result<f32>"));
+
+    fs::write(
+        &entry,
+        source.replace("@acme/embedded/clock", "@acme/embedded/unrelated"),
+    )
+    .unwrap();
+    let error = check_with_options(&entry, &options).unwrap_err();
+    assert!(
+        error.contains("unsupported SDK import \"nowMs\""),
+        "{error}"
+    );
+
+    fs::write(&entry, source).unwrap();
+    manifest["embedts"]["s31"] = json!({"abi":S31_ABI});
+    fs::write(&package, manifest.to_string()).unwrap();
+    let error = check_with_options(&entry, &options).unwrap_err();
+    assert!(error.contains("embedts.s31.capabilities"), "{error}");
+
+    manifest["embedts"]["s31"]["capabilities"] = json!({"runtime":"./absent"});
+    fs::write(&package, manifest.to_string()).unwrap();
+    let error = check_with_options(&entry, &options).unwrap_err();
+    assert!(error.contains("must name a package export"), "{error}");
+}
+
+#[test]
 fn workspace_sdk_can_reference_an_external_dependency() {
     let root = tempfile::tempdir().unwrap();
     sdk(root.path(), S31_ABI);
@@ -113,10 +211,76 @@ fn workspace_sdk_can_reference_an_external_dependency() {
     let entry = project.join("main.ts");
     fs::write(
         &entry,
-        "import {nowMs} from 'dango:system';export function main():number{return nowMs();}",
+        "import {nowMs} from '@dango/sdk/system';export function main():number{return nowMs();}",
     )
     .unwrap();
     assert!(check(entry).unwrap().contains("sdk.now_ms()"));
+}
+
+#[test]
+fn view_unions_share_one_native_type_and_bounds_are_checked_during_lowering() {
+    let root = tempfile::tempdir().unwrap();
+    let options = sdk(root.path(), S31_ABI);
+    let sdk = options.sdk.as_ref().unwrap();
+    let package = sdk.join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&package).unwrap()).unwrap();
+    manifest["exports"]["./ui"] = json!("./src/api/view.d.ts");
+    manifest["embedts"]["s31"]["capabilities"]["view"] = json!("./ui");
+    fs::write(package, manifest.to_string()).unwrap();
+    fs::write(sdk.join("src/api/view.d.ts"), "export * from './nodes.js';").unwrap();
+    let declarations = sdk.join("src/api/nodes.d.ts");
+    let contract = r#"
+        export interface Bounds { x: number; y: number; width: number; height: number; }
+        export interface ViewNode<A extends string> { readonly action: A; }
+        export interface MountedView<A extends string> { readonly click: A; }
+        export function button<A extends string>(key: string, text: string, bounds: Bounds, action: A): ViewNode<A>;
+        export function mount<A extends string>(nodes: ViewNode<A>[]): Promise<MountedView<A>>;
+        export function pollActions<A extends string>(view: MountedView<A>): Promise<A[]>;
+    "#;
+    fs::write(&declarations, contract).unwrap();
+    let entry = root.path().join("main.ts");
+    let source = r#"
+        import { button, mount, pollActions, type MountedView } from "@dango/sdk/ui";
+        const bounds = { x: 0, y: 0, width: 100, height: 30 };
+        function nodes() {
+            return [button("a", "A", bounds, "a"), button("b", "B", bounds, "b")];
+        }
+        function choice(a: boolean) {
+            return a ? button("a", "A", bounds, "a") : button("b", "B", bounds, "b");
+        }
+        function same(view: MountedView<"a"> | MountedView<"b">) { return view; }
+        export async function main(): Promise<number> {
+            const options = nodes();
+            const one = choice(options.length > 1);
+            options.push(one);
+            const view = await mount([button("other", "A", bounds, "a")]);
+            const actions = await pollActions(same(view));
+            return actions.length;
+        }
+    "#;
+    fs::write(&entry, source).unwrap();
+    let lowered = check_with_options(&entry, &options).unwrap();
+    assert!(lowered.contains("sdk::Result<sdk::Array<sdk::view::Node>>"));
+    assert!(lowered.contains("sdk::Result<sdk::view::Node>"));
+    assert!(lowered.contains("sdk::Result<sdk::view::Mounted>"));
+
+    for (declaration, argument) in [
+        ("span: number", "span: 100"),
+        ("width: string", "width: \"100\""),
+    ] {
+        fs::write(
+            &declarations,
+            contract.replace("width: number", declaration),
+        )
+        .unwrap();
+        fs::write(&entry, source.replace("width: 100", argument)).unwrap();
+        let error = check_with_options(&entry, &options).unwrap_err();
+        assert!(
+            error.contains("view bounds require a number field \"width\""),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -180,7 +344,7 @@ fn workspace_rust_requires_explicit_root_for_a_sibling_crate() {
 #[test]
 fn incompatible_sdk_fails_before_replacing_a_package() {
     let root = tempfile::tempdir().unwrap();
-    let options = sdk(root.path(), S31_ABI + 1);
+    let options = sdk(root.path(), 2);
     let entry = root.path().join("main.ts");
     let output = root.path().join("main.etapp");
     fs::write(&entry, "export function main():number{return 42;}").unwrap();
@@ -237,6 +401,7 @@ fn rust_imports_link_typed_buffers_and_reject_a_mismatched_crate_signature() {
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&package).unwrap()).unwrap();
     manifest["exports"]["./numeric"] = json!("./src/api/numeric.d.ts");
+    manifest["embedts"]["s31"]["capabilities"]["numeric"] = json!("./numeric");
     fs::write(package, manifest.to_string()).unwrap();
     fs::write(
         sdk.join("src/api/numeric.d.ts"),

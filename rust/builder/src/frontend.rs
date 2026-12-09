@@ -82,7 +82,7 @@ pub(crate) fn lower_s31(
                 return Err(diagnostics.join("\n"));
             }
             let mut checker = program.get_type_checker_for_file(ctx, file);
-            crate::s31::lower(file, &mut checker, workspace)
+            crate::s31::lower(file, &mut checker, workspace, program)
         },
     )
 }

@@ -8,8 +8,8 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm check:apps",
     "typecheck": "tsrs --noEmit --project tsconfig.json",
-    "check:apps": "pnpm --filter @dango-examples/ts-hello --filter @dango-apps/snake -r check",
-    "build:apps": "pnpm --filter @dango-examples/ts-hello --filter @dango-apps/snake -r build",
+    "check:apps": "pnpm --filter @dango-examples/ts-hello --filter @dango-examples/ts-system-demo --filter @dango-apps/snake -r check",
+    "build:apps": "pnpm --filter @dango-examples/ts-hello --filter @dango-examples/ts-system-demo --filter @dango-apps/snake -r build",
     "test": "pnpm --filter @embedts/builder test",
     "toolchain:build": "embedts-toolchain build --manifest ../rust/Cargo.toml",
     "toolchain:install": "embedts-toolchain install"

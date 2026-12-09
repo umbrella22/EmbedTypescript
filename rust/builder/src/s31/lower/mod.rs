@@ -1,7 +1,7 @@
 //! Lower a checked TypeScript entry to Rust for the S31 module template.
 use crate::{
     frontend::location,
-    workspace::{RustModule, Workspace},
+    workspace::{RustModule, SdkCapability, Workspace},
     Result,
 };
 mod calls;
@@ -13,6 +13,7 @@ use tsrs_ast::{
     self as ast, Kind, ModifierFlags, Node, NodeFlags, SourceFile, Symbol, SymbolFlags,
 };
 use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
+use tsrs_compiler::Program;
 use tsrs_core::P;
 
 type Ast = P<Node>;
@@ -30,6 +31,8 @@ enum ValueKind {
     Set,
     Random,
     Screen,
+    ViewNode,
+    MountedView,
     Record,
     Unsupported,
 }
@@ -64,6 +67,7 @@ struct Lower<'a> {
     file: P<SourceFile>,
     checker: &'a mut Checker,
     workspace: &'a Workspace,
+    sdk_types: HashMap<P<Symbol>, ValueKind>,
     imports: HashMap<P<Symbol>, &'static str>,
     rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
     used_rust_modules: BTreeSet<String>,
@@ -85,11 +89,28 @@ pub(crate) fn lower(
     file: P<SourceFile>,
     checker: &mut Checker,
     workspace: &Workspace,
+    program: &Program,
 ) -> Result<Lowered> {
+    let mut sdk_types = HashMap::new();
+    for (&capability, specifier) in &workspace.sdk_capabilities {
+        let path = &workspace.modules[specifier];
+        let Some(module) = program
+            .get_source_file(&path.to_string_lossy())
+            .and_then(|file| file.as_node().symbol())
+        else {
+            continue;
+        };
+        for symbol in checker.get_exports_of_module_exported(module) {
+            if let Some(kind) = capability.value_kind(symbol.name()) {
+                sdk_types.insert(checker.skip_alias(symbol), kind);
+            }
+        }
+    }
     Lower {
         file,
         checker,
         workspace,
+        sdk_types,
         imports: HashMap::new(),
         rust_imports: HashMap::new(),
         used_rust_modules: BTreeSet::new(),
@@ -243,25 +264,26 @@ impl Lower<'_> {
         if self.workspace.rust_modules.contains_key(module) {
             return self.rust_imports(module, bindings, clause_node.is_type_only());
         }
-        let allowed: &[&str] = match module {
-            "@dango/sdk/system" | "dango:system" => &["nowMs", "print", "sleep"],
-            "@dango/sdk/display" | "dango:display" => {
-                &["open", "rgb", "Screen", "TextOptions", "Info"]
-            }
-            "@dango/sdk/game" => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
-            "@dango/sdk/numeric" if self.workspace.numeric_declaration.is_some() => {
-                &["f32", "u32", "f32Buffer", "F32", "U32", "F32Buffer"]
-            }
-            "dango:host" => &["emit", "request", "requestVoid", "nowMs", "sleep"],
-            _ => return Err(self.error(node, format!("unsupported import {module:?}"))),
-        };
+        if !self.workspace.modules.contains_key(module) {
+            return Err(self.error(node, format!("unsupported import {module:?}")));
+        }
         for &item in bindings.elements() {
             let import = item.as_import_specifier();
             let original = import.property_name().unwrap_or(import.name()).text();
-            if !allowed.contains(&original) {
-                return Err(self.error(item, format!("unsupported SDK import {original:?}")));
-            }
             let symbol = self.symbol(import.name())?;
+            let supported =
+                self.workspace
+                    .sdk_capabilities
+                    .iter()
+                    .any(|(&capability, specifier)| {
+                        specifier == module && capability.imports().contains(&original)
+                    });
+            if !supported {
+                return Err(self.error(
+                    item,
+                    format!("unsupported SDK import {original:?} from {module:?}"),
+                ));
+            }
             self.imports.insert(symbol, original);
         }
         Ok(())
@@ -280,7 +302,9 @@ impl Lower<'_> {
         } else if flags.contains(TypeFlags::Union) {
             let mut kinds = ty.types().iter().map(|&ty| self.kind(ty));
             let first = kinds.next().unwrap_or(ValueKind::Unsupported);
-            if first.scalar() && kinds.all(|kind| kind == first) {
+            if (first.scalar() || matches!(first, ValueKind::ViewNode | ValueKind::MountedView))
+                && kinds.all(|kind| kind == first)
+            {
                 first
             } else {
                 ValueKind::Unsupported
@@ -288,15 +312,16 @@ impl Lower<'_> {
         } else if self.checker.is_array_type_exported(ty) {
             ValueKind::Array
         } else if flags.intersects(TypeFlags::Object) {
-            if let Some(kind) = self.numeric_kind(ty) {
-                return kind;
-            }
-            match ty.symbol().map(|symbol| symbol.name()) {
-                Some("Set") => ValueKind::Set,
-                Some("Random") => ValueKind::Random,
-                Some("Screen") => ValueKind::Screen,
-                _ => ValueKind::Record,
-            }
+            let Some(symbol) = ty.symbol() else {
+                return ValueKind::Record;
+            };
+            self.sdk_types
+                .get(&symbol)
+                .copied()
+                .unwrap_or_else(|| match symbol.name() {
+                    "Set" => ValueKind::Set,
+                    _ => ValueKind::Record,
+                })
         } else {
             ValueKind::Unsupported
         }
@@ -325,6 +350,8 @@ impl Lower<'_> {
             ValueKind::Text => "String",
             ValueKind::Void => "()",
             ValueKind::Random => "sdk::Random",
+            ValueKind::ViewNode => "sdk::view::Node",
+            ValueKind::MountedView => "sdk::view::Mounted",
             ValueKind::Array => {
                 let element = self.array_item(ty, node)?;
                 return Ok(format!("sdk::Array<{}>", self.rust_type(element, node)?));
@@ -446,7 +473,9 @@ impl Lower<'_> {
             | ValueKind::Record
             | ValueKind::Set
             | ValueKind::Random
-            | ValueKind::Screen => format!("{{ let _ = {value}; true }}"),
+            | ValueKind::Screen
+            | ValueKind::ViewNode
+            | ValueKind::MountedView => format!("{{ let _ = {value}; true }}"),
             _ => return Err(self.error(node, "unsupported truthiness test")),
         })
     }
@@ -1017,6 +1046,43 @@ impl Lower<'_> {
         member.name().text() == "close"
             && member.expression().kind() == Kind::Identifier
             && self.kind_at(member.expression()) == ValueKind::Screen
+    }
+}
+
+impl SdkCapability {
+    fn value_kind(self, export: &str) -> Option<ValueKind> {
+        Some(match (self, export) {
+            (Self::Game, "Random") => ValueKind::Random,
+            (Self::Surface, "Screen") => ValueKind::Screen,
+            (Self::Numeric, "F32") => ValueKind::F32,
+            (Self::Numeric, "U32") => ValueKind::U32,
+            (Self::Numeric, "F32Buffer") => ValueKind::F32Buffer,
+            (Self::View, "ViewNode") => ValueKind::ViewNode,
+            (Self::View, "MountedView") => ValueKind::MountedView,
+            _ => return None,
+        })
+    }
+
+    fn imports(self) -> &'static [&'static str] {
+        match self {
+            Self::Runtime => &["nowMs", "print", "sleep", "parseJsonNumber"],
+            Self::Surface => &["open", "rgb", "Screen", "TextOptions", "Info"],
+            Self::Game => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
+            Self::Numeric => &["f32", "u32", "f32Buffer", "F32", "U32", "F32Buffer"],
+            Self::Host => &["emit", "request", "requestVoid", "nowMs", "sleep"],
+            Self::Storage => &["exists", "readText", "writeText"],
+            Self::View => &[
+                "label",
+                "button",
+                "mount",
+                "render",
+                "pollActions",
+                "Bounds",
+                "View",
+                "ViewNode",
+                "MountedView",
+            ],
+        }
     }
 }
 

@@ -2,7 +2,7 @@ import { open, rgb, type Screen } from "@dango/sdk/display";
 import { at, boolArg } from "@dango/sdk/game";
 import { f32, f32Buffer, u32, type F32, type F32Buffer, type U32 } from "@dango/sdk/numeric";
 import { nowMs, print, sleep } from "@dango/sdk/system";
-import { request } from "dango:host";
+import { request } from "@dango/sdk/native";
 import {
   decode_samples as decodeSamples, fir_decimate as rustFir,
   sigma_envelopes as sigmaEnvelopes, welch as rustWelch,

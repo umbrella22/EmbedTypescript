@@ -1,66 +1,56 @@
-import * as ui from "@dango/sdk/ui";
-import * as storage from "@dango/sdk/storage";
-import { services, isHostError, print } from "@dango/sdk/system";
-import { snapshot } from "@dango/sdk/hardware";
+import { exists, readText, writeText } from "@dango/sdk/storage";
+import { nowMs, parseJsonNumber, print, sleep } from "@dango/sdk/system";
+import { button, label, mount, pollActions, render } from "@dango/sdk/view";
+
+interface Model {
+  launches: number;
+  refreshes: number;
+  uptime: number;
+}
+
+function view(state: Model) {
+  return [
+    label("title", "TypeScript · dangoOS", { x: 32, y: 40, width: 416, height: 48 }),
+    label(
+      "status",
+      `启动 ${state.launches} 次 · 刷新 ${state.refreshes} 次\n系统运行 ${state.uptime} ms`,
+      { x: 32, y: 114, width: 416, height: 92 },
+    ),
+    button(
+      "refresh",
+      "刷新系统状态",
+      { x: 32, y: 224, width: 260, height: 58 },
+      "refresh",
+    ),
+  ];
+}
 
 export async function main(): Promise<void> {
+  const counter = "launches.txt";
   let launches = 0;
-  try {
-    launches = Number(await storage.readText("launches.txt"));
-  } catch (error) {
-    if (!isHostError(error) || error.code !== 2) throw error;
+  if (await exists(counter)) {
+    launches = parseJsonNumber(await readText(counter), 0);
+    if (launches < 0 || launches >= 9007199254740991 || launches !== Math.floor(launches)) {
+      launches = 0;
+    }
   }
-  if (!Number.isFinite(launches)) launches = 0;
   launches++;
-  await storage.writeText("launches.txt", String(launches));
-  await ui.init();
-  const screen = await ui.createScreen();
-  await screen.style({ bg_color: "#131b27", bg_opa: 255, pad: 20 });
-  let reads = 0;
-  function statusText(): string {
-    const data = services();
-    const hardware = snapshot();
-    reads++;
-    return `启动 ${launches} 次 · 读取 ${reads} 次\n音频 ${data.audio?.state ?? "不可用"}\n传感器位图 ${hardware.available}`;
+  await writeText(counter, `${launches}`);
+
+  let state: Model = { launches: launches, refreshes: 0, uptime: nowMs() };
+  const started = nowMs();
+  const mounted = await mount(view(state));
+  print(`system-demo ready launches=${launches} mount_ms=${nowMs() - started}`);
+  while (true) {
+    const actions = await pollActions(mounted);
+    for (const action of actions) {
+      if (action === "refresh") {
+        state = { launches: launches, refreshes: state.refreshes + 1, uptime: nowMs() };
+        const started = nowMs();
+        await render(mounted, view(state));
+        print(`system-demo refresh=${state.refreshes} uptime_ms=${state.uptime} render_ms=${nowMs() - started}`);
+      }
+    }
+    await sleep(20);
   }
-  const view: ui.BuiltView = await ui.build(
-    screen,
-    [
-      {
-        kind: "label",
-        options: {
-          x: 12,
-          y: 20,
-          text: "TypeScript 7 · dangoOS",
-          text_color: "#ffffff",
-        },
-      },
-      {
-        kind: "label",
-        key: "status",
-        options: {
-          x: 12,
-          y: 85,
-          w: 400,
-          text: statusText(),
-          text_color: "#a6bdd5",
-        },
-      },
-      {
-        kind: "button",
-        options: { x: 12, y: 170, w: 260, h: 58, text: "刷新服务快照" },
-        on: [
-          {
-            event: "clicked",
-            handler: () => view.get("status").text(statusText()),
-          },
-        ],
-      },
-    ],
-    { publish: false },
-  );
-  await screen.load();
-  await ui.frameEnd();
-  print("TS system demo ready");
-  await ui.run(20);
 }

@@ -16,6 +16,27 @@ fn assert_native_image(bytes: &[u8]) {
 }
 
 #[test]
+fn push_rejects_abi_2_before_opening_the_port() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("launcher.json"),
+        r#"{"id":"old-ui","entry":"main.etapp"}"#,
+    )
+    .unwrap();
+    let mut image = b"DGTSAOT\0".to_vec();
+    image.extend(2u32.to_le_bytes());
+    fs::write(app.path().join("main.etapp"), image).unwrap();
+    let result = cli()
+        .arg("push")
+        .arg(app.path())
+        .args(["--port", "missing-test-port"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("must be rebuilt for ABI 3"));
+}
+
+#[test]
 fn failed_build_preserves_package_and_success_creates_parents() {
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("main.ts");
@@ -193,7 +214,7 @@ fn doctor_only_installs_missing_libraries_after_explicit_opt_in() {
             "cargo",
             r#"#!/bin/sh
 set -eu
-[ . -ef "$CARGO_HOME/embedts/s31-abi2" ]
+[ . -ef "$CARGO_HOME/embedts/s31-abi3" ]
 [ "$1" = rustc ]
 printf '%s\n' "$EMBEDTS_TEST_LIBDIR"
 "#,
@@ -202,7 +223,7 @@ printf '%s\n' "$EMBEDTS_TEST_LIBDIR"
             "rustup",
             r#"#!/bin/sh
 set -eu
-[ . -ef "$CARGO_HOME/embedts/s31-abi2" ]
+[ . -ef "$CARGO_HOME/embedts/s31-abi3" ]
 case "$*" in
     "toolchain list") printf 'test-default (active, default)\ntest-toolchain\n' ;;
     "run test-default rustc --target riscv32imafc-unknown-none-elf --print=target-libdir")

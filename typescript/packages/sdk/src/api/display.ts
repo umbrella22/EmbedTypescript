@@ -1,6 +1,6 @@
 import { sync, syncVoid, rpc, Json } from "./bridge.js";
 import { Frame, Format } from "./image.js";
-import { draw } from "dango:host";
+import { draw } from "./host.js";
 export interface Point {
   id: number;
   x: number;

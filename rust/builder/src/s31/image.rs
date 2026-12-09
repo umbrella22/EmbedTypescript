@@ -4,6 +4,7 @@ use crate::Result;
 use std::{collections::BTreeMap, ops::Range};
 
 const MAX_IMAGE: usize = 256 * 1024;
+const MAGIC: &[u8; 8] = b"DGTSAOT\0";
 const ELF_HEADER: usize = 52;
 const PROGRAM_HEADER: usize = 32;
 const LOAD: u32 = 1;
@@ -16,6 +17,19 @@ const RELA: u32 = 7;
 const RELA_SIZE: u32 = 8;
 const RELA_ENTRY: u32 = 9;
 const RELATIVE: u32 = 3;
+
+pub(crate) fn validate_abi(header: &[u8; 12]) -> Result<()> {
+    if !header.starts_with(MAGIC) {
+        return Err("invalid S31 App image".into());
+    }
+    let version = word(header, MAGIC.len());
+    if version != ABI_VERSION {
+        return Err(format!(
+            "S31 App ABI {version} must be rebuilt for ABI {ABI_VERSION}"
+        ));
+    }
+    Ok(())
+}
 
 fn half(bytes: &[u8], start: usize) -> u16 {
     u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap())
@@ -199,7 +213,7 @@ pub(super) fn pack(elf: &[u8]) -> Result<Vec<u8>> {
     if 36 + initialized + fixups.len() * 4 > MAX_IMAGE {
         return Err("native app image exceeds the 256 KiB S31 loader limit".into());
     }
-    let mut package = b"DGTSAOT\0".to_vec();
+    let mut package = MAGIC.to_vec();
     for value in [
         ABI_VERSION,
         entry as u32,

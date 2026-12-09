@@ -15,6 +15,9 @@ use core::{
 };
 use serde_json::Value;
 
+#[path = "view.rs"]
+pub mod view;
+
 pub type Result<T> = core::result::Result<T, String>;
 
 pub trait Host {
@@ -28,6 +31,7 @@ pub trait Host {
     async fn present(&self) -> Result<bool>;
     async fn sleep(&self, ms: u32) -> Result<()>;
     async fn request_json(&self, operation: &str, args: &str) -> Result<Value>;
+    async fn request_view(&self, request: &[u8]) -> Result<Vec<u8>>;
 }
 
 #[derive(Clone, Copy)]
@@ -85,6 +89,22 @@ impl<'a, H: Host> Context<'a, H> {
 
     pub async fn request_json(&self, operation: String, args: String) -> Result<Value> {
         self.host.request_json(&operation, &args).await
+    }
+
+    pub async fn storage_exists(&self, path: String) -> Result<bool> {
+        let args = serde_json::json!([path]).to_string();
+        decode_boolean(&self.host.request_json("storage.exists", &args).await?)
+    }
+
+    pub async fn storage_read_text(&self, path: String) -> Result<String> {
+        let args = serde_json::json!([path]).to_string();
+        decode_string(&self.host.request_json("storage.read_text", &args).await?)
+    }
+
+    pub async fn storage_write_text(&self, path: String, text: String) -> Result<()> {
+        let args = serde_json::json!([path, text]).to_string();
+        self.host.request_json("storage.write_text", &args).await?;
+        Ok(())
     }
 
     pub fn number_arg(&self, name: String, fallback: f64, lo: f64, hi: f64) -> f64 {
@@ -530,6 +550,13 @@ pub fn json_stringify(value: Value) -> String {
 
 pub fn json_parse(text: String) -> Result<Value> {
     serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+pub fn parse_json_number(text: String, fallback: f64) -> f64 {
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .unwrap_or(fallback)
 }
 
 pub fn decode_number(value: &Value) -> Result<f64> {

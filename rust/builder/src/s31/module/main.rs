@@ -10,8 +10,10 @@ mod app;
 mod number;
 #[allow(dead_code)]
 mod sdk;
+#[allow(dead_code)]
+mod view_wire;
 
-use alloc::{boxed::Box, format, string::ToString};
+use alloc::{boxed::Box, format, string::ToString, vec::Vec};
 use core::{
     alloc::{GlobalAlloc, Layout},
     ffi::c_void,
@@ -78,6 +80,24 @@ async fn wait(operation: u32, value: u32) -> sdk::Result<i32> {
     checked(unsafe { (api.reply)(api.context) })
 }
 
+async fn service_reply<T>(
+    status: i32,
+    decode: impl FnOnce(&[u8]) -> sdk::Result<T>,
+) -> sdk::Result<T> {
+    checked(status)?;
+    suspend().await;
+    let api = api();
+    let mut reply = MaybeUninit::uninit();
+    unsafe { (api.reply_service)(api.context, reply.as_mut_ptr()) };
+    let reply = unsafe { reply.assume_init() };
+    let bytes = unsafe { reply.bytes.as_slice() };
+    if reply.code != abi::COMPLETE {
+        let message = core::str::from_utf8(bytes).unwrap_or("invalid host error text");
+        return Err(format!("{} ({})", message, reply.code));
+    }
+    decode(bytes)
+}
+
 impl sdk::Host for Host {
     fn print(&self, text: &str) {
         let api = api();
@@ -92,7 +112,7 @@ impl sdk::Host for Host {
     fn open(&self) -> sdk::Result<sdk::Info> {
         let api = api();
         let mut info = MaybeUninit::uninit();
-        checked(unsafe { (api.open)(api.context, info.as_mut_ptr()) })?;
+        checked(unsafe { (api.surface.open)(api.context, info.as_mut_ptr()) })?;
         let info = unsafe { info.assume_init() };
         Ok(sdk::Info {
             f_width: info.width.into(),
@@ -104,23 +124,23 @@ impl sdk::Host for Host {
 
     fn close(&self) {
         let api = api();
-        unsafe { (api.close)(api.context) }
+        unsafe { (api.surface.close)(api.context) }
     }
 
     fn begin(&self, color: u32) -> sdk::Result<()> {
         let api = api();
-        checked(unsafe { (api.begin)(api.context, color) }).map(drop)
+        checked(unsafe { (api.surface.begin)(api.context, color) }).map(drop)
     }
 
     fn draw(&self, draw: abi::Draw) -> sdk::Result<()> {
         let api = api();
-        checked(unsafe { (api.draw)(api.context, draw) }).map(drop)
+        checked(unsafe { (api.surface.draw)(api.context, draw) }).map(drop)
     }
 
     fn text(&self, x: i32, y: i32, text: &str, size: i32, color: u32) -> sdk::Result<()> {
         let api = api();
         checked(unsafe {
-            (api.text)(
+            (api.surface.text)(
                 api.context,
                 x,
                 y,
@@ -142,23 +162,23 @@ impl sdk::Host for Host {
 
     async fn request_json(&self, operation: &str, args: &str) -> sdk::Result<serde_json::Value> {
         let api = api();
-        checked(unsafe {
+        let status = unsafe {
             (api.request_json)(
                 api.context,
                 abi::Bytes::new(operation.as_bytes()),
                 abi::Bytes::new(args.as_bytes()),
             )
-        })?;
-        suspend().await;
-        let mut reply = MaybeUninit::uninit();
-        unsafe { (api.reply_json)(api.context, reply.as_mut_ptr()) };
-        let reply = unsafe { reply.assume_init() };
-        let bytes = unsafe { reply.bytes.as_slice() };
-        if reply.code != abi::COMPLETE {
-            let message = core::str::from_utf8(bytes).unwrap_or("invalid host error text");
-            return Err(format!("{} ({})", message, reply.code));
-        }
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())
+        };
+        service_reply(status, |bytes| {
+            serde_json::from_slice(bytes).map_err(|error| error.to_string())
+        })
+        .await
+    }
+
+    async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
+        let api = api();
+        let status = unsafe { (api.request_view)(api.context, abi::Bytes::new(request)) };
+        service_reply(status, |bytes| Ok(bytes.to_vec())).await
     }
 }
 

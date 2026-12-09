@@ -20,8 +20,8 @@ class Workspaces(unittest.TestCase):
 
     def test_real_sdk_type_only_async_native_and_helpers(self):
         sources = [
-            'import {sleep,nowMs} from "dango:system";export async function main():Promise<number>{await sleep(1);return nowMs();}',
-            'import {emit} from "dango:host";export function main():number{emit(42);return 42;}',
+            'import {sleep,nowMs} from "@dango/sdk/system";export async function main():Promise<number>{await sleep(1);return nowMs();}',
+            'import {emit} from "@dango/sdk/native";export function main():number{emit(42);return 42;}',
             'import {Random} from "@dango/sdk/game";import {print} from "@dango/sdk/system";export function main():number{print("workspace");return new Random(1).int(0, 42);}',
         ]
         with tempfile.TemporaryDirectory(prefix='embedts-sdk-') as temporary:
@@ -32,6 +32,16 @@ class Workspaces(unittest.TestCase):
                     entry.write_text(source)
                     subprocess.run([self.compiler, 'check', entry, '--sdk', SDK], env={**os.environ, 'PATH': ''}, check=True, capture_output=True)
 
+    def test_legacy_dango_imports_are_no_longer_resolved(self):
+        with tempfile.TemporaryDirectory(prefix='embedts-legacy-import-') as temporary:
+            entry = Path(temporary) / 'main.ts'
+            for specifier, function in [('dango:host', 'emit'), ('dango:system', 'nowMs')]:
+                with self.subTest(specifier=specifier):
+                    entry.write_text(f'import {{ {function} }} from "{specifier}";export function main():number{{return 42;}}')
+                    result = subprocess.run([self.compiler, 'check', entry, '--sdk', SDK], capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Cannot find module '{specifier}'", result.stderr)
+
     def test_copied_compiler_and_sdk_build_without_checkout_or_node(self):
         with tempfile.TemporaryDirectory(prefix='embedts-detached-') as temporary:
             root = Path(temporary)
@@ -39,6 +49,10 @@ class Workspaces(unittest.TestCase):
             shutil.copy2(self.compiler, compiler)
             sdk = root / '依赖 SDK'
             shutil.copytree(SDK, sdk, ignore=shutil.ignore_patterns('node_modules'))
+            package = sdk / 'package.json'
+            manifest = json.loads(package.read_text())
+            manifest['embedts']['s31']['fixture_metadata'] = 'SDK-private'
+            package.write_text(json.dumps(manifest))
             (root / 'main.ts').write_text('import {nowMs} from "@dango/sdk/system";export function main():number{return nowMs();}')
             (root / 'launcher.json').write_text('{"id":"detached","entry":"main.ts"}')
             (root / 'embedts.workspace.json').write_text(json.dumps({'sdk': sdk.name}))
@@ -55,8 +69,11 @@ class Workspaces(unittest.TestCase):
             report = json.loads((output / 'build-report.json').read_text())
             identity = json.loads(subprocess.check_output([compiler, '--version']))
             self.assertEqual(report['toolchain'], identity)
-            self.assertEqual(report['sdk']['version'], json.loads((sdk / 'package.json').read_text())['version'])
-            self.assertEqual(report['sdk']['s31']['abi'], identity['s31']['abi'])
+            self.assertEqual(report['sdk']['version'], manifest['version'])
+            self.assertEqual(report['sdk']['s31'], {
+                'abi': identity['s31']['abi'],
+                'capabilities': manifest['embedts']['s31']['capabilities'],
+            })
             self.assertFalse((output / 'detached/embedts.workspace.json').exists())
 
 
