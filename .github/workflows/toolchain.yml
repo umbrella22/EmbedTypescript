@@ -1,6 +1,10 @@
 name: Toolchain distributions
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Build from this existing release tag
+        type: string
   push:
     tags: ['embedts-v*']
 permissions:
@@ -13,7 +17,7 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-x64
-          - runner: macos-14
+          - runner: macos-15
             platform: darwin-arm64
           - runner: macos-15-intel
             platform: darwin-x64
@@ -22,14 +26,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - name: Install pinned Rust
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$version" --profile minimal --target riscv32imafc-unknown-none-elf
       - name: Check tag version
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag
         env:
-          EMBEDTS_RELEASE_TAG: ${{ github.ref_name }}
+          EMBEDTS_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           python3 -c 'import os,tomllib; version=tomllib.load(open("rust/Cargo.toml","rb"))["workspace"]["package"]["version"]; assert os.environ["EMBEDTS_RELEASE_TAG"] == "embedts-v" + version'
       - run: cargo build -p embedts-builder --release --locked
@@ -54,6 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: '24.23.0'
