@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "eeg-replay-ts",
+  "entry": "scripts/main.ts",
+  "display_name": "EEG Replay TS",
+  "visible": true
+}

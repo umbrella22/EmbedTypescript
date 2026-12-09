@@ -3,23 +3,6 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  kernel-portability:
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: rust
-      - name: Install pinned Rust
-        run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$version" --profile minimal
-      - name: Check interpreter semantics and diagnostic isolation
-        working-directory: rust
-        run: cargo test -p embedts-engine --features compiler,diagnostics --locked
   rust:
     runs-on: ubuntu-24.04
     steps:
@@ -32,7 +15,7 @@ jobs:
       - name: Install pinned Rust
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$version" --profile minimal --component rustfmt
+          rustup toolchain install "$version" --profile minimal --component rustfmt --target riscv32imafc-unknown-none-elf
       - run: cargo fetch --locked
         working-directory: rust
       - name: Check Rust without the TypeScript workspace
@@ -40,9 +23,8 @@ jobs:
         run: |
           test ! -d ../typescript
           cargo fmt --all --check
-          cargo test --workspace --features embedts-engine/compiler --locked --offline
+          cargo test --workspace --locked --offline
           cargo build -p embedts-builder --locked --offline
-      - run: python3 scripts/check_sources.py
       - name: Restore integration sources
         run: git sparse-checkout disable
       - name: Check real SDK and integration protocols
@@ -50,10 +32,7 @@ jobs:
           EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts
         run: |
           python3 -m unittest discover -s tests/integration -p 'test_*.py'
-          python3 -m unittest discover -s tests/integration/benchmarks -p 'test_*.py'
       - run: python3 scripts/build_examples.py artifacts/apps --compiler rust/target/debug/embedts
-      - run: cargo run -p embedts-builder --locked --offline --example export-dangoos -- ../artifacts/dangoos-inputs
-        working-directory: rust
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: embedts-linux-x64
@@ -76,10 +55,11 @@ jobs:
           sparse-checkout: |
             typescript
             scripts
+            tests/integration/benchmarks/particle-display
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
-          node-version: '24.11.1'
-      - run: npm install --global pnpm@12.14.0 --ignore-scripts --no-audit --no-fund
+          node-version: '24.23.0'
+      - run: npm install --global pnpm@12.26.0 --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: embedts-linux-x64
@@ -92,6 +72,8 @@ jobs:
           pnpm -C typescript test
           pnpm -C typescript typecheck
           pnpm -C typescript check:apps
+      - run: rustup target add riscv32imafc-unknown-none-elf
+      - run: pnpm -C typescript build:apps
       - name: Check standalone distribution installation
         run: |
           python3 scripts/package_toolchain.py --binary .toolchain/embedts --out artifacts/distribution

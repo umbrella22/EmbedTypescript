@@ -26,6 +26,12 @@ export function at<T>(values: T[], index: number): T {
   if (v === undefined) throw new Error("invalid array index " + index);
   return v;
 }
+export function setAt<T>(values: T[], index: number, value: T): void {
+  if (!Number.isInteger(index) || index < 0 || index >= values.length) {
+    throw new Error("invalid array index " + index);
+  }
+  values[index] = value;
+}
 export function colorArg(name: string, fallback: number): number {
   const value = argument(name);
   if (

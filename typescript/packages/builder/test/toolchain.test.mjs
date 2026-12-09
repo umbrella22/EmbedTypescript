@@ -10,7 +10,7 @@ import test from 'node:test';
 import { findProject, installManifest, resolveCompiler, version } from '../src/toolchain.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/embedts.mjs', import.meta.url));
-const identity = { name: 'embedts', implementation: 'rust', version, bytecode: { engine_id: 'a'.repeat(64), host_abi: 3 } };
+const identity = { name: 'embedts', implementation: 'rust', version, s31: { abi: 2, extension: '.etapp', rust_target: 'riscv32imafc-unknown-none-elf' } };
 const temporary = () => mkdtempSync(join(tmpdir(), 'embedts-toolchain-'));
 
 function distribution(root, selectedIdentity = identity) {
@@ -33,7 +33,7 @@ test('installation pins identity and resolves the project from a child directory
     const binary = await installManifest(file, root);
     assert.equal(resolveCompiler(root, '').binary, binary);
     assert.equal(findProject(join(root, 'examples', 'nested')), root);
-    assert.equal(JSON.parse(readFileSync(join(root, 'embedts-toolchain.json'))).engine_id, identity.bytecode.engine_id);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'embedts-toolchain.json'))).s31, identity.s31);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -61,14 +61,14 @@ test('an incompatible compiler version cannot replace the active installation', 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('engine and ABI locks reject otherwise matching toolchain versions', posix, async () => {
+test('target and ABI locks reject otherwise matching toolchain versions', posix, async () => {
   const root = temporary();
   try {
     const { file } = distribution(root);
     await installManifest(file, root);
-    distribution(root, { ...identity, bytecode: { ...identity.bytecode, host_abi: 4 } });
+    distribution(root, { ...identity, s31: { ...identity.s31, abi: 4 } });
     await assert.rejects(installManifest(file, root), /differs from embedts-toolchain.json/);
-    distribution(root, { ...identity, bytecode: { ...identity.bytecode, engine_id: 'b'.repeat(64) } });
+    distribution(root, { ...identity, s31: { ...identity.s31, rust_target: 'different-target' } });
     await assert.rejects(installManifest(file, root), /differs from embedts-toolchain.json/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -97,7 +97,7 @@ test('launcher preserves arguments, working directory, and compiler exit status'
   const root = temporary();
   try {
     const { binary } = distribution(root);
-    const args = ['build', '目录 with spaces/main.ts', '--out', 'output name.etb'];
+    const args = ['build', '目录 with spaces/main.ts', '--out', 'output name.etapp'];
     const result = spawnSync(process.execPath, [launcher, ...args], { cwd: root, env: { ...process.env, EMBEDTS_BIN: binary, EMBEDTS_TEST_EXIT: '23' }, encoding: 'utf8' });
     assert.equal(result.status, 23, result.stderr);
     const forwarded = JSON.parse(result.stdout);

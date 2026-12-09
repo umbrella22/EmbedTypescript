@@ -24,7 +24,7 @@ struct ProgramGuard(&'static Program);
 impl Drop for ProgramGuard {
     fn drop(&mut self) {
         // SAFETY: this is a fresh non-incremental program. All handles, AST pointers
-        // and diagnostics are local to emit_in_region and are dropped before us.
+        // and diagnostics are local to program_in_region and are dropped before us.
         unsafe { tsrs_compiler::free_unshared_program(self.0) };
     }
 }
@@ -64,27 +64,51 @@ fn diagnostic_message(d: P<Diagnostic>) -> String {
     message
 }
 
-pub(crate) fn emit(
+pub(crate) fn lower_s31(
     workspace: &Workspace,
     input: &Path,
     temporary: &Path,
-    out: &Path,
-) -> Result<()> {
+) -> Result<crate::s31::Lowered> {
+    with_program(
+        workspace,
+        input,
+        temporary,
+        |program, ctx, mut diagnostics| {
+            let file = program
+                .get_source_file(&input.to_string_lossy())
+                .ok_or("cannot read TypeScript entry")?;
+            subset::check_directives(file, &mut diagnostics);
+            if !diagnostics.is_empty() {
+                return Err(diagnostics.join("\n"));
+            }
+            let mut checker = program.get_type_checker_for_file(ctx, file);
+            crate::s31::lower(file, &mut checker, workspace)
+        },
+    )
+}
+
+fn with_program<T>(
+    workspace: &Workspace,
+    input: &Path,
+    temporary: &Path,
+    consume: impl FnOnce(&'static Program, &Context, Vec<String>) -> Result<T>,
+) -> Result<T> {
     let region = tsrs_core::arena::Region::new(1 << 20);
     let result = {
         let _scope = region.enter();
-        emit_in_region(workspace, input, temporary, out)
+        program_in_region(workspace, input, temporary, consume)
     };
     drop(region);
     result
 }
 
-fn emit_in_region(workspace: &Workspace, input: &Path, temporary: &Path, out: &Path) -> Result<()> {
+fn program_in_region<T>(
+    workspace: &Workspace,
+    input: &Path,
+    temporary: &Path,
+    consume: impl FnOnce(&'static Program, &Context, Vec<String>) -> Result<T>,
+) -> Result<T> {
     let config = temporary.join("tsconfig.json");
-    let source_root = input
-        .ancestors()
-        .last()
-        .ok_or("source must have an absolute path")?;
     let paths: serde_json::Map<String, serde_json::Value> = workspace
         .modules
         .iter()
@@ -96,7 +120,7 @@ fn emit_in_region(workspace: &Workspace, input: &Path, temporary: &Path, out: &P
         &config,
         serde_json::to_vec(&json!({
             "extends": workspace.root.join("tsconfig.base.json"),
-            "compilerOptions": {"rootDir": source_root, "outDir": out, "paths": paths},
+            "compilerOptions": {"noEmit": true, "paths": paths},
             "files": files
         }))
         .map_err(|e| e.to_string())?,
@@ -129,30 +153,17 @@ fn emit_in_region(workspace: &Workspace, input: &Path, temporary: &Path, out: &P
         compiler_host,
     );
     options.single_threaded = Tristate::True;
-    let guard = ProgramGuard(new_program(options));
-    let program = guard.0;
     let ctx = Context::default();
+    let guard = ProgramGuard(new_program(&ctx, options).map_err(|error| error.to_string())?);
+    let program = guard.0;
     let mut diagnostics = program.get_config_file_parsing_diagnostics().to_vec();
     diagnostics.extend(program.get_program_diagnostics());
     diagnostics.extend(program.get_global_diagnostics(&ctx));
     diagnostics.extend(program.get_syntactic_diagnostics(&ctx, None));
     diagnostics.extend(program.get_semantic_diagnostics(&ctx, None));
-    let mut violations = diagnostics.into_iter().map(diagnostic).collect::<Vec<_>>();
-    subset::check(program, &ctx, workspace, input, &mut violations)?;
-    if !violations.is_empty() {
-        return Err(violations.join("\n"));
-    }
-    let emitted = program.emit(&ctx, &tsrs_compiler::EmitOptions::default());
-    if emitted.emit_skipped || !emitted.diagnostics.is_empty() {
-        return Err(format!(
-            "tsrs emit failed: {}",
-            emitted
-                .diagnostics
-                .into_iter()
-                .map(diagnostic)
-                .collect::<Vec<_>>()
-                .join("\n")
-        ));
-    }
-    Ok(())
+    consume(
+        program,
+        &ctx,
+        diagnostics.into_iter().map(diagnostic).collect(),
+    )
 }

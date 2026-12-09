@@ -1,9 +1,17 @@
-# 宿主 ABI
+# S31 宿主 ABI
 
-`dango:host` 是构建后保留的原生模块。C 桥保存 JSValue，Rust Host 接收显式长度的字符串、字节、int32 或请求编号。同步调用必须有界且不阻塞；异步服务通过队列交接，完成后继续 pump Promise jobs。
+S31 ABI 2 使用 32 位小端 RISC-V ILP32F。`rust/builder/src/s31/module/abi.rs` 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
 
-宿主 ABI 版本由 `engine::HOST_ABI` 定义并写入 `.etb` 包头。`RequestId` 带 VM 代次，过期或重复回执不复用槽位。二进制传输只复制 TypedArray 视图范围。VM 停止撤销等待状态，宿主先结束已启动的硬件/存储操作再发布停止完成。
+## 映像
 
-`call` / `request` 使用 JSON 与可选二进制传输；数值时钟、延时与绘图提供专用路径。回执区分 JSON、字节、组合和 void；服务错误带数值 code，可被应用捕获。OOM、执行预算和内部状态故障终止实例。具体签名由 `typescript/packages/sdk/src/api/dango.d.ts` 与 `rust/engine/src/host.rs` 共同定义。
+`.etapp` 与旧 `.s31app` 共用 `DGTSAOT\0` 魔数。其后七个小端 `u32` 依次记录 ABI 版本、入口偏移、初始化区大小、内存总大小、可执行区起止偏移和重定位数量。剩余数据为初始化区与按地址排序的 32 位相对重定位位置。加载器将内存总大小与文件大小分别限制在 256 KiB 内，校验可执行入口，复制初始化数据，清零 BSS，并为重定位值加上 PSRAM 基址。
 
-团子 OS 使用其原生 UI、存储、图形与硬件适配层实现上述协议；引擎不直接调用 LVGL、VFS 或板级驱动。allocator 函数表按值保存，分配与释放始终配对到同一回调集。
+## 生命周期
+
+固件传入调用表并按 `START`、`POLL`、`STOP` 调用入口。应用保留不透明实例状态，`STOP` 释放该状态。可执行映像在释放完成前保持有效。应用与宿主通过带长度的字节范围借用数据，所有权留在各自一侧。应用分配和释放使用同一套宿主回调。
+
+- 日志和时钟使用同步回调。framebuffer 绘图使用具体操作记录。提交等待 UI 确认帧，计时等待由固件调度。
+- LVGL 和文本存储使用异步 JSON 请求。存储相对路径以 `/data/appdata/<id>` 为基准。开始执行的文件操作在释放实例前完成。
+- 原生代码与固件权限相同。应用来源与固件采用同等信任。
+
+应用 ID 在 `launcher.json` 中定义。旧 `.etb` 入口须从源码重新编译，可沿用应用 ID 访问已有数据。

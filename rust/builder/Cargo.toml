@@ -3,27 +3,25 @@ name = "embedts-builder"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-description = "TypeScript checker, module bundler and bytecode compiler for embedded hosts"
+description = "TypeScript compiler and application packager for embedded hosts"
 publish = false
-rust-version = "1.99"
+rust-version = "1.100"
 
 [[bin]]
 name = "embedts"
 path = "src/main.rs"
 
 [dependencies]
-embedts-engine = { path = "../engine", features = ["compiler"] }
+crc32fast = "1"
+serialport = { version = "4.10.1", default-features = false }
 serde_json = "1"
 tempfile = "3"
 regex = "1"
-sha2 = "0.10"
-rolldown = "=1.2.16"
-rolldown_common = "=1.2.16"
-tokio = { version = "1", features = ["rt-multi-thread"] }
-tsrs_ast = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_checker = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_compiler = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_core = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_scanner = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_tsoptions = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
-tsrs_vfs = { git = "https://github.com/oxc-project/tsrs", rev = "77d3cddb44540734abc33a42ccca4d3f33bee527" }
+sha2 = "0.11"
+tsrs_ast = "=7.1.0-rc.1"
+tsrs_checker = "=7.1.0-rc.1"
+tsrs_compiler = "=7.1.0-rc.1"
+tsrs_core = "=7.1.0-rc.1"
+tsrs_scanner = "=7.1.0-rc.1"
+tsrs_tsoptions = "=7.1.0-rc.1"
+tsrs_vfs = "=7.1.0-rc.1"

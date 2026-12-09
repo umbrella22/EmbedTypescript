@@ -1,7 +1,7 @@
 {
   "name": "@dango/sdk",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "exports": {
     "./system": "./src/api/system.ts",
@@ -15,10 +15,13 @@
     "./brain": "./src/api/brain.ts",
     "./default-brain": "./src/api/default-brain.ts",
     "./native": "./src/api/dango.d.ts",
+    "./numeric": "./src/api/numeric.d.ts",
     "./game": "./src/helpers/game.ts"
   },
   "embedts": {
-    "hostAbi": 3
+    "s31": {
+      "abi": 2
+    }
   },
   "license": "MIT"
 }

@@ -1,0 +1,9 @@
+[package]
+name = "eeg-spectrum"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+libm = "0.2"

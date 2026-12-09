@@ -1,0 +1,564 @@
+//! Rust implementations of the SDK operations lowered by the S31 backend.
+pub use super::abi::Draw;
+use super::number::{i32_value, integer_floor_div};
+pub use super::number::{remainder, u32_value};
+use alloc::{
+    collections::BTreeSet,
+    format,
+    rc::Rc,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::{
+    cell::{Cell, Ref, RefCell},
+    num::NonZeroU32,
+};
+use serde_json::Value;
+
+pub type Result<T> = core::result::Result<T, String>;
+
+pub trait Host {
+    fn print(&self, text: &str);
+    fn now_ms(&self) -> u64;
+    fn open(&self) -> Result<Info>;
+    fn close(&self);
+    fn begin(&self, color: u32) -> Result<()>;
+    fn draw(&self, draw: Draw) -> Result<()>;
+    fn text(&self, x: i32, y: i32, text: &str, size: i32, color: u32) -> Result<()>;
+    async fn present(&self) -> Result<bool>;
+    async fn sleep(&self, ms: u32) -> Result<()>;
+    async fn request_json(&self, operation: &str, args: &str) -> Result<Value>;
+}
+
+#[derive(Clone, Copy)]
+pub struct Info {
+    pub f_width: f64,
+    pub f_height: f64,
+    pub f_bpp: f64,
+    pub f_framebuffer_count: f64,
+}
+
+pub struct TextOptions {
+    pub size: f64,
+    pub color: f64,
+}
+
+impl Default for TextOptions {
+    fn default() -> Self {
+        Self {
+            size: 16.0,
+            color: f64::from(u32::MAX),
+        }
+    }
+}
+
+pub struct Context<'a, H> {
+    pub args: &'a Value,
+    pub host: &'a H,
+}
+
+impl<'a, H: Host> Context<'a, H> {
+    pub fn now_ms(&self) -> f64 {
+        self.host.now_ms() as f64
+    }
+
+    pub fn print(&self, text: String) {
+        self.host.print(&text);
+    }
+
+    pub fn emit(&self, value: f64) -> Result<()> {
+        self.host.print(&format!("emit={}", i32_value(value)?));
+        Ok(())
+    }
+
+    pub fn open(&self) -> Result<Screen<'a, H>> {
+        let info = self.host.open()?;
+        Ok(Screen {
+            host: self.host,
+            info,
+        })
+    }
+
+    pub async fn sleep(&self, ms: f64) -> Result<()> {
+        self.host.sleep(u32_value(ms)?).await
+    }
+
+    pub async fn request_json(&self, operation: String, args: String) -> Result<Value> {
+        self.host.request_json(&operation, &args).await
+    }
+
+    pub fn number_arg(&self, name: String, fallback: f64, lo: f64, hi: f64) -> f64 {
+        self.args[&name]
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map_or(fallback, |n| max(lo, min(hi, n)))
+    }
+
+    pub fn bool_arg(&self, name: String, fallback: bool) -> bool {
+        self.args[&name].as_bool().unwrap_or(fallback)
+    }
+
+    pub fn color_arg(&self, name: String, fallback: f64) -> f64 {
+        let parsed = self.args[&name]
+            .as_str()
+            .filter(|s| s.encode_utf16().count() == 7)
+            .and_then(|s| s.strip_prefix('#'))
+            .and_then(parse_hex);
+        rgb(parsed.unwrap_or(fallback))
+    }
+}
+
+fn parse_hex(text: &str) -> Option<f64> {
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let (sign, text) = match text.as_bytes().first() {
+        Some(b'-') => (-1.0, &text[1..]),
+        Some(b'+') => (1.0, &text[1..]),
+        _ => (1.0, text),
+    };
+    let text = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    let len = text.bytes().take_while(u8::is_ascii_hexdigit).count();
+    u32::from_str_radix(&text[..len], 16)
+        .ok()
+        .map(|n| sign * f64::from(n))
+}
+
+pub struct Screen<'a, H> {
+    host: &'a H,
+    info: Info,
+}
+impl<H> Copy for Screen<'_, H> {}
+impl<H> Clone for Screen<'_, H> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<H: Host> Screen<'_, H> {
+    pub fn info(&self) -> Result<Info> {
+        Ok(self.info)
+    }
+    pub fn close(&self) {
+        self.host.close();
+    }
+    pub fn begin(&self, color: f64) -> Result<()> {
+        self.host.begin(u32_value(color)?)
+    }
+    pub async fn present(self) -> Result<bool> {
+        self.host.present().await
+    }
+    fn draw(&self, operation: i32, positions: [f64; 6], color: f64) -> Result<()> {
+        let mut coordinates = [0; 6];
+        for (out, n) in coordinates.iter_mut().zip(positions) {
+            *out = i32_value(n)?;
+        }
+        self.host.draw(Draw {
+            operation,
+            coordinates,
+            color: u32_value(color)?,
+        })
+    }
+    pub fn fill_rect(&self, x: f64, y: f64, w: f64, h: f64, color: f64) -> Result<()> {
+        self.draw(0, [x, y, w, h, 0.0, 0.0], color)
+    }
+    pub fn rect(&self, x: f64, y: f64, w: f64, h: f64, color: f64) -> Result<()> {
+        self.draw(1, [x, y, w, h, 0.0, 0.0], color)
+    }
+    pub fn line(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: f64) -> Result<()> {
+        self.draw(2, [x0, y0, x1, y1, 0.0, 0.0], color)
+    }
+    pub fn fill_circle(&self, x: f64, y: f64, r: f64, color: f64) -> Result<()> {
+        self.draw(3, [x, y, r, 0.0, 0.0, 0.0], color)
+    }
+    pub fn circle(&self, x: f64, y: f64, r: f64, color: f64) -> Result<()> {
+        self.draw(4, [x, y, r, 0.0, 0.0, 0.0], color)
+    }
+    pub fn fill_round_rect(
+        &self,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        r: f64,
+        color: f64,
+    ) -> Result<()> {
+        self.draw(6, [x, y, w, h, r, 0.0], color)
+    }
+    pub fn round_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64, color: f64) -> Result<()> {
+        self.draw(7, [x, y, w, h, r, 0.0], color)
+    }
+    pub fn fill_triangle(&self, positions: [f64; 6], color: f64) -> Result<()> {
+        self.draw(8, positions, color)
+    }
+    pub fn text(&self, x: f64, y: f64, text: String, opts: TextOptions) -> Result<()> {
+        self.host.text(
+            i32_value(x)?,
+            i32_value(y)?,
+            &text,
+            i32_value(opts.size)?,
+            u32_value(opts.color)?,
+        )
+    }
+}
+
+fn to_uint32(value: f64) -> u32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    (if value < 0.0 {
+        -floor(-value)
+    } else {
+        floor(value)
+    } % 4_294_967_296.0) as i64 as u32
+}
+
+pub fn rgb(value: f64) -> f64 {
+    f64::from(0xff00_0000 | (to_uint32(value) & 0xff_ffff))
+}
+pub fn floor(n: f64) -> f64 {
+    libm::floor(n)
+}
+#[inline]
+pub fn floor_div(value: f64, divisor: u32) -> f64 {
+    NonZeroU32::new(divisor)
+        .and_then(|divisor| integer_floor_div(value, divisor))
+        .unwrap_or_else(|| floor(value / f64::from(divisor)))
+}
+pub fn abs(n: f64) -> f64 {
+    n.abs()
+}
+pub fn min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b && b.is_sign_negative() {
+        b
+    } else {
+        a.min(b)
+    }
+}
+pub fn max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b && b.is_sign_positive() {
+        b
+    } else {
+        a.max(b)
+    }
+}
+pub fn truth_number(n: f64) -> bool {
+    n != 0.0 && !n.is_nan()
+}
+
+pub trait StringValue {
+    fn into_js_string(self) -> String;
+}
+impl StringValue for String {
+    fn into_js_string(self) -> String {
+        self
+    }
+}
+impl StringValue for bool {
+    fn into_js_string(self) -> String {
+        self.to_string()
+    }
+}
+impl StringValue for f64 {
+    fn into_js_string(self) -> String {
+        if self == 0.0 {
+            return String::from("0");
+        }
+        if self.is_nan() {
+            return String::from("NaN");
+        }
+        if self == f64::INFINITY {
+            return String::from("Infinity");
+        }
+        if self == f64::NEG_INFINITY {
+            return String::from("-Infinity");
+        }
+        if (i32::MIN as f64..=i32::MAX as f64).contains(&self) && f64::from(self as i32) == self {
+            return (self as i32).to_string();
+        }
+        if self.abs() >= 1e21 || self.abs() < 1e-6 {
+            let mut text = format!("{self:e}");
+            if let Some((mantissa, exponent)) = text.split_once('e') {
+                if !exponent.starts_with('-') {
+                    text.insert(mantissa.len() + 1, '+');
+                }
+            }
+            return text;
+        }
+        self.to_string()
+    }
+}
+pub fn string(value: impl StringValue) -> String {
+    value.into_js_string()
+}
+pub fn join(a: impl StringValue, b: impl StringValue) -> String {
+    let mut text = string(a);
+    text.push_str(&string(b));
+    text
+}
+pub fn concat<const N: usize>(parts: [String; N]) -> String {
+    parts.concat()
+}
+
+pub struct Finally<F: FnOnce()>(Option<F>);
+impl<F: FnOnce()> Finally<F> {
+    pub fn new(f: F) -> Self {
+        Self(Some(f))
+    }
+}
+impl<F: FnOnce()> Drop for Finally<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup();
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Random(Rc<Cell<u32>>);
+impl Random {
+    pub fn new(seed: f64) -> Self {
+        let state = to_uint32(seed);
+        Self(Rc::new(Cell::new(if state == 0 { 1 } else { state })))
+    }
+
+    pub fn int(&self, lo: f64, hi: f64) -> f64 {
+        let mut x = self.0.get();
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0.set(x);
+        floor((f64::from(x) / 4_294_967_296.0) * (hi - lo + 1.0)) + lo
+    }
+}
+
+#[derive(Clone)]
+pub struct Array<T>(Rc<RefCell<Vec<T>>>);
+impl<T: Clone> Array<T> {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(Vec::new())))
+    }
+    pub(crate) fn from_vec(values: Vec<T>) -> Self {
+        Self(Rc::new(RefCell::new(values)))
+    }
+
+    pub(crate) fn borrow_slice(&self) -> Ref<'_, [T]> {
+        Ref::map(self.0.borrow(), Vec::as_slice)
+    }
+
+    pub fn from_length(length: f64, mapper: impl Fn(f64) -> Result<T>) -> Result<Self> {
+        let len = usize::try_from(u32_value(length)?).map_err(|_| "array length overflow")?;
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(len)
+            .map_err(|_| "array too large")?;
+        for index in 0..len {
+            values.push(mapper(index as f64)?);
+        }
+        Ok(Self::from_vec(values))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = T> + use<T> {
+        let array = self.clone();
+        let mut index = 0;
+        core::iter::from_fn(move || {
+            let value = array.0.borrow().get(index).cloned();
+            index += 1;
+            value
+        })
+    }
+
+    pub fn length(&self) -> f64 {
+        self.0.borrow().len() as f64
+    }
+    pub fn push(&self, value: T) -> f64 {
+        let mut values = self.0.borrow_mut();
+        values.push(value);
+        values.len() as f64
+    }
+
+    pub fn extend(&self, other: Self) {
+        if !Rc::ptr_eq(&self.0, &other.0) {
+            self.0.borrow_mut().extend_from_slice(&other.0.borrow());
+        } else {
+            let copy = other.0.borrow().clone();
+            self.0.borrow_mut().extend(copy);
+        }
+    }
+
+    pub fn slice(&self, start: f64, end: f64) -> Self {
+        let values = self.0.borrow();
+        let bound = |n: f64| {
+            let index = n as isize;
+            if index < 0 {
+                values.len().saturating_sub(index.unsigned_abs())
+            } else {
+                (index as usize).min(values.len())
+            }
+        };
+        let start = bound(start);
+        Self::from_vec(values[start..bound(end).max(start)].to_vec())
+    }
+
+    pub fn map<U: Clone>(&self, f: impl Fn(T) -> Result<U>) -> Result<Array<U>> {
+        let count = self.0.borrow().len();
+        self.iter()
+            .take(count)
+            .map(f)
+            .collect::<Result<Vec<_>>>()
+            .map(Array::from_vec)
+    }
+
+    pub fn find_index(&self, f: impl Fn(T, f64) -> Result<bool>) -> Result<f64> {
+        let count = self.0.borrow().len();
+        for (i, value) in self.iter().take(count).enumerate() {
+            if f(value, i as f64)? {
+                return Ok(i as f64);
+            }
+        }
+        Ok(-1.0)
+    }
+
+    pub fn sort(&self, compare: impl Fn(T, T) -> Result<f64>) -> Result<Self> {
+        let mut values = self.0.borrow().clone();
+        // Stable insertion sort suits the small arrays accepted by this prototype.
+        for i in 1..values.len() {
+            let mut j = i;
+            while j > 0 && compare(values[j].clone(), values[j - 1].clone())? < 0.0 {
+                values.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+        self.0.replace(values);
+        Ok(self.clone())
+    }
+}
+impl Array<f32> {
+    pub(crate) fn with_capacity(capacity: u32) -> Result<Self> {
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(capacity as usize)
+            .map_err(|_| "f32 buffer too large")?;
+        Ok(Self::from_vec(values))
+    }
+
+    pub(crate) fn len_u32(&self) -> u32 {
+        self.0.borrow().len() as u32
+    }
+
+    pub(crate) fn get_u32(&self, index: u32) -> Result<f32> {
+        self.0
+            .borrow()
+            .get(index as usize)
+            .copied()
+            .ok_or_else(|| invalid_f32_index(index))
+    }
+
+    pub(crate) fn set_u32(&self, index: u32, value: f32) -> Result<()> {
+        let mut values = self.0.borrow_mut();
+        let slot = values
+            .get_mut(index as usize)
+            .ok_or_else(|| invalid_f32_index(index))?;
+        *slot = value;
+        Ok(())
+    }
+
+    pub(crate) fn push_f32(&self, value: f32) -> Result<()> {
+        let mut values = self.0.borrow_mut();
+        values.try_reserve(1).map_err(|_| "f32 buffer too large")?;
+        values.push(value);
+        Ok(())
+    }
+}
+
+#[cold]
+fn invalid_f32_index(index: u32) -> String {
+    format!("invalid f32 buffer index {index}")
+}
+
+pub fn at<T: Clone>(array: &Array<T>, index: f64) -> Result<T> {
+    let value = u32_value(index)
+        .ok()
+        .and_then(|i| array.0.borrow().get(i as usize).cloned());
+    value.ok_or_else(|| format!("invalid array index {}", string(index)))
+}
+
+pub fn set_at<T>(array: &Array<T>, index: f64, value: T) -> Result<()> {
+    let mut values = array.0.borrow_mut();
+    let slot = u32_value(index)
+        .ok()
+        .and_then(|i| values.get_mut(i as usize));
+    *slot.ok_or_else(|| format!("invalid array index {}", string(index)))? = value;
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct Set<T>(Rc<RefCell<BTreeSet<T>>>);
+impl<T: Ord + Clone> Set<T> {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(BTreeSet::new())))
+    }
+    pub fn from_array(array: Array<T>) -> Self {
+        Self(Rc::new(RefCell::new(array.iter().collect())))
+    }
+    pub fn has(&self, value: T) -> bool {
+        self.0.borrow().contains(&value)
+    }
+    pub fn add(&self, value: T) -> Self {
+        self.0.borrow_mut().insert(value);
+        self.clone()
+    }
+}
+
+pub fn json_number(value: f64) -> Value {
+    // JavaScript JSON emits whole handles and coordinates without a fractional part.
+    let whole = value as i64;
+    if value == whole as f64 && value >= -(1i64 << 53) as f64 && value <= (1i64 << 53) as f64 {
+        Value::from(whole)
+    } else {
+        Value::from(value)
+    }
+}
+
+pub fn json_stringify(value: Value) -> String {
+    value.to_string()
+}
+
+pub fn json_parse(text: String) -> Result<Value> {
+    serde_json::from_str(&text).map_err(|error| error.to_string())
+}
+
+pub fn decode_number(value: &Value) -> Result<f64> {
+    value
+        .as_f64()
+        .ok_or_else(|| "expected a JSON number".into())
+}
+
+pub fn decode_string(value: &Value) -> Result<String> {
+    value
+        .as_str()
+        .map(String::from)
+        .ok_or_else(|| "expected a JSON string".into())
+}
+
+pub fn decode_boolean(value: &Value) -> Result<bool> {
+    value
+        .as_bool()
+        .ok_or_else(|| "expected a JSON boolean".into())
+}
+
+pub fn decode_array<T: Clone>(
+    value: &Value,
+    decode: impl Fn(&Value) -> Result<T>,
+) -> Result<Array<T>> {
+    let values = value.as_array().ok_or("expected a JSON array")?;
+    values
+        .iter()
+        .map(decode)
+        .collect::<Result<Vec<_>>>()
+        .map(Array::from_vec)
+}

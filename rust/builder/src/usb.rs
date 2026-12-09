@@ -1,0 +1,241 @@
+//! dangoOS mosaico-push v1 over a USB CDC serial port.
+use crate::{app, Result};
+use serialport::SerialPort;
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const MAX_FILE: u64 = 1024 * 1024;
+const MAX_COMMAND: usize = 320;
+const PREFIX: &str = "@mosaico ";
+const POLL: Duration = Duration::from_millis(100);
+const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct UploadFile {
+    name: String,
+    path: PathBuf,
+}
+
+fn collect_files(root: &Path, relative: &str, files: &mut Vec<UploadFile>) -> Result<()> {
+    let mut entries = fs::read_dir(root.join(relative))
+        .map_err(|e| e.to_string())?
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    entries.sort_by_key(|item| item.file_name());
+    for item in entries {
+        let name = item.file_name();
+        let name = name.to_str().ok_or("app file names must be UTF-8")?;
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = item.path();
+        let wire = if relative.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{relative}/{name}")
+        };
+        if name.len() > 48
+            || name.contains("..")
+            || wire.split('/').count() > 6
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(format!("{wire}: invalid dangoOS package path"));
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|e| format!("{wire}: {e}"))?;
+        if metadata.is_dir() {
+            collect_files(root, &wire, files)?;
+        } else if metadata.is_file() && metadata.len() <= MAX_FILE {
+            file_command(&wire, metadata.len(), 0)?;
+            files.push(UploadFile { name: wire, path });
+        } else {
+            return Err(format!(
+                "{wire}: expected a regular file up to {MAX_FILE} bytes"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn file_command(name: &str, bytes: u64, checksum: u32) -> Result<String> {
+    let command = format!("file {name} {bytes} {checksum:08x}");
+    if PREFIX.len() + command.len() > MAX_COMMAND {
+        return Err(format!("{name}: path is too long for a USB upload command"));
+    }
+    Ok(command)
+}
+
+struct Console {
+    port: Box<dyn SerialPort>,
+    input: Vec<u8>,
+    follow: bool,
+}
+
+impl Console {
+    fn line_until(&mut self, deadline: Option<Instant>) -> Result<Option<String>> {
+        loop {
+            if let Some(end) = self.input.iter().position(|&b| b == b'\n') {
+                let bytes: Vec<_> = self.input.drain(..=end).collect();
+                return Ok(Some(
+                    String::from_utf8_lossy(&bytes)
+                        .trim_end_matches(['\r', '\n'])
+                        .into(),
+                ));
+            }
+            if deadline.is_some_and(|end| Instant::now() >= end) {
+                return Ok(None);
+            }
+            let mut bytes = [0; 4096];
+            match self.port.read(&mut bytes) {
+                Ok(0) => return Err("USB console closed".into()),
+                Ok(count) => self.input.extend_from_slice(&bytes[..count]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            if self.input.len() > 8192 && !self.input.contains(&b'\n') {
+                return Err("oversized USB console line".into());
+            }
+        }
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.port
+            .set_timeout(REPLY_TIMEOUT)
+            .map_err(|e| e.to_string())?;
+        for chunk in data.chunks(4096) {
+            self.port
+                .write_all(chunk)
+                .map_err(|e| format!("USB write failed: {e}"))?;
+        }
+        self.port.set_timeout(POLL).map_err(|e| e.to_string())
+    }
+
+    fn expect(&mut self, expected: &str) -> Result<()> {
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        while let Some(line) = self.line_until(Some(deadline))? {
+            if self.follow {
+                println!("{line}");
+            }
+            if let Some(reply) = line.strip_prefix("@ok ") {
+                return if reply == expected {
+                    Ok(())
+                } else {
+                    Err(format!("expected @ok {expected}, received {line}"))
+                };
+            }
+            if line.starts_with("@err ") {
+                return Err(format!("{expected}: {line}"));
+            }
+        }
+        Err(format!("no device reply for {expected}"))
+    }
+
+    fn command(&mut self, command: &str, expected: &str) -> Result<()> {
+        self.write(format!("{PREFIX}{command}\n").as_bytes())?;
+        self.expect(expected)
+    }
+}
+
+impl Drop for Console {
+    fn drop(&mut self) {
+        // In particular, do not send a text abort after a partial binary write:
+        // the board resets the upload framing and staging when DTR goes low.
+        if self.port.write_data_terminal_ready(false).is_ok() {
+            // The receive task polls DTR, then drains queued OUT packets.
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Install a built package over USB, optionally start it and stream device logs.
+pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> {
+    let mut files = Vec::new();
+    collect_files(root, "", &mut files)?;
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.join("launcher.json")).map_err(|e| format!("launcher.json: {e}"))?,
+    )
+    .map_err(|e| format!("launcher.json: {e}"))?;
+    let id = app::identity(&manifest)?;
+    let entry = manifest["entry"]
+        .as_str()
+        .ok_or("launcher requires an entry")?;
+    if entry.ends_with(".etb") {
+        return Err("EmbedTS bytecode is retired. Rebuild the TypeScript source as .etapp".into());
+    }
+    // The device VFS accepts repeated separators and current-directory components.
+    let entry_parts = entry.split('/').filter(|part| !matches!(*part, "" | "."));
+    if entry.starts_with('/')
+        || !files
+            .iter()
+            .any(|file| file.name.split('/').eq(entry_parts.clone()))
+    {
+        return Err(format!(
+            "launcher entry is missing from the package: {entry}"
+        ));
+    }
+    if run && manifest["visible"].as_bool() == Some(false) {
+        return Err("set launcher visible to true to run this app".into());
+    }
+
+    let device = serialport::new(port, 115_200)
+        .timeout(POLL)
+        .dtr_on_open(false)
+        .open()
+        .map_err(|e| format!("could not open USB console {port}: {e}"))?;
+    let mut console = Console {
+        port: device,
+        input: Vec::new(),
+        follow,
+    };
+    console
+        .port
+        .write_data_terminal_ready(true)
+        .map_err(|e| e.to_string())?;
+    console.command("hello", "hello mosaico-push 1")?;
+    let begin = format!("begin {id}");
+    console.command(&begin, &begin)?;
+    let started = Instant::now();
+    let mut bytes = 0;
+    for file in &files {
+        let mut data = Vec::new();
+        fs::File::open(&file.path)
+            .and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data))
+            .map_err(|e| format!("{}: {e}", file.name))?;
+        if data.len() as u64 > MAX_FILE {
+            return Err(format!("{}: file exceeds {MAX_FILE} bytes", file.name));
+        }
+        let checksum = crc32fast::hash(&data);
+        console.command(
+            &file_command(&file.name, data.len() as u64, checksum)?,
+            &format!("ready {}", file.name),
+        )?;
+        if !data.is_empty() {
+            console.write(&data)?;
+        }
+        console.expect(&format!("file {}", file.name))?;
+        println!("  {} ({} B)", file.name, data.len());
+        bytes += data.len();
+    }
+    let commit = format!("commit {id}");
+    let suffix = if run { " run" } else { "" };
+    console.command(&format!("{commit}{suffix}"), &commit)?;
+    println!(
+        "installed {id}: {} files, {bytes} B in {:.2}s",
+        files.len(),
+        started.elapsed().as_secs_f64()
+    );
+    if follow {
+        while let Some(line) = console.line_until(None)? {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}

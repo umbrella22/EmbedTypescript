@@ -1,12 +1,33 @@
-use crate::{compile_module, toolchain_identity, write_package, BuildOptions, Result};
+use crate::{s31, toolchain_identity, write_package, BuildOptions, Result, TargetInstall};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
-// Device registry contract: crates/os/src/apps/registry::ID_MAX_LEN.
+// Device registry contract: firmware/os/src/apps/registry::ID_MAX_LEN.
 const APP_ID_MAX_BYTES: usize = 63;
+pub(crate) const NATIVE_APP_EXTENSION: &str = "etapp";
 
-fn resources(source: &Path, relative: &Path, destination: &Path) -> Result<()> {
+#[derive(Clone, Copy, Debug)]
+pub enum AppTarget {
+    S31,
+}
+
+pub(crate) fn identity(manifest: &Value) -> Result<&str> {
+    let id = manifest["id"].as_str().ok_or("launcher requires an id")?;
+    if id.is_empty()
+        || id.len() > APP_ID_MAX_BYTES
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(format!(
+            "launcher id must have 1..={APP_ID_MAX_BYTES} ASCII letters, digits, '_' or '-'"
+        ));
+    }
+    Ok(id)
+}
+
+fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathBuf]) -> Result<()> {
     for item in std::fs::read_dir(source.join(relative)).map_err(|e| e.to_string())? {
         let item = item.map_err(|e| e.to_string())?;
         let name = item.file_name();
@@ -23,7 +44,9 @@ fn resources(source: &Path, relative: &Path, destination: &Path) -> Result<()> {
         }
         let child = relative.join(&name);
         if kind.is_dir() {
-            resources(source, &child, destination)?;
+            if !native.contains(&item.path()) {
+                resources(source, &child, destination, native)?;
+            }
             continue;
         }
         if matches!(
@@ -37,11 +60,11 @@ fn resources(source: &Path, relative: &Path, destination: &Path) -> Result<()> {
                 | "tsconfig.json"
                 | "embedts.workspace.json"
                 | "embedts-toolchain.json"
-        ) || item
-            .path()
-            .extension()
-            .is_some_and(|ext| ext == "ts" || ext == "etb" || ext == "lua")
-        {
+        ) || item.path().extension().is_some_and(|ext| {
+            ["ts", "etb", "lua", NATIVE_APP_EXTENSION, "s31app"]
+                .iter()
+                .any(|&extension| ext == extension)
+        }) {
             continue;
         }
         let target = destination.join(child);
@@ -62,6 +85,27 @@ pub fn build_app_with_options(
     output: impl AsRef<Path>,
     options: &BuildOptions,
 ) -> Result<()> {
+    build_app_for_target(source, output, options, AppTarget::S31).map(drop)
+}
+
+/// Build the application and return the published directory that contains launcher.json.
+pub fn build_app_for_target(
+    source: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    options: &BuildOptions,
+    target: AppTarget,
+) -> Result<PathBuf> {
+    build_app_for_target_with_install(source, output, options, target, TargetInstall::CheckOnly)
+}
+
+/// Build an application with the caller's policy for installing a missing Rust target.
+pub fn build_app_for_target_with_install(
+    source: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    options: &BuildOptions,
+    target: AppTarget,
+    install: TargetInstall,
+) -> Result<PathBuf> {
     let source = source.as_ref().canonicalize().map_err(|e| e.to_string())?;
     let output = std::path::absolute(output).map_err(|e| e.to_string())?;
     if output.exists() {
@@ -71,20 +115,7 @@ pub fn build_app_with_options(
         &std::fs::read(source.join("launcher.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let identity = manifest["id"]
-        .as_str()
-        .ok_or("launcher requires an id")?
-        .to_string();
-    if identity.is_empty()
-        || identity.len() > APP_ID_MAX_BYTES
-        || !identity
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(format!(
-            "launcher id must have 1..={APP_ID_MAX_BYTES} ASCII letters, digits, '_' or '-'"
-        ));
-    }
+    let identity = identity(&manifest)?.to_owned();
     let entry = Path::new(
         manifest["entry"]
             .as_str()
@@ -107,9 +138,16 @@ pub fn build_app_with_options(
         .map_err(|e| e.to_string())?;
     let destination = temporary.path().join(&identity);
     std::fs::create_dir(&destination).map_err(|e| e.to_string())?;
-    resources(&source, Path::new(""), &destination)?;
-    let compiled_entry = entry.with_extension("etb");
-    let compiled = compile_module(&source.join(&entry), options)?;
+    let compiled = match target {
+        AppTarget::S31 => s31::compile(&source.join(&entry), options, install)?,
+    };
+    resources(
+        &source,
+        Path::new(""),
+        &destination,
+        &compiled.native_sources,
+    )?;
+    let compiled_entry = entry.with_extension(NATIVE_APP_EXTENSION);
     write_package(&compiled.bytes, &destination.join(&compiled_entry))?;
     manifest["entry"] = json!(compiled_entry.to_string_lossy().replace('\\', "/"));
     std::fs::write(
@@ -120,8 +158,15 @@ pub fn build_app_with_options(
         ),
     )
     .map_err(|e| e.to_string())?;
-    let bytes = std::fs::read(destination.join(&compiled_entry)).map_err(|e| e.to_string())?;
-    let report = json!({"engine":"ts", "toolchain":toolchain_identity(), "sdk":compiled.sdk, "applications":[{"id":identity,"source":source,"entry":manifest["entry"],"bytes":bytes.len(),"sha256":format!("{:x}", Sha256::digest(&bytes))}]});
+    let digest = Sha256::digest(&compiled.bytes);
+    let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let report = json!({
+        "target":"s31", "toolchain":toolchain_identity(), "sdk":compiled.sdk,
+        "applications":[{
+            "id":identity, "source":source, "entry":manifest["entry"],
+            "bytes":compiled.bytes.len(), "sha256":sha256
+        }]
+    });
     std::fs::write(
         temporary.path().join("build-report.json"),
         format!(
@@ -131,5 +176,5 @@ pub fn build_app_with_options(
     )
     .map_err(|e| e.to_string())?;
     std::fs::rename(temporary.path(), &output).map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(output.join(identity))
 }

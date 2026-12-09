@@ -1,25 +1,30 @@
-//! Host-only TypeScript frontend, module bundler and dangoOS bytecode compiler.
+//! Host-only TypeScript frontend and dangoOS application builder.
 mod app;
-mod bundle;
 mod frontend;
+mod s31;
 mod subset;
+mod usb;
 mod workspace;
 
 use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-pub const TSRS_VERSION: &str = "0.20.1";
-pub const TSRS_COMMIT: &str = "77d3cddb44540734abc33a42ccca4d3f33bee527";
-pub const TYPESCRIPT_VERSION: &str = "7.1.0-beta";
-pub const TYPESCRIPT_COMMIT: &str = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a";
-pub const ROLLDOWN_VERSION: &str = "1.2.16";
+pub const TSRS_VERSION: &str = "7.1.0-rc.1";
+pub const TSRS_COMMIT: &str = "44941eafaae0f862c47d99bc37908b2f20fdb53f";
+pub const TYPESCRIPT_VERSION: &str = "7.1.1-rc";
+pub const TYPESCRIPT_COMMIT: &str = "75280642094620aaa7fa01077be1f456d0178655";
 
 /// An explicit SDK overrides the nearest embedts.workspace.json SDK selection.
 /// SDK source is read during application compilation, never during the Rust build.
 #[derive(Clone, Debug, Default)]
 pub struct BuildOptions {
     pub sdk: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
+    /// Allowed root for local `rust:` imports. Defaults to the source workspace.
+    pub rust_root: Option<PathBuf>,
+    pub locked: bool,
+    pub offline: bool,
 }
 
 pub fn toolchain_identity() -> serde_json::Value {
@@ -27,20 +32,17 @@ pub fn toolchain_identity() -> serde_json::Value {
         "name":"embedts", "version":env!("CARGO_PKG_VERSION"),
         "tsrs":TSRS_VERSION, "tsrs_commit":TSRS_COMMIT,
         "typescript":TYPESCRIPT_VERSION, "typescript_commit":TYPESCRIPT_COMMIT,
-        "bundler":{"name":"rolldown","version":ROLLDOWN_VERSION},
         "implementation":"rust", "sdk_mode":"external",
-        "bytecode":{"name":"EmbedTS Bytecode","extension":".etb","version":1,
-            "engine_id":embedts_engine::ENGINE_ID.iter().map(|b|format!("{b:02x}")).collect::<String>(),
-            "host_abi":embedts_engine::HOST_ABI}
+        "s31":{"name":"EmbedTS Application","extension":format!(".{}", app::NATIVE_APP_EXTENSION),
+            "abi":s31::ABI_VERSION,"rust_target":s31::RUST_TARGET}
     })
 }
 
-struct CheckedModule {
-    code: String,
-    sdk: Option<serde_json::Value>,
-}
-
-fn check_module(input: &Path, options: &BuildOptions) -> Result<CheckedModule> {
+fn with_workspace<T: Send + 'static>(
+    input: &Path,
+    options: &BuildOptions,
+    compile: impl FnOnce(&workspace::Workspace, &Path, &Path) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let input = input.canonicalize().map_err(|e| e.to_string())?;
     if input.extension().is_none_or(|ext| ext != "ts") {
         return Err("input must be a .ts source file".into());
@@ -56,39 +58,26 @@ fn check_module(input: &Path, options: &BuildOptions) -> Result<CheckedModule> {
                 .prefix("embedts-")
                 .tempdir()
                 .map_err(|e| e.to_string())?;
-            let out = temporary.path().join("out");
-            frontend::emit(&workspace, &input, temporary.path(), &out)?;
-            Ok(CheckedModule {
-                code: bundle::bundle(&workspace, &input, &out)?,
-                sdk: workspace.sdk.clone(),
-            })
+            compile(&workspace, &input, temporary.path())
         })
         .map_err(|e| e.to_string())?
         .join()
         .map_err(|_| "TypeScript compiler thread panicked".to_string())?
 }
 
-/// Check the original typed AST and return one ES module with only native imports.
-/// All tsrs arena pointers stay on the compilation thread; only owned text escapes.
+/// Type-check and lower the entry for S31 without invoking Cargo.
 pub fn check(input: impl AsRef<Path>) -> Result<String> {
     check_with_options(input, &BuildOptions::default())
 }
 
 pub fn check_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<String> {
-    Ok(check_module(input.as_ref(), options)?.code)
+    Ok(s31::check(input.as_ref(), options)?.lowered.source)
 }
 
 pub(crate) struct CompiledModule {
     pub bytes: Vec<u8>,
     pub sdk: Option<serde_json::Value>,
-}
-
-pub(crate) fn compile_module(input: &Path, options: &BuildOptions) -> Result<CompiledModule> {
-    let checked = check_module(input, options)?;
-    Ok(CompiledModule {
-        bytes: embedts_engine::compile_module(&checked.code).map_err(|e| e.to_string())?,
-        sdk: checked.sdk,
-    })
+    pub native_sources: Vec<PathBuf>,
 }
 
 pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
@@ -96,7 +85,7 @@ pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
 }
 
 pub fn compile_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<Vec<u8>> {
-    Ok(compile_module(input.as_ref(), options)?.bytes)
+    Ok(s31::compile(input.as_ref(), options, TargetInstall::CheckOnly)?.bytes)
 }
 
 pub(crate) fn write_package(bytes: &[u8], output: &Path) -> Result<()> {
@@ -122,9 +111,30 @@ pub fn build_with_options(
     output: impl AsRef<Path>,
     options: &BuildOptions,
 ) -> Result<usize> {
-    let compiled = compile_module(input.as_ref(), options)?;
-    write_package(&compiled.bytes, output.as_ref())?;
+    build_with_install(input, output, options, TargetInstall::CheckOnly)
+}
+
+pub fn build_with_install(
+    input: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    options: &BuildOptions,
+    install: TargetInstall,
+) -> Result<usize> {
+    let output = output.as_ref();
+    if output
+        .extension()
+        .is_none_or(|ext| ext != app::NATIVE_APP_EXTENSION)
+    {
+        return Err("use .etapp for the native build output".into());
+    }
+    let compiled = s31::compile(input.as_ref(), options, install)?;
+    write_package(&compiled.bytes, output)?;
     Ok(compiled.bytes.len())
 }
 
-pub use app::{build_app, build_app_with_options};
+pub use app::{
+    build_app, build_app_for_target, build_app_for_target_with_install, build_app_with_options,
+    AppTarget,
+};
+pub use s31::{check_toolchain as check_s31_toolchain, TargetInstall, ABI_VERSION as S31_ABI};
+pub use usb::push_app;

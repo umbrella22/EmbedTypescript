@@ -1,17 +1,113 @@
-use crate::{BuildOptions, Result};
+use crate::{s31::ABI_VERSION, BuildOptions, Result};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub(crate) struct Workspace {
     pub root: PathBuf,
-    pub api: Option<PathBuf>,
     pub sdk_files: Vec<PathBuf>,
     pub sdk: Option<Value>,
     pub modules: BTreeMap<String, PathBuf>,
+    pub numeric_declaration: Option<PathBuf>,
+    pub rust_modules: BTreeMap<String, RustModule>,
     _assets: tempfile::TempDir,
+}
+
+#[derive(Clone)]
+pub(crate) struct RustModule {
+    pub package: String,
+    pub alias: String,
+    pub directory: PathBuf,
+    pub declarations: PathBuf,
+}
+
+fn rust_modules(
+    root: &Path,
+    rust_root: Option<&Path>,
+    config: &Value,
+    modules: &mut BTreeMap<String, PathBuf>,
+) -> Result<BTreeMap<String, RustModule>> {
+    let mut rust_modules = BTreeMap::new();
+    let Some(entries) = config.get("rust") else {
+        return Ok(rust_modules);
+    };
+    let entries = entries
+        .as_object()
+        .ok_or("workspace rust must be an object")?;
+    let allowed = rust_root.unwrap_or(root);
+    let boundary = if rust_root.is_some() {
+        "--rust-root"
+    } else {
+        "the source workspace (use --rust-root to authorize a shared directory)"
+    };
+    for (index, (specifier, config)) in entries.iter().enumerate() {
+        let package = specifier
+            .strip_prefix("rust:")
+            .filter(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            })
+            .ok_or_else(|| {
+                format!("Rust module {specifier:?} must be rust:<Cargo package name>")
+            })?;
+        let resolve = |key: &str| {
+            let relative = config[key]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| format!("{specifier} requires {key}"))?;
+            let path = Path::new(relative);
+            if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
+                return Err(format!(
+                    "{specifier} {key} must be relative to its workspace"
+                ));
+            }
+            let resolved = root
+                .join(path)
+                .canonicalize()
+                .map_err(|error| format!("{specifier} {key} {relative:?}: {error}"))?;
+            if !resolved.starts_with(allowed) {
+                return Err(format!("{specifier} {key} resolves outside {boundary}"));
+            }
+            Ok(resolved)
+        };
+        let directory = resolve("path")?;
+        let manifest = directory.join("Cargo.toml");
+        if !manifest.is_file() {
+            return Err(format!("{specifier} path must contain Cargo.toml"));
+        }
+        let manifest = manifest
+            .canonicalize()
+            .map_err(|error| format!("{specifier} Cargo.toml: {error}"))?;
+        if !manifest.starts_with(allowed) {
+            return Err(format!(
+                "{specifier} Cargo.toml resolves outside {boundary}"
+            ));
+        }
+        let declarations = resolve("types")?;
+        if !declarations.is_file() || !declarations.to_string_lossy().ends_with(".d.ts") {
+            return Err(format!("{specifier} types must name a .d.ts file"));
+        }
+        if modules
+            .insert(specifier.clone(), declarations.clone())
+            .is_some()
+        {
+            return Err(format!("duplicate workspace export: {specifier}"));
+        }
+        rust_modules.insert(
+            specifier.clone(),
+            RustModule {
+                alias: format!("embedts_rust_{index}"),
+                package: package.to_owned(),
+                directory,
+                declarations,
+            },
+        );
+    }
+    Ok(rust_modules)
 }
 
 fn manifest(directory: &Path) -> Result<Value> {
@@ -80,14 +176,27 @@ impl Workspace {
             include_str!("../defaults/tsconfig.json"),
         )
         .map_err(|e| e.to_string())?;
-        let source_root = input
-            .ancestors()
-            .find(|p| p.join("embedts.workspace.json").is_file());
+        let workspace = options
+            .workspace
+            .as_ref()
+            .map(|path| {
+                path.canonicalize()
+                    .map_err(|error| format!("--workspace {}: {error}", path.display()))
+            })
+            .transpose()?;
+        let source_root = workspace.as_deref().or_else(|| {
+            input
+                .ancestors()
+                .find(|p| p.join("embedts.workspace.json").is_file())
+        });
         let config: Value = match source_root {
             Some(workspace) => {
                 let path = workspace.join("embedts.workspace.json");
-                serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-                    .map_err(|e| format!("{}: {e}", path.display()))?
+                serde_json::from_slice(
+                    &std::fs::read(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()))?,
+                )
+                .map_err(|e| format!("{}: {e}", path.display()))?
             }
             None => json!({}),
         };
@@ -108,8 +217,9 @@ impl Workspace {
             },
         };
         let mut modules = BTreeMap::new();
-        let (mut api, mut sdk) = (None, None);
+        let mut sdk = None;
         let mut sdk_files = Vec::new();
+        let mut numeric_declaration = None;
         if let Some(path) = sdk_path {
             let directory = path
                 .canonicalize()
@@ -122,10 +232,10 @@ impl Workspace {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .ok_or("SDK requires a version")?;
-            if package["embedts"]["hostAbi"].as_u64() != Some(u64::from(embedts_engine::HOST_ABI)) {
+            if package["embedts"]["s31"]["abi"].as_u64() != Some(u64::from(ABI_VERSION)) {
                 return Err(format!(
-                    "SDK host ABI mismatch: builder requires {}",
-                    embedts_engine::HOST_ABI
+                    "SDK S31 ABI mismatch: builder requires {}",
+                    ABI_VERSION
                 ));
             }
             let api_directory = directory
@@ -136,6 +246,7 @@ impl Workspace {
                 return Err("SDK API directory must stay inside the selected SDK".into());
             }
             exports(&directory, &package, &mut modules)?;
+            numeric_declaration = modules.get("@dango/sdk/numeric").cloned();
             let native_file = modules
                 .get("@dango/sdk/native")
                 .ok_or("SDK requires a ./native declaration export")?
@@ -168,10 +279,7 @@ impl Workspace {
                     modules.insert(format!("dango:{name}"), file);
                 }
             }
-            sdk = Some(
-                json!({"name":"@dango/sdk", "version":version, "host_abi":embedts_engine::HOST_ABI}),
-            );
-            api = Some(api_directory);
+            sdk = Some(json!({"name":"@dango/sdk", "version":version, "s31":{"abi":ABI_VERSION}}));
         }
         if let Some(packages) = config.get("packages") {
             for package in packages
@@ -201,29 +309,36 @@ impl Workspace {
                 exports(&directory, &manifest(&directory)?, &mut modules)?;
             }
         }
+        let rust_root = options
+            .rust_root
+            .as_ref()
+            .map(|path| {
+                let root = path
+                    .canonicalize()
+                    .map_err(|error| format!("--rust-root {}: {error}", path.display()))?;
+                if !root.is_dir() {
+                    return Err(format!(
+                        "--rust-root {} must be a directory",
+                        root.display()
+                    ));
+                }
+                Ok(root)
+            })
+            .transpose()?;
+        let rust_modules = rust_modules(
+            source_root.unwrap_or(&root),
+            rust_root.as_deref(),
+            &config,
+            &mut modules,
+        )?;
         Ok(Self {
             root,
-            api,
             sdk_files,
             sdk,
             modules,
+            numeric_declaration,
+            rust_modules,
             _assets: assets,
         })
     }
-
-    pub fn is_sdk_api(&self, file: &Path) -> bool {
-        self.api
-            .as_ref()
-            .is_some_and(|api| file.canonicalize().is_ok_and(|path| path.starts_with(api)))
-    }
-}
-
-pub(crate) fn emitted_file(file: &Path, out: &Path) -> PathBuf {
-    // tsrs rootDir is the filesystem root; preserve source hierarchy beneath outDir.
-    out.join(
-        file.components()
-            .filter(|c| matches!(c, std::path::Component::Normal(_)))
-            .collect::<PathBuf>(),
-    )
-    .with_extension("js")
 }

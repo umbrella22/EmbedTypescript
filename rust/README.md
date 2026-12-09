@@ -1,18 +1,11 @@
 # Rust 工作区
 
-`builder/` 提供原生 `embedts` CLI，`engine/` 提供供固件集成的 `no_std + alloc` QuickJS-NG 运行时。此目录包含 Cargo workspace、锁文件和固定 Rust 工具链，可独立复制、编译和执行 Rust 测试。
-
-在本目录执行：
+`embedts-builder` 提供 TypeScript 检查、S31 Rust AOT、映像打包和 USB 安装。Cargo 编译构建器时使用内置配置和 Rust 模板。SDK 源码在检查或构建应用时读取。
 
 ```sh
-cargo fetch --locked
 cargo build -p embedts-builder --locked
-cargo fmt --all --check
-cargo test --workspace --features embedts-engine/compiler --locked --offline
+target/debug/embedts doctor --target s31
+cargo test --workspace --locked
 ```
 
-默认构建产物位于 `target/`，Cargo 的 `CARGO_TARGET_DIR` 覆盖继续生效。构建器的 TypeScript 标准库与编译规则来自原生依赖及 `builder/defaults/`。SDK 在编译应用时通过项目配置或 `--sdk` 提供，Rust 构建不读取相邻的 TypeScript 工作区。
-
-设备依赖 `embedts-engine` 时保持默认 feature 集为空；`compiler` 只供主机工具与引擎测试使用。构建器的 `export-dangoos` example 是仓库级集成入口，执行时读取相邻 TypeScript 工作区和集成夹具。
-
-完整应用构建、分发安装与 OS 接入命令见[仓库说明](../README.md)。
+构建器需要 Rust 1.100 或更新版本。测试会构建 S31 原生样例，因此需要对应目标库。应用命令与格式见 [builder](builder/README.md)。

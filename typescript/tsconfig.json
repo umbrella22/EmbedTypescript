@@ -89,8 +89,6 @@
   "include": [
     "packages/sdk/src/**/*.ts",
     "examples/**/*.ts",
-    "../tests/integration/fixtures/**/*.ts",
-    "../tests/integration/device/**/*.ts",
-    "../tests/integration/benchmarks/ts/**/*.ts"
+    "../tests/integration/benchmarks/particle-display/**/*.ts"
   ]
 }

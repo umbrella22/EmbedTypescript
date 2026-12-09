@@ -1,0 +1,1044 @@
+//! Lower a checked TypeScript entry to Rust for the S31 module template.
+use crate::{
+    frontend::location,
+    workspace::{RustModule, Workspace},
+    Result,
+};
+mod calls;
+mod numeric;
+mod rust;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use tsrs_ast::{
+    self as ast, Kind, ModifierFlags, Node, NodeFlags, SourceFile, Symbol, SymbolFlags,
+};
+use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
+use tsrs_core::P;
+
+type Ast = P<Node>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueKind {
+    Number,
+    F32,
+    U32,
+    F32Buffer,
+    Bool,
+    Text,
+    Void,
+    Array,
+    Set,
+    Random,
+    Screen,
+    Record,
+    Unsupported,
+}
+
+impl ValueKind {
+    fn scalar(self) -> bool {
+        matches!(self, Self::Number | Self::Bool | Self::Text)
+    }
+
+    fn is_copy(self) -> bool {
+        matches!(self, Self::Number | Self::F32 | Self::U32 | Self::Bool)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Storage {
+    Value,
+    Cell,
+    RefCell,
+}
+
+struct Binding {
+    name: String,
+    storage: Storage,
+}
+
+struct Record {
+    fields: Vec<(String, String)>,
+}
+
+struct Lower<'a> {
+    file: P<SourceFile>,
+    checker: &'a mut Checker,
+    workspace: &'a Workspace,
+    imports: HashMap<P<Symbol>, &'static str>,
+    rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
+    used_rust_modules: BTreeSet<String>,
+    bindings: HashMap<P<Symbol>, Binding>,
+    functions: HashSet<P<Symbol>>,
+    records: Vec<Record>,
+    resolving: HashSet<P<Type>>,
+    body: Vec<String>,
+    indent: usize,
+    next_name: usize,
+}
+
+pub(crate) struct Lowered {
+    pub source: String,
+    pub rust_modules: Vec<RustModule>,
+}
+
+pub(crate) fn lower(
+    file: P<SourceFile>,
+    checker: &mut Checker,
+    workspace: &Workspace,
+) -> Result<Lowered> {
+    Lower {
+        file,
+        checker,
+        workspace,
+        imports: HashMap::new(),
+        rust_imports: HashMap::new(),
+        used_rust_modules: BTreeSet::new(),
+        bindings: HashMap::new(),
+        functions: HashSet::new(),
+        records: Vec::new(),
+        resolving: HashSet::new(),
+        body: Vec::new(),
+        indent: 0,
+        next_name: 0,
+    }
+    .module()
+}
+
+impl Lower<'_> {
+    fn module(mut self) -> Result<Lowered> {
+        let statements = self.file.as_node().statements();
+        let mut exports = statements.iter().copied().filter(|node| {
+            node.modifier_flags().intersects(ModifierFlags::Export)
+                || matches!(
+                    node.kind(),
+                    Kind::ExportDeclaration | Kind::ExportAssignment
+                )
+        });
+        let Some(main) = exports.next() else {
+            return Err(self.error(self.file.as_node(), "export function main() is required"));
+        };
+        if exports.next().is_some()
+            || main.kind() != Kind::FunctionDeclaration
+            || main.modifier_flags().intersects(ModifierFlags::Default)
+            || main.name().is_none_or(|name| name.text() != "main")
+            || !main.parameters().is_empty()
+            || !main.type_parameters().is_empty()
+            || main.as_function_declaration().asterisk_token().is_some()
+        {
+            return Err(self.error(
+                main,
+                "requires one named export, function main() with no parameters",
+            ));
+        }
+        let body = main
+            .body()
+            .ok_or_else(|| self.error(main, "main requires a body"))?;
+        let signature = self.checker.get_signature_from_declaration_exported(main);
+        let mut result = self
+            .checker
+            .get_return_type_of_signature_exported(signature);
+        if main.modifier_flags().intersects(ModifierFlags::Async) {
+            result = self
+                .checker
+                .get_awaited_type_exported(result)
+                .ok_or_else(|| self.error(main, "cannot resolve main's Promise result"))?;
+        }
+        let kind = self.kind(result);
+        if !matches!(kind, ValueKind::Number | ValueKind::Void) {
+            return Err(self.error(
+                main,
+                "main must return void, number, or a Promise of one of them",
+            ));
+        }
+
+        for &node in statements {
+            if node.kind() == Kind::ImportDeclaration {
+                self.import(node)?;
+            }
+        }
+        let result = self.rust_type(result, main)?;
+        self.line(format!("pub async fn main<H: sdk::Host>(sdk: &sdk::Context<'_, H>) -> sdk::Result<{result}> {{"));
+        self.indent += 1;
+        for &node in statements {
+            if node != main {
+                match node.kind() {
+                    Kind::ImportDeclaration | Kind::InterfaceDeclaration | Kind::TypeAliasDeclaration => {}
+                    Kind::VariableStatement | Kind::FunctionDeclaration
+                        if !node.modifier_flags().intersects(ModifierFlags::Ambient) => self.statement(node)?,
+                    _ => return Err(self.error(node, "only imports, type declarations, and initialized values or functions are supported at module scope")),
+                }
+            }
+        }
+        self.block(body)?;
+        if kind == ValueKind::Void {
+            self.line("Ok(())");
+        }
+        self.indent -= 1;
+        self.line("}");
+
+        let mut source = String::from("// Generated from checked TypeScript. Edit the .ts source.\nuse super::sdk;\nuse alloc::string::String;\n");
+        for (index, record) in self.records.iter().enumerate() {
+            use std::fmt::Write;
+            writeln!(source, "#[derive(Clone)]\nstruct Record{index} {{").unwrap();
+            for (name, ty) in &record.fields {
+                writeln!(source, "    f_{name}: {ty},").unwrap();
+            }
+            source.push_str("}\n");
+        }
+        source.push_str(&self.body.join("\n"));
+        source.push('\n');
+        let rust_modules = self
+            .used_rust_modules
+            .iter()
+            .map(|name| self.workspace.rust_modules[name].clone())
+            .collect();
+        Ok(Lowered {
+            source,
+            rust_modules,
+        })
+    }
+
+    fn error(&self, node: Ast, message: impl std::fmt::Display) -> String {
+        let start = tsrs_scanner::get_token_pos_of_node(node, self.file, false);
+        format!("{}: S31 AOT {message}", location(&self.file, start))
+    }
+
+    fn line(&mut self, line: impl AsRef<str>) {
+        self.body
+            .push(format!("{}{}", "    ".repeat(self.indent), line.as_ref()));
+    }
+
+    fn symbol(&mut self, node: Ast) -> Result<P<Symbol>> {
+        self.checker
+            .get_symbol_at_location_exported(node)
+            .ok_or_else(|| self.error(node, "cannot resolve this identifier"))
+    }
+
+    fn global(&mut self, node: Ast, name: &str) -> bool {
+        node.kind() == Kind::Identifier
+            && node.text() == name
+            && self
+                .checker
+                .get_symbol_at_location_exported(node)
+                .and_then(|symbol| symbol.value_declaration())
+                .and_then(ast::get_source_file_of_node)
+                .is_some_and(|file| file != self.file)
+    }
+
+    fn import(&mut self, node: Ast) -> Result<()> {
+        let declaration = node.as_import_declaration();
+        let Some(clause_node) = declaration.import_clause() else {
+            return Err(self.error(node, "requires named imports"));
+        };
+        let clause = clause_node.as_import_clause();
+        let module = declaration.module_specifier().text();
+        let bindings = clause
+            .named_bindings()
+            .filter(|node| node.kind() == Kind::NamedImports);
+        let Some(bindings) =
+            bindings.filter(|_| clause.name().is_none() && declaration.attributes().is_none())
+        else {
+            return Err(self.error(node, "requires named imports"));
+        };
+        if self.workspace.rust_modules.contains_key(module) {
+            return self.rust_imports(module, bindings, clause_node.is_type_only());
+        }
+        let allowed: &[&str] = match module {
+            "@dango/sdk/system" | "dango:system" => &["nowMs", "print", "sleep"],
+            "@dango/sdk/display" | "dango:display" => {
+                &["open", "rgb", "Screen", "TextOptions", "Info"]
+            }
+            "@dango/sdk/game" => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
+            "@dango/sdk/numeric" if self.workspace.numeric_declaration.is_some() => {
+                &["f32", "u32", "f32Buffer", "F32", "U32", "F32Buffer"]
+            }
+            "dango:host" => &["emit", "request", "requestVoid", "nowMs", "sleep"],
+            _ => return Err(self.error(node, format!("unsupported import {module:?}"))),
+        };
+        for &item in bindings.elements() {
+            let import = item.as_import_specifier();
+            let original = import.property_name().unwrap_or(import.name()).text();
+            if !allowed.contains(&original) {
+                return Err(self.error(item, format!("unsupported SDK import {original:?}")));
+            }
+            let symbol = self.symbol(import.name())?;
+            self.imports.insert(symbol, original);
+        }
+        Ok(())
+    }
+
+    fn kind(&self, ty: P<Type>) -> ValueKind {
+        let flags = ty.flags();
+        if flags.intersects(TypeFlags::NumberLike) {
+            ValueKind::Number
+        } else if flags.intersects(TypeFlags::BooleanLike) {
+            ValueKind::Bool
+        } else if flags.intersects(TypeFlags::StringLike) {
+            ValueKind::Text
+        } else if flags.intersects(TypeFlags::Void | TypeFlags::Undefined) {
+            ValueKind::Void
+        } else if flags.contains(TypeFlags::Union) {
+            let mut kinds = ty.types().iter().map(|&ty| self.kind(ty));
+            let first = kinds.next().unwrap_or(ValueKind::Unsupported);
+            if first.scalar() && kinds.all(|kind| kind == first) {
+                first
+            } else {
+                ValueKind::Unsupported
+            }
+        } else if self.checker.is_array_type_exported(ty) {
+            ValueKind::Array
+        } else if flags.intersects(TypeFlags::Object) {
+            if let Some(kind) = self.numeric_kind(ty) {
+                return kind;
+            }
+            match ty.symbol().map(|symbol| symbol.name()) {
+                Some("Set") => ValueKind::Set,
+                Some("Random") => ValueKind::Random,
+                Some("Screen") => ValueKind::Screen,
+                _ => ValueKind::Record,
+            }
+        } else {
+            ValueKind::Unsupported
+        }
+    }
+
+    fn kind_at(&mut self, node: Ast) -> ValueKind {
+        let ty = self.checker.get_type_at_location(node);
+        self.kind(ty)
+    }
+
+    fn array_item(&mut self, ty: P<Type>, node: Ast) -> Result<P<Type>> {
+        self.checker
+            .get_type_arguments_exported(ty)
+            .first()
+            .copied()
+            .ok_or_else(|| self.error(node, "cannot resolve array element type"))
+    }
+
+    fn rust_type(&mut self, ty: P<Type>, node: Ast) -> Result<String> {
+        let name = match self.kind(ty) {
+            ValueKind::Number => "f64",
+            ValueKind::F32 => "f32",
+            ValueKind::U32 => "u32",
+            ValueKind::F32Buffer => "sdk::Array<f32>",
+            ValueKind::Bool => "bool",
+            ValueKind::Text => "String",
+            ValueKind::Void => "()",
+            ValueKind::Random => "sdk::Random",
+            ValueKind::Array => {
+                let element = self.array_item(ty, node)?;
+                return Ok(format!("sdk::Array<{}>", self.rust_type(element, node)?));
+            }
+            ValueKind::Set => {
+                let item = self.array_item(ty, node)?;
+                if self.kind(item) != ValueKind::Text {
+                    return Err(self.error(node, "only Set<string> is supported"));
+                }
+                "sdk::Set<String>"
+            }
+            ValueKind::Record => return Ok(format!("Record{}", self.record(ty, node)?)),
+            _ => {
+                let label = self.checker.type_to_string_exported(ty);
+                return Err(self.error(node, format!("cannot represent type {label}")));
+            }
+        };
+        Ok(name.to_owned())
+    }
+
+    fn record(&mut self, ty: P<Type>, node: Ast) -> Result<usize> {
+        if !self.resolving.insert(ty) {
+            return Err(self.error(node, "recursive value records are unsupported"));
+        }
+        let props = self.checker.get_properties_of_type_exported(ty);
+        if props.is_empty()
+            || !self
+                .checker
+                .get_signatures_of_type_exported(ty, SignatureKind::Call)
+                .is_empty()
+        {
+            return Err(self.error(node, "expected a record of required data fields"));
+        }
+        let mut fields = Vec::new();
+        for &symbol in props {
+            let name = symbol.name();
+            if !field_name(name) || symbol.flags().intersects(SymbolFlags::Optional) {
+                return Err(self.error(node, "records require named, nonoptional fields"));
+            }
+            let ty = self
+                .checker
+                .get_type_of_symbol_at_location(symbol, Some(node))
+                .ok_or_else(|| self.error(node, format!("cannot resolve type of field {name}")))?;
+            if matches!(
+                self.kind(ty),
+                ValueKind::Random | ValueKind::Set | ValueKind::Screen
+            ) {
+                return Err(self.error(node, "record fields cannot be SDK handles or sets"));
+            }
+            fields.push((name.to_owned(), self.rust_type(ty, node)?));
+        }
+        self.resolving.remove(&ty);
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        if let Some(index) = self
+            .records
+            .iter()
+            .position(|record| record.fields == fields)
+        {
+            return Ok(index);
+        }
+        let index = self.records.len();
+        self.records.push(Record { fields });
+        Ok(index)
+    }
+
+    fn bind(&mut self, node: Ast, storage: Storage) -> Result<(P<Symbol>, String)> {
+        if node.kind() != Kind::Identifier {
+            return Err(self.error(node, "destructuring is unsupported"));
+        }
+        let symbol = self.symbol(node)?;
+        let label: String = node
+            .text()
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect();
+        let name = format!("v{}_{}", self.next_name, label);
+        self.next_name += 1;
+        self.bindings.insert(
+            symbol,
+            Binding {
+                name: name.clone(),
+                storage,
+            },
+        );
+        Ok((symbol, name))
+    }
+
+    fn local(&mut self, node: Ast, symbol: P<Symbol>) -> Result<String> {
+        let kind = self.kind_at(node);
+        let binding = self
+            .bindings
+            .get(&symbol)
+            .ok_or_else(|| self.error(node, format!("unsupported identifier {}", node.text())))?;
+        let name = &binding.name;
+        Ok(match binding.storage {
+            Storage::Cell => format!("{name}.get()"),
+            Storage::RefCell => format!("{name}.borrow().clone()"),
+            Storage::Value if kind.is_copy() => name.clone(),
+            Storage::Value => format!("{name}.clone()"),
+        })
+    }
+
+    fn immutable_local(&mut self, node: Ast) -> Option<String> {
+        let node = unparenthesized(node);
+        if node.kind() != Kind::Identifier {
+            return None;
+        }
+        let symbol = self.symbol(node).ok()?;
+        let binding = self.bindings.get(&symbol)?;
+        matches!(binding.storage, Storage::Value).then(|| binding.name.clone())
+    }
+
+    fn truth(&self, value: &str, kind: ValueKind, node: Ast) -> Result<String> {
+        Ok(match kind {
+            ValueKind::Bool => format!("({value})"),
+            ValueKind::Number => format!("sdk::truth_number({value})"),
+            ValueKind::Text => format!("!({value}).is_empty()"),
+            ValueKind::Array
+            | ValueKind::Record
+            | ValueKind::Set
+            | ValueKind::Random
+            | ValueKind::Screen => format!("{{ let _ = {value}; true }}"),
+            _ => return Err(self.error(node, "unsupported truthiness test")),
+        })
+    }
+
+    fn condition(&mut self, node: Ast) -> Result<String> {
+        let value = self.expression(node)?;
+        let kind = self.kind_at(node);
+        self.truth(&value, kind, node)
+    }
+
+    fn assignment(&mut self, left: Ast, value: &str) -> Result<String> {
+        if left.kind() != Kind::Identifier {
+            return Err(self.error(left, "only let locals support reassignment"));
+        }
+        let symbol = self.symbol(left)?;
+        let binding = self
+            .bindings
+            .get(&symbol)
+            .ok_or_else(|| self.error(left, "only let locals support reassignment"))?;
+        let update = match binding.storage {
+            Storage::Value => return Err(self.error(left, "only let locals support reassignment")),
+            Storage::Cell => format!("{}.set(assigned);", binding.name),
+            Storage::RefCell => format!("{}.replace(assigned.clone());", binding.name),
+        };
+        Ok(format!("{{ let assigned = {value}; {update} assigned }}"))
+    }
+
+    fn binary(&mut self, node: Ast) -> Result<String> {
+        use Kind::*;
+        let binary = node.as_binary_expression();
+        let (left, right, operator) = (binary.left(), binary.right(), binary.operator_token());
+        let kind = self.kind_at(left);
+        let other = self.kind_at(right);
+        let rhs = self.expression(right)?;
+        if operator.kind() == EqualsToken {
+            return self.assignment(left, &rhs);
+        }
+
+        let lhs = self.expression(left)?;
+        let both_numbers = kind == ValueKind::Number && other == ValueKind::Number;
+        let same_scalar = kind == other && kind.scalar();
+        let token = match operator.kind() {
+            PlusToken
+                if self.kind_at(node) == ValueKind::Text && kind.scalar() && other.scalar() =>
+            {
+                return Ok(format!("sdk::join({lhs}, {rhs})"));
+            }
+            BarBarToken | AmpersandAmpersandToken if same_scalar => {
+                let test = self.truth("left", kind, left)?;
+                let (yes, no) = if operator.kind() == BarBarToken {
+                    ("left", rhs.as_str())
+                } else {
+                    (rhs.as_str(), "left")
+                };
+                return Ok(format!(
+                    "{{ let left = {lhs}; if {test} {{ {yes} }} else {{ {no} }} }}"
+                ));
+            }
+            PlusEqualsToken | MinusEqualsToken if both_numbers => {
+                let op = if operator.kind() == PlusEqualsToken {
+                    "+"
+                } else {
+                    "-"
+                };
+                return self.assignment(left, &format!("{lhs} {op} {rhs}"));
+            }
+            PlusToken if both_numbers => "+",
+            MinusToken if both_numbers => "-",
+            AsteriskToken if both_numbers => "*",
+            SlashToken if both_numbers => "/",
+            PercentToken if both_numbers => return Ok(format!("sdk::remainder({lhs}, {rhs})")),
+            EqualsEqualsEqualsToken if same_scalar => "==",
+            ExclamationEqualsEqualsToken if same_scalar => "!=",
+            LessThanToken if both_numbers => "<",
+            GreaterThanToken if both_numbers => ">",
+            LessThanEqualsToken if both_numbers => "<=",
+            GreaterThanEqualsToken if both_numbers => ">=",
+            _ => {
+                return Err(self.error(
+                    operator,
+                    format!("unsupported operator {:?}", operator.kind()),
+                ))
+            }
+        };
+        Ok(format!("({lhs} {token} {rhs})"))
+    }
+
+    fn unary(&mut self, operand: Ast, operator: Kind, prefix: bool) -> Result<String> {
+        use Kind::*;
+        let kind = self.kind_at(operand);
+        match operator {
+            ExclamationToken => Ok(format!("(!{})", self.condition(operand)?)),
+            MinusToken | PlusToken if kind == ValueKind::Number => {
+                let operator = if operator == MinusToken { "-" } else { "" };
+                Ok(format!("({operator}({}))", self.expression(operand)?))
+            }
+            PlusPlusToken | MinusMinusToken if kind == ValueKind::Number => {
+                let value = self.expression(operand)?;
+                let op = if operator == PlusPlusToken { "+" } else { "-" };
+                let updated = self.assignment(operand, &format!("previous {op} 1.0_f64"))?;
+                let result = if prefix {
+                    updated
+                } else {
+                    format!("let _ = {updated}; previous")
+                };
+                Ok(format!("{{ let previous = {value}; {result} }}"))
+            }
+            _ => Err(self.error(operand, "unsupported unary expression")),
+        }
+    }
+
+    fn expression(&mut self, node: Ast) -> Result<String> {
+        use Kind::*;
+        if self
+            .checker
+            .get_type_at_location(node)
+            .flags()
+            .contains(TypeFlags::Any)
+        {
+            return Err(self.error(node, "any-valued expressions require a checked type"));
+        }
+        Ok(match node.kind() {
+            ParenthesizedExpression => format!(
+                "({})",
+                self.expression(node.as_parenthesized_expression().expression())?
+            ),
+            NumericLiteral => {
+                let value = node
+                    .text()
+                    .parse::<f64>()
+                    .map_err(|_| self.error(node, "cannot read numeric literal"))?;
+                if value.is_infinite() {
+                    "f64::INFINITY".into()
+                } else {
+                    format!("{value:?}_f64")
+                }
+            }
+            StringLiteral | NoSubstitutionTemplateLiteral => {
+                format!("String::from({:?})", node.text())
+            }
+            TrueKeyword => "true".into(),
+            FalseKeyword => "false".into(),
+            Identifier => {
+                let symbol = self.symbol(node)?;
+                self.local(node, symbol)?
+            }
+            CallExpression => self.call(node, false, false)?,
+            AwaitExpression => {
+                let expression = unparenthesized(node.as_await_expression().expression());
+                self.call(expression, true, false)?
+            }
+            AsExpression => self.cast_json(node)?,
+            ArrayLiteralExpression => {
+                let mut values = String::from("{ let array = sdk::Array::new(); ");
+                for &element in node.elements() {
+                    if element.kind() == SpreadElement {
+                        let value = self.expression(element.as_spread_element().expression())?;
+                        values.push_str(&format!("array.extend({value}); "));
+                    } else {
+                        let value = self.expression(element)?;
+                        values.push_str(&format!("array.push({value}); "));
+                    }
+                }
+                values.push_str("array }");
+                values
+            }
+            ObjectLiteralExpression => self.object(node)?,
+            PropertyAccessExpression => {
+                let access = node.as_property_access_expression();
+                let base = access.expression();
+                let name = access.name().text();
+                if access.question_dot_token().is_some() {
+                    return Err(self.error(node, "optional property access is unsupported"));
+                }
+                let base_kind = self.kind_at(base);
+                if base_kind == ValueKind::F32Buffer && name == "length" {
+                    let value = self.buffer_receiver(base)?;
+                    return Ok(format!("({value}).len_u32()"));
+                }
+                if let Some(local) = self.immutable_local(base) {
+                    if base_kind == ValueKind::Array && name == "length" {
+                        return Ok(format!("{local}.length()"));
+                    }
+                    if base_kind == ValueKind::Record && field_name(name) {
+                        let field = format!("{local}.f_{name}");
+                        let kind = self.kind_at(node);
+                        return Ok(if kind.is_copy() || kind == ValueKind::Screen {
+                            field
+                        } else {
+                            format!("{field}.clone()")
+                        });
+                    }
+                }
+                let value = self.expression(base)?;
+                match base_kind {
+                    ValueKind::Array if name == "length" => format!("({value}).length()"),
+                    ValueKind::Record if field_name(name) => format!("({value}).f_{name}"),
+                    _ => return Err(self.error(node, "unsupported property access")),
+                }
+            }
+            BinaryExpression => self.binary(node)?,
+            PrefixUnaryExpression => {
+                let expr = node.as_prefix_unary_expression();
+                self.unary(expr.operand(), expr.operator(), true)?
+            }
+            PostfixUnaryExpression => {
+                let expr = node.as_postfix_unary_expression();
+                self.unary(expr.operand(), expr.operator(), false)?
+            }
+            ConditionalExpression => {
+                let expr = node.as_conditional_expression();
+                let condition = self.condition(expr.condition())?;
+                let yes = self.expression(expr.when_true())?;
+                let no = self.expression(expr.when_false())?;
+                format!("(if {condition} {{ {yes} }} else {{ {no} }})")
+            }
+            NewExpression => self.construct(node)?,
+            TemplateExpression => {
+                let value = node.as_template_expression();
+                let mut parts = vec![format!("String::from({:?})", value.head().text())];
+                for &span in value.template_spans().nodes() {
+                    let span = span.as_template_span();
+                    if !self.kind_at(span.expression()).scalar() {
+                        return Err(
+                            self.error(span.expression(), "interpolation requires a scalar")
+                        );
+                    }
+                    parts.push(format!(
+                        "sdk::string({})",
+                        self.expression(span.expression())?
+                    ));
+                    parts.push(format!("String::from({:?})", span.literal().text()));
+                }
+                format!("sdk::concat([{}])", parts.join(", "))
+            }
+            _ => return Err(self.error(node, format!("unsupported expression {:?}", node.kind()))),
+        })
+    }
+
+    fn object(&mut self, node: Ast) -> Result<String> {
+        let ty = self.checker.get_type_at_location(node);
+        let record = self.record(ty, node)?;
+        let mut fields = Vec::new();
+        for &prop in node.properties() {
+            let name = property(prop)
+                .ok_or_else(|| self.error(prop, "expected a simple named property"))?;
+            let value = match prop.kind() {
+                Kind::PropertyAssignment => {
+                    self.expression(prop.as_property_assignment().initializer())?
+                }
+                Kind::ShorthandPropertyAssignment
+                    if prop
+                        .as_shorthand_property_assignment()
+                        .object_assignment_initializer()
+                        .is_none() =>
+                {
+                    let symbol = self
+                        .checker
+                        .get_shorthand_assignment_value_symbol(Some(prop))
+                        .ok_or_else(|| self.error(prop, "cannot resolve shorthand property"))?;
+                    self.local(prop.name().unwrap(), symbol)?
+                }
+                _ => return Err(self.error(prop, "unsupported record property")),
+            };
+            fields.push(format!("f_{name}: {value}"));
+        }
+        Ok(format!("Record{record} {{ {} }}", fields.join(", ")))
+    }
+
+    fn closure(&mut self, node: Ast, array_from: bool) -> Result<String> {
+        if node.modifier_flags().intersects(ModifierFlags::Async)
+            || !node.type_parameters().is_empty()
+        {
+            return Err(self.error(node, "requires a synchronous, non-generic function"));
+        }
+        let signature = self.checker.get_signature_from_declaration_exported(node);
+        let returned = self
+            .checker
+            .get_return_type_of_signature_exported(signature);
+        let mut parameters = Vec::new();
+        for (index, &param) in node.parameters().iter().enumerate() {
+            let parameter = param.as_parameter_declaration();
+            if parameter.initializer().is_some()
+                || parameter.dot_dot_dot_token().is_some()
+                || param.postfix_token().is_some()
+            {
+                return Err(self.error(
+                    param,
+                    "optional, rest, and default parameters are unsupported",
+                ));
+            }
+            if array_from && index == 0 {
+                continue; // Array.from({ length }) supplies undefined for this unused value.
+            }
+            let name = parameter.name();
+            let ty = self.checker.get_type_at_location(name);
+            let ty = if self.kind(ty) == ValueKind::Screen {
+                "sdk::Screen<'_, H>".to_owned()
+            } else {
+                self.rust_type(ty, name)?
+            };
+            let (_, name) = self.bind(name, Storage::Value)?;
+            parameters.push(format!("{name}: {ty}"));
+        }
+        let body = node
+            .body()
+            .ok_or_else(|| self.error(node, "requires a function body"))?;
+        let result = self.rust_type(returned, node)?;
+        let start = format!("|{}| -> sdk::Result<{result}>", parameters.join(", "));
+        if body.kind() != Kind::Block {
+            let value = self.expression(body)?;
+            return Ok(format!("{start} {{ Ok({value}) }}"));
+        }
+        let at = self.body.len();
+        self.line(format!("{start} {{"));
+        self.block(body)?;
+        if self.kind(returned) == ValueKind::Void {
+            self.indent += 1;
+            self.line("Ok(())");
+            self.indent -= 1;
+        }
+        self.line("}");
+        let output = self.body.split_off(at).join("\n");
+        Ok(output.trim_start().to_owned())
+    }
+
+    fn variables(&mut self, list: Ast) -> Result<()> {
+        if list.kind() != Kind::VariableDeclarationList
+            || !list.flags().intersects(NodeFlags::Let | NodeFlags::Const)
+            || list.flags().intersects(NodeFlags::Using)
+        {
+            return Err(self.error(list, "requires let or const declarations"));
+        }
+        for &declaration in list.as_variable_declaration_list().declarations().nodes() {
+            let name = declaration.name().unwrap();
+            let init = declaration
+                .initializer()
+                .ok_or_else(|| self.error(declaration, "locals require an initializer"))?;
+            if init.kind() == Kind::ArrowFunction {
+                if !list.flags().contains(NodeFlags::Const) {
+                    return Err(self.error(name, "function bindings must be const"));
+                }
+                let body = self.closure(init, false)?;
+                let (symbol, name) = self.bind(name, Storage::Value)?;
+                self.functions.insert(symbol);
+                self.line(format!("let {name} = {body};"));
+                continue;
+            }
+            let storage = if list.flags().contains(NodeFlags::Let) {
+                if self.kind_at(name).is_copy() {
+                    Storage::Cell
+                } else {
+                    Storage::RefCell
+                }
+            } else {
+                Storage::Value
+            };
+            // Lower the initializer before introducing the binding.
+            let value = self.expression(init)?;
+            let (_, name) = self.bind(name, storage)?;
+            let value = match storage {
+                Storage::Value => value,
+                Storage::Cell => format!("core::cell::Cell::new({value})"),
+                Storage::RefCell => format!("core::cell::RefCell::new({value})"),
+            };
+            self.line(format!("let {name} = {value};"));
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, node: Ast) -> Result<()> {
+        self.indent += 1;
+        if node.kind() == Kind::Block {
+            for &statement in node.statements() {
+                self.statement(statement)?;
+            }
+        } else {
+            self.statement(node)?;
+        }
+        self.indent -= 1;
+        Ok(())
+    }
+
+    fn statement(&mut self, node: Ast) -> Result<()> {
+        use Kind::*;
+        match node.kind() {
+            VariableStatement => self.variables(node.as_variable_statement().declaration_list())?,
+            FunctionDeclaration => {
+                let name = node
+                    .name()
+                    .ok_or_else(|| self.error(node, "requires a local function name"))?;
+                if node.as_function_declaration().asterisk_token().is_some() {
+                    return Err(self.error(node, "generators are unsupported"));
+                }
+                let body = self.closure(node, false)?;
+                let (symbol, name) = self.bind(name, Storage::Value)?;
+                self.functions.insert(symbol);
+                self.line(format!("let {name} = {body};"));
+            }
+            ExpressionStatement => {
+                let expr = node.as_expression_statement().expression();
+                let value = self.expression(expr)?;
+                self.line(format!("let _ = {value};"));
+            }
+            Block => {
+                self.line("{");
+                self.block(node)?;
+                self.line("}");
+            }
+            ReturnStatement => {
+                let value = node
+                    .as_return_statement()
+                    .expression()
+                    .map(|expr| self.expression(expr))
+                    .transpose()?
+                    .unwrap_or_else(|| "()".into());
+                self.line(format!("return Ok({value});"));
+            }
+            ThrowStatement => {
+                let error = node.as_throw_statement().expression();
+                if error.kind() != NewExpression
+                    || !self.global(error.as_new_expression().expression(), "Error")
+                    || error.arguments().len() != 1
+                    || self.kind_at(error.arguments()[0]) != ValueKind::Text
+                {
+                    return Err(self.error(node, "only throw new Error(string) is supported"));
+                }
+                let value = self.expression(error.arguments()[0])?;
+                self.line(format!("return Err({value});"));
+            }
+            ContinueStatement if node.label().is_none() => self.line("continue;"),
+            BreakStatement if node.label().is_none() => self.line("break;"),
+            IfStatement => {
+                let expr = node.as_if_statement();
+                let test = self.condition(expr.expression())?;
+                self.line(format!("if {test} {{"));
+                self.block(expr.then_statement())?;
+                if let Some(other) = expr.else_statement() {
+                    self.line("} else {");
+                    self.block(other)?;
+                }
+                self.line("}");
+            }
+            WhileStatement => {
+                let expr = node.as_while_statement();
+                let test = self.condition(expr.expression())?;
+                self.line(format!("while {test} {{"));
+                self.block(expr.statement())?;
+                self.line("}");
+            }
+            ForStatement => self.for_loop(node)?,
+            ForOfStatement => self.for_of(node)?,
+            TryStatement => self.with_cleanup(node)?,
+            EmptyStatement => {}
+            _ => return Err(self.error(node, format!("unsupported statement {:?}", node.kind()))),
+        }
+        Ok(())
+    }
+
+    fn for_loop(&mut self, node: Ast) -> Result<()> {
+        let expr = node.as_for_statement();
+        let (Some(init), Some(test), Some(step)) =
+            (expr.initializer(), expr.condition(), expr.incrementor())
+        else {
+            return Err(self.error(
+                node,
+                "for loops require an initializer, condition, and increment",
+            ));
+        };
+        self.line("{");
+        self.indent += 1;
+        self.variables(init)?;
+        let first = format!("first{}", self.next_name);
+        self.next_name += 1;
+        self.line(format!("let mut {first} = true;"));
+        self.line("loop {");
+        self.indent += 1;
+        let step = self.expression(step)?;
+        let test = self.condition(test)?;
+        // Increment at the loop head so continue still executes the step.
+        self.line(format!(
+            "if {first} {{ {first} = false; }} else {{ let _ = {step}; }}"
+        ));
+        self.line(format!("if !({test}) {{ break; }}"));
+        let body = expr.statement();
+        for &node in if body.kind() == Kind::Block {
+            body.statements()
+        } else {
+            std::slice::from_ref(&body)
+        } {
+            self.statement(node)?;
+        }
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    fn for_of(&mut self, node: Ast) -> Result<()> {
+        let expr = node.as_for_in_or_of_statement();
+        let init = expr.initializer();
+        if expr.await_modifier().is_some()
+            || init.kind() != Kind::VariableDeclarationList
+            || !init.flags().contains(NodeFlags::Const)
+            || self.kind_at(expr.expression()) != ValueKind::Array
+        {
+            return Err(self.error(
+                node,
+                "for-of requires a const binding and a typed array of values",
+            ));
+        }
+        let declarations = init.as_variable_declaration_list().declarations();
+        let [declaration] = declarations.nodes() else {
+            return Err(self.error(node, "for-of requires exactly one binding"));
+        };
+        let value = self.expression(expr.expression())?;
+        let (_, binding) = self.bind(declaration.name().unwrap(), Storage::Value)?;
+        self.line(format!("for {binding} in ({value}).iter() {{"));
+        self.block(expr.statement())?;
+        self.line("}");
+        Ok(())
+    }
+
+    fn with_cleanup(&mut self, node: Ast) -> Result<()> {
+        let block = node.as_try_statement();
+        let Some(cleanup) = block
+            .finally_block()
+            .filter(|_| block.catch_clause().is_none())
+        else {
+            return Err(self.error(
+                node,
+                "try supports only a finally block that closes the screen",
+            ));
+        };
+        self.line("{");
+        self.indent += 1;
+        self.line("let _finally = sdk::Finally::new(|| {");
+        self.indent += 1;
+        for &statement in cleanup.statements() {
+            if !self.is_screen_close(statement) {
+                return Err(self.error(statement, "finally supports only screen.close()"));
+            }
+            self.statement(statement)?;
+        }
+        self.indent -= 1;
+        self.line("});");
+        // The try body has its own lexical scope.
+        self.statement(block.try_block())?;
+        self.indent -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    fn is_screen_close(&mut self, statement: Ast) -> bool {
+        if statement.kind() != Kind::ExpressionStatement {
+            return false;
+        }
+        let node = statement.as_expression_statement().expression();
+        if node.kind() != Kind::CallExpression || !node.arguments().is_empty() {
+            return false;
+        }
+        let target = node.as_call_expression().expression();
+        if target.kind() != Kind::PropertyAccessExpression {
+            return false;
+        }
+        let member = target.as_property_access_expression();
+        member.name().text() == "close"
+            && member.expression().kind() == Kind::Identifier
+            && self.kind_at(member.expression()) == ValueKind::Screen
+    }
+}
+
+fn property(node: Ast) -> Option<&'static str> {
+    let name = node
+        .name()
+        .filter(|name| name.kind() == Kind::Identifier)?
+        .text();
+    field_name(name).then_some(name)
+}
+
+fn field_name(name: &str) -> bool {
+    let mut chars = name.bytes();
+    chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == b'_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+}
+
+fn unparenthesized(mut node: Ast) -> Ast {
+    while node.kind() == Kind::ParenthesizedExpression {
+        node = node.as_parenthesized_expression().expression();
+    }
+    node
+}

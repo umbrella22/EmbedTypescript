@@ -1,5 +1,8 @@
 {
-  "version": "0.2.0",
-  "engine_id": "2ceba6aeba27ee74f2015292b538ddd8419289fdb05276542e8ca5008b991688",
-  "host_abi": 3
+  "version": "0.3.0",
+  "s31": {
+    "abi": 2,
+    "extension": ".etapp",
+    "rust_target": "riscv32imafc-unknown-none-elf"
+  }
 }

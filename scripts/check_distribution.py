@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Install packaged tools into a temporary project and compile with an empty PATH."""
+"""Install and exercise the packaged toolchain from a detached project."""
 import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -48,12 +49,21 @@ def main():
         run([node, toolchain, 'install', manifests[0]], project, env)
         (project / 'embedts.workspace.json').write_text('{"sdk":"node_modules/@dango/sdk"}')
         (project / 'launcher.json').write_text('{"id":"distribution-check","entry":"main.ts"}')
-        (project / 'main.ts').write_text('import {nowMs} from "@dango/sdk/system";import {Random} from "@dango/sdk/game";export function main():number{return nowMs()+new Random(1).next();}')
+        (project / 'main.ts').write_text('import {nowMs} from "@dango/sdk/system";import {Random} from "@dango/sdk/game";export function main():number{return nowMs()+new Random(1).int(0, 42);}')
         native = run([node, toolchain, 'path'], project, env).strip()
         empty_path = {**env, 'PATH': ''}
+        run([node, launcher, 'check', 'main.ts'], project, empty_path)
+        run([native, 'check', 'main.ts'], project, empty_path)
+        rust_bin = root / 'rust-bin'
+        rust_bin.mkdir()
+        for tool in ('cargo', 'rustc', 'rustup'):
+            path = shutil.which(tool, path=env['PATH'])
+            if path:
+                (rust_bin / tool).symlink_to(path)
+        rust_path = {**env, 'PATH': str(rust_bin)}
         wrapped_output, native_output = root / 'wrapped', root / 'native'
-        run([node, launcher, 'app', '.', '--out', wrapped_output], project, empty_path)
-        run([native, 'app', '.', '--out', native_output], project, empty_path)
+        run([node, launcher, 'app', '.', '--out', wrapped_output], project, rust_path)
+        run([native, 'app', '.', '--out', native_output], project, rust_path)
         report = json.loads((native_output / 'build-report.json').read_text())
         wrapper_report = json.loads((wrapped_output / 'build-report.json').read_text())
         assert report['toolchain'] == wrapper_report['toolchain']
@@ -61,13 +71,15 @@ def main():
         assert report['toolchain'] == identity
         sdk = json.loads((project / 'node_modules/@dango/sdk/package.json').read_text())
         assert report['sdk']['version'] == sdk['version']
-        payload = native_output / 'distribution-check/main.etb'
+        payload = native_output / 'distribution-check/main.etapp'
         data = payload.read_bytes()
-        assert data == (wrapped_output / 'distribution-check/main.etb').read_bytes()
-        assert data[:8] == b'EMBEDTS\0'
-        assert data[16:48].hex() == identity['bytecode']['engine_id']
-        assert struct.unpack_from('<I', data, 48)[0] == identity['bytecode']['host_abi']
-        assert hashlib.sha256(data[84:]).digest() == data[52:84]
+        assert data == (wrapped_output / 'distribution-check/main.etapp').read_bytes()
+        assert data[:8] == b'DGTSAOT\0'
+        abi, entry, initialized, memory, text_start, text_end, relocations = struct.unpack_from('<7I', data, 8)
+        assert abi == identity['s31']['abi'] == report['sdk']['s31']['abi']
+        assert 0 <= text_start <= entry < text_end <= initialized <= memory
+        assert len(data) == 36 + initialized + relocations * 4
+        assert report['applications'][0]['sha256'] == hashlib.sha256(data).hexdigest()
         for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.ts'):
             assert not (native_output / 'distribution-check' / excluded).exists(), excluded
         receipt = {'status': 'passed', 'toolchain': identity, 'sdk': report['sdk'],
@@ -75,7 +87,7 @@ def main():
                    'arch': json.loads(manifests[0].read_text())['arch'],
                    'package_sha256': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in packages},
                    'payload_sha256': hashlib.sha256(data).hexdigest(),
-                   'wrapper_and_native_match': True, 'native_environment': {'PATH': ''},
+                   'wrapper_and_native_match': True, 'native_environment': {'check_path': 'empty', 'build_path': 'rust-only'},
                    'device_executed': False}
     text = json.dumps(receipt, indent=2) + '\n'
     if args.receipt:

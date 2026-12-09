@@ -1,0 +1,8 @@
+{
+  "rust": {
+    "rust:eeg-spectrum": {
+      "path": "native/eeg-spectrum",
+      "types": "native/eeg-spectrum/index.d.ts"
+    }
+  }
+}

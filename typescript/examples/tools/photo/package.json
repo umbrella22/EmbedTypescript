@@ -6,10 +6,6 @@
   "exports": {
     ".": "./scripts/main.ts"
   },
-  "scripts": {
-    "check": "embedts check scripts/main.ts",
-    "build": "embedts app . --out dist"
-  },
   "dependencies": {
     "@dango/sdk": "workspace:*"
   },

@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "s31-native-module"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.package.serde_json]
+opt-level = "z"

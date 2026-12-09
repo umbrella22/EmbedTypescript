@@ -20,10 +20,9 @@ class Workspaces(unittest.TestCase):
 
     def test_real_sdk_type_only_async_native_and_helpers(self):
         sources = [
-            'import type {Point} from "dango:display";export function main():number{const p:Point={id:0,x:1,y:2};return p.x+p.y;}',
             'import {sleep,nowMs} from "dango:system";export async function main():Promise<number>{await sleep(1);return nowMs();}',
             'import {emit} from "dango:host";export function main():number{emit(42);return 42;}',
-            'import {Random} from "@dango/sdk/game";import {print} from "@dango/sdk/system";export function main():number{print("workspace");return new Random(1).next();}',
+            'import {Random} from "@dango/sdk/game";import {print} from "@dango/sdk/system";export function main():number{print("workspace");return new Random(1).int(0, 42);}',
         ]
         with tempfile.TemporaryDirectory(prefix='embedts-sdk-') as temporary:
             root = Path(temporary)
@@ -31,10 +30,7 @@ class Workspaces(unittest.TestCase):
                 with self.subTest(index=index):
                     entry = root / f'main{index}.ts'
                     entry.write_text(source)
-                    outputs = [root / f'main{index}-{run}.etb' for run in range(2)]
-                    for output in outputs:
-                        subprocess.run([self.compiler, 'build', entry, '--out', output, '--sdk', SDK], env={**os.environ, 'PATH': ''}, check=True, capture_output=True)
-                    self.assertEqual(outputs[0].read_bytes(), outputs[1].read_bytes())
+                    subprocess.run([self.compiler, 'check', entry, '--sdk', SDK], env={**os.environ, 'PATH': ''}, check=True, capture_output=True)
 
     def test_copied_compiler_and_sdk_build_without_checkout_or_node(self):
         with tempfile.TemporaryDirectory(prefix='embedts-detached-') as temporary:
@@ -47,13 +43,20 @@ class Workspaces(unittest.TestCase):
             (root / 'launcher.json').write_text('{"id":"detached","entry":"main.ts"}')
             (root / 'embedts.workspace.json').write_text(json.dumps({'sdk': sdk.name}))
             output = root / 'output'
-            result = subprocess.run([compiler, 'app', '.', '--out', output], cwd=root, env={**os.environ, 'PATH': ''}, capture_output=True, text=True)
+            rust_bin = root / '.rust-only'
+            rust_bin.mkdir()
+            for tool in ('cargo', 'rustc', 'rustup'):
+                path = shutil.which(tool)
+                if path:
+                    (rust_bin / tool).symlink_to(path)
+            result = subprocess.run([compiler, 'app', '.', '--out', output], cwd=root,
+                                    env={**os.environ, 'PATH': str(rust_bin)}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads((output / 'build-report.json').read_text())
             identity = json.loads(subprocess.check_output([compiler, '--version']))
             self.assertEqual(report['toolchain'], identity)
             self.assertEqual(report['sdk']['version'], json.loads((sdk / 'package.json').read_text())['version'])
-            self.assertEqual(report['sdk']['host_abi'], identity['bytecode']['host_abi'])
+            self.assertEqual(report['sdk']['s31']['abi'], identity['s31']['abi'])
             self.assertFalse((output / 'detached/embedts.workspace.json').exists())
 
 

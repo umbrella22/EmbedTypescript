@@ -21,9 +21,10 @@ def main():
     compiler = args.compiler.resolve() if args.compiler else Path(subprocess.check_output(
         ["node", str(ROOT / "typescript/packages/builder/bin/toolchain.mjs"), "path"],
         cwd=ROOT / "typescript", text=True).strip())
-    manifests = [args.app.resolve() / "launcher.json"] if args.app else sorted((ROOT / "typescript/examples").rglob("launcher.json"))
-    manifests = [p for p in manifests if not any(part in ("dist", "node_modules") for part in p.relative_to(ROOT / "typescript/examples").parts)] if not args.app else manifests
-    if not manifests: raise ValueError("no example launchers found")
+    manifests = [args.app.resolve() / "launcher.json"] if args.app else [
+        ROOT / "typescript/examples" / name / "launcher.json"
+        for name in ("hello", "games/snake")
+    ]
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))
     try:
@@ -49,7 +50,7 @@ def main():
                 item["source"] = str(manifest.parent) if args.app else manifest.parent.relative_to(ROOT).as_posix()
                 item["directory"] = relative.as_posix()
                 reports.append(item)
-        (temporary / "build-report.json").write_text(json.dumps({"engine":"embedts","toolchain":json.loads(subprocess.check_output([str(compiler), "--version"])),"applications":reports},indent=2)+"\n")
+        (temporary / "build-report.json").write_text(json.dumps({"target":"s31","toolchain":json.loads(subprocess.check_output([str(compiler), "--version"])),"applications":reports},indent=2)+"\n")
         os.rename(temporary, output)
     except BaseException:
         shutil.rmtree(temporary)

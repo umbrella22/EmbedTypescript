@@ -1,12 +1,118 @@
-use embedts_builder::BuildOptions;
+use embedts_builder::{AppTarget, BuildOptions, Result, TargetInstall};
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: embedts check INPUT.ts [--sdk SDK_DIR] | build INPUT.ts --out OUTPUT.etb [--sdk SDK_DIR] | app SOURCE --out NEW_DIRECTORY [--sdk SDK_DIR] | --version";
+const USAGE: &str = "\
+usage:
+  embedts check INPUT.ts [--target s31] [source options]
+  embedts build INPUT.ts --out OUTPUT.etapp [--target s31] [source options]
+                     [--install-target] [--locked] [--offline]
+  embedts app SOURCE [--target s31] [--out NEW_DIRECTORY] [source options]
+                     [--port PORT [--run] [--follow]] [--install-target] [--locked] [--offline]
+  embedts doctor --target s31 [--install-target]
+  embedts push APP_DIRECTORY --port PORT [--run] [--follow]
+  embedts --version
 
-fn run() -> embedts_builder::Result<()> {
+source options: [--sdk SDK_DIR] [--workspace WORKSPACE_DIR] [--rust-root DIR]
+app requires --out, --port, or both. With --port alone the build output is temporary.";
+
+fn value(args: &mut Vec<OsString>, flag: &str) -> Result<Option<OsString>> {
+    let Some(position) = args.iter().position(|arg| arg == flag) else {
+        return Ok(None);
+    };
+    args.remove(position);
+    if position >= args.len()
+        || args[position].to_string_lossy().starts_with("--")
+        || args.iter().any(|arg| arg == flag)
+    {
+        return Err(format!("{flag} requires exactly one value"));
+    }
+    Ok(Some(args.remove(position)))
+}
+
+fn switch(args: &mut Vec<OsString>, flag: &str) -> bool {
+    if let Some(position) = args.iter().position(|arg| arg == flag) {
+        args.remove(position);
+        true
+    } else {
+        false
+    }
+}
+
+fn target_install(args: &mut Vec<OsString>) -> TargetInstall {
+    if switch(args, "--install-target") {
+        TargetInstall::Install
+    } else {
+        TargetInstall::Prompt
+    }
+}
+
+struct DeviceOptions {
+    port: Option<String>,
+    run: bool,
+    follow: bool,
+}
+
+impl DeviceOptions {
+    fn parse(args: &mut Vec<OsString>) -> Result<Self> {
+        let port = value(args, "--port")?
+            .map(|arg| arg.into_string().map_err(|_| "USB port must be UTF-8"))
+            .transpose()?;
+        let run = switch(args, "--run");
+        let follow = switch(args, "--follow");
+        if port.is_none() && (run || follow) {
+            return Err("--run and --follow require --port".into());
+        }
+        Ok(Self { port, run, follow })
+    }
+
+    fn push(&self, app: &Path) -> Result<()> {
+        let port = self.port.as_deref().ok_or("push requires --port PORT")?;
+        embedts_builder::push_app(app, port, self.run, self.follow)
+    }
+}
+
+fn app_target(args: &mut Vec<OsString>) -> Result<AppTarget> {
+    match value(args, "--target")?.as_deref().map(|arg| arg.to_str()) {
+        None | Some(Some("s31")) => Ok(AppTarget::S31),
+        Some(Some("etb")) => Err("EmbedTS bytecode is retired. Rebuild with --target s31".into()),
+        _ => Err("unknown app target; use s31".into()),
+    }
+}
+
+fn build_app(mut args: Vec<OsString>, mut options: BuildOptions) -> Result<()> {
+    let target = app_target(&mut args)?;
+    let install = target_install(&mut args);
+    options.locked = switch(&mut args, "--locked");
+    options.offline = switch(&mut args, "--offline");
+    let out = value(&mut args, "--out")?.map(PathBuf::from);
+    let device = DeviceOptions::parse(&mut args)?;
+    let [source] = args.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let temporary;
+    let output = match out {
+        Some(path) => path,
+        None if device.port.is_some() => {
+            temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
+            temporary.path().join("app")
+        }
+        None => return Err("app requires --out, --port, or both".into()),
+    };
+    let package = embedts_builder::build_app_for_target_with_install(
+        source, &output, &options, target, install,
+    )?;
+    println!("application -> {}", output.display());
+    if device.port.is_some() {
+        device.push(&package)?;
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--version" {
         println!("{}", embedts_builder::toolchain_identity());
@@ -16,31 +122,61 @@ fn run() -> embedts_builder::Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
-    let mut options = BuildOptions::default();
-    while let Some(index) = args.iter().position(|a| a == "--sdk") {
-        if options.sdk.is_some() || index + 1 >= args.len() {
-            return Err("--sdk requires exactly one SDK directory".into());
+    let mut options = BuildOptions {
+        sdk: value(&mut args, "--sdk")?.map(PathBuf::from),
+        workspace: value(&mut args, "--workspace")?.map(PathBuf::from),
+        rust_root: value(&mut args, "--rust-root")?.map(PathBuf::from),
+        ..Default::default()
+    };
+    let source_options =
+        options.sdk.is_some() || options.workspace.is_some() || options.rust_root.is_some();
+    let Some(command) = args.first().and_then(|arg| arg.to_str()) else {
+        return Err(USAGE.into());
+    };
+    match command {
+        "check" => {
+            app_target(&mut args)?;
+            let [_, input] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            let input = Path::new(input);
+            embedts_builder::check_with_options(input, &options)?;
+            println!("{}: checks passed", input.display());
         }
-        args.remove(index);
-        options.sdk = Some(PathBuf::from(args.remove(index)));
-    }
-    match args.as_slice() {
-        [command, input] if command == "check" => {
-            embedts_builder::check_with_options(Path::new(input), &options)?;
-            println!("{}: checks passed", Path::new(input).display());
+        "build" => {
+            app_target(&mut args)?;
+            let install = target_install(&mut args);
+            options.locked = switch(&mut args, "--locked");
+            options.offline = switch(&mut args, "--offline");
+            let output = value(&mut args, "--out")?.ok_or(USAGE)?;
+            let [_, input] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            let count = embedts_builder::build_with_install(input, &output, &options, install)?;
+            println!("{count} bytes -> {}", Path::new(&output).display());
         }
-        [command, input, flag, output] if command == "build" && flag == "--out" => {
-            let count =
-                embedts_builder::build_with_options(Path::new(input), Path::new(output), &options)?;
-            println!("{count} bytes -> {}", Path::new(output).display());
+        "app" => {
+            args.remove(0);
+            build_app(args, options)?;
         }
-        [command, source, flag, output] if command == "app" && flag == "--out" => {
-            embedts_builder::build_app_with_options(
-                Path::new(source),
-                Path::new(output),
-                &options,
-            )?;
-            println!("application -> {}", Path::new(output).display());
+        "doctor" if !source_options => {
+            let install = target_install(&mut args);
+            let target = value(&mut args, "--target")?;
+            if args.len() != 1
+                || target.as_deref().and_then(|target| target.to_str()) != Some("s31")
+            {
+                return Err("usage: embedts doctor --target s31 [--install-target]".into());
+            }
+            let libdir = embedts_builder::check_s31_toolchain(install)?;
+            println!("S31 Rust target ready at {}", libdir.display());
+        }
+        "push" if !source_options => {
+            args.remove(0);
+            let device = DeviceOptions::parse(&mut args)?;
+            let [package] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            device.push(Path::new(package))?;
         }
         _ => return Err(USAGE.into()),
     }

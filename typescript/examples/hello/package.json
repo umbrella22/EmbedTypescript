@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "embedts check scripts/main.ts",
-    "build": "embedts app . --out dist"
+    "build": "node ../build.mjs"
   },
   "dependencies": {
     "@dango/sdk": "workspace:*"
