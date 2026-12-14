@@ -78,3 +78,27 @@ if (rc == EMBEDTS_COMPLETE || rc == EMBEDTS_FAILED || rc == EMBEDTS_PENDING)
 ```
 
 [独立固件](../tests/integration/static/rv32/firmware.c) 自带启动栈、清零、2 KiB 短任务分配区和逻辑输入。它用 `-nostdlib` 链接，包括 C 宿主、TS 程序、Runtime、HTIF 测试输出与断言。HTIF 仅用于模拟器回执与退出。逻辑时钟不是硬件定时器，栈填充水位不是最坏栈深，测试分配区不适合长期运行。**不能把此 ELF 直接刷入一块任意 RV32 板**：真板要匹配指令集、浮点 ABI、内存布局、启动、时钟、分配器和驱动。实测记录和未验项见 [Genesis](genesis.md)。
+
+## 立创实战派 ESP32-C3 真板验证
+
+[独立 C 宿主](../tests/integration/static/esp32c3/main/host.c) 使用 ESP-IDF v6.1.1，目标是 **ESP32-C3 实战派**，不是同名 S3、通用 C3 开发板或 Mosaico。引脚按[板厂 GPIO 和 LCD 例程](https://wiki.lckfb.com/zh-hans/szpi-esp32c3/beginner/peripheral-routines.html)：BOOT 是低有效 GPIO9，ST7789 为 240×320，SCLK/MOSI/CS/DC 分别接 GPIO3/5/4/6，低有效背光接 GPIO2。没有 Wi-Fi、NVS 初始化、dangoOS 或 LVGL。屏幕只是板级 `output.feedback` 指示器，不要求 TS 调用任何显示 API。
+
+激活带 C3 工具链的 ESP-IDF 环境，安装 `riscv32imc-unknown-none-elf` Rust 目标，从仓库根目录运行。IDF 自身的 Python 工具仅用于构建此宿主，不是静态应用编译器的依赖。
+
+```sh
+out=$(mktemp -d)
+app=typescript/examples/headless
+rust/target/debug/embedts build "$app/scripts/main.ts" --mode static --emit staticlib \
+  --target riscv32imc-unknown-none-elf --launcher "$app/launcher.json" --out "$out/app" \
+  --offline --locked
+idf.py -C "$PWD/tests/integration/static/esp32c3" -B "$out/build" \
+  -DIDF_TARGET=esp32c3 -DSDKCONFIG="$out/sdkconfig" -DEMBEDTS_APP="$out/app" app
+```
+
+**这一步只生成应用镜像 `$out/build/embedts_c3.bin`，不写板。** 构建目录的分区表不是板上的分区表。先确认设备身份、启动方式、加密和安全启动状态、既有引导程序兼容性、活动应用位置与大小，并备份所有会擦除的扇区。仅在核对一致后按实际应用偏移写入并校验；不要将应用当成从 `0x0` 写入的合并镜像，也不要用 Spike 的 `rv32imac` 归档替代 `rv32imc`。
+
+验收时观察 UART0（115200，8N1）：
+
+1. 启动打印 `GEN018 cancel=100 live=0`。同一个主任务在等待中取消 100 次，检查重复停止、停止后轮询及释放，然后循环运行原始 headless 应用。
+2. 正常启动后短按 BOOT 再松开，勿按住复位。期待 `pressed=false → true → false`、`feedback=0 → 1 → 0`。每轮校验 TS 日志与真实输入、单调时钟及回调次数，串口只输出前 3 轮、状态变化及每 100 轮的记录。屏幕上 `TS` 下的短条应按下变亮、松开恢复。SPI 仅在状态变化时刷新短条，传输在 STOP 后完成，不计入 TS 等待时间。
+3. `min_ms`/`max_ms` 是本次启动以来所有完成轮次的应用耗时范围，按毫秒取样，等待请求为 25 ms，不是帧率或最坏延迟保证。`peak`/`live` 是应用分配器请求的字节数，不含 IDF、驱动或对齐开销；`stack_free` 是主任务栈历史最小剩余字节，不是应用单独的栈开销。复位后重新验收。串口控制线驱动 GPIO 可验证电气输入，但不能代替手按或确认实际显示效果。
