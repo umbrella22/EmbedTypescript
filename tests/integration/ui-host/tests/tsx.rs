@@ -134,3 +134,17 @@ fn inline_callbacks_must_have_a_stable_dispatch_site() {
     let err=tsx(r#"const a=<view><button key="k" text="ok" onClick={()=>{}} x={1} y={1} width={4} height={5}/></view>;"#).unwrap_err();
     assert!(err.contains("inline onClick requires runView"));
 }
+
+#[test]
+fn page_lifetimes_are_explicit_and_checked() {
+    let lowered = check(&[("main.tsx", r#"import {mount, unmount} from "@embedts/sdk/view";
+        export async function main(): Promise<void> {
+          const m=await mount(<view><label key="x" text="ok" x={1} y={1} width={4} height={5}/></view>);
+          await unmount(m);
+        }"#)]).unwrap();
+    assert!(lowered.contains("sdk::view::unmount"));
+    for hook in ["onMount=\"\"", "onUnmount={true ? 'a' : 'b'}"] {
+        let err = tsx(&format!(r#"const v=<view {hook}><label key="x" text="ok" x={{1}} y={{1}} width={{4}} height={{5}}/></view>;"#)).unwrap_err();
+        assert!(err.contains("lifecycle actions"), "{err}");
+    }
+}

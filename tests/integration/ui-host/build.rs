@@ -25,6 +25,7 @@ fn main() {
         ),
         ("inline", PathBuf::from("inline.tsx")),
         ("reactive", PathBuf::from("reactive.tsx")),
+        ("page", PathBuf::from("page.tsx")),
         ("canvas", PathBuf::from("canvas.ts")),
         ("motion", motion.join("main.tsx")),
         ("device", PathBuf::from("device.ts")),

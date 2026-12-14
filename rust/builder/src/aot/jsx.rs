@@ -128,6 +128,33 @@ impl Lower<'_> {
         self.view_body(node, &mut Tree::default())
     }
 
+    pub(super) fn page(&mut self, node: Ast, args: &[Ast]) -> Result<String> {
+        let [view, action, wake] = *args else {
+            return Err(self.error(node, "runPage requires view, action and wake callbacks"));
+        };
+        for (cb, arity, asynchronous) in [(view, 0, false), (action, 1, false), (wake, 0, true)] {
+            if cb.kind() != Kind::ArrowFunction
+                || cb.parameters().len() != arity
+                || cb.modifier_flags().intersects(ModifierFlags::Async) != asynchronous
+            {
+                return Err(self.error(
+                    cb,
+                    "runPage expects () => view, (action) => void, async () => boolean",
+                ));
+            }
+        }
+        let result = self.function_result(action);
+        if self.kind(result) != ValueKind::Void {
+            return Err(self.error(action, "page action must return void"));
+        }
+        let view = self.closure(view, false, None)?;
+        let action = self.closure(action, false, None)?;
+        let wake = self.closure(wake, false, None)?;
+        Ok(format!(
+            "sdk::view::run_page(sdk, {view}, {action}, {wake}).await?"
+        ))
+    }
+
     // Inline events are compiled beside their render function, not stored in
     // nodes. A direct expression body guarantees both have identical captures.
     pub(super) fn inline_view(&mut self, view: Ast) -> Result<String> {
@@ -185,7 +212,7 @@ impl Lower<'_> {
                 "expected <view> or a function component; <canvas> must be a standalone statement",
             ));
         }
-        root.allow(self, &[])?;
+        root.allow(self, &["onMount", "onUnmount"])?;
         for &child in &root.children {
             self.widget(child, None, tree)?;
         }
@@ -205,6 +232,20 @@ impl Lower<'_> {
                     out.push_str(&format!("nodes.extend(({value}).into_vec()); "))
                 }
             }
+        }
+        if !root.props.is_empty() {
+            let hook = |name| match root.get(name) {
+                None => Ok(String::from("None")),
+                Some(n) if n.kind() == Kind::StringLiteral && !n.text().is_empty() => {
+                    Ok(format!("Some({:?})", n.text()))
+                }
+                Some(n) => Err(self.error(n, "lifecycle actions must be nonempty string literals")),
+            };
+            out.push_str(&format!(
+                "sdk::view::scope(&mut nodes,{}, {})?; ",
+                hook("onMount")?,
+                hook("onUnmount")?
+            ));
         }
         Ok(out + "sdk::Array::from_vec(nodes) }")
     }

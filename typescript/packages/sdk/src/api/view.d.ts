@@ -29,6 +29,17 @@ export function button<Action extends string>(
 /** Show a view in the app's foreground screen. The host releases it when the app stops. */
 export function mount<Action extends string>(view: View<Action>): Promise<MountedView<Action>>;
 
+/** Release the foreground subtree. An acknowledged release invalidates every alias. */
+export function unmount<Action extends string>(mounted: MountedView<Action>): Promise<void>;
+
+/** Mount once and dispatch named lifecycle and click actions. Each async wake
+ * returns true to refresh or false to unmount. Wait for a timer or device in wake. */
+export function runPage(
+  view: () => View<string>,
+  onAction: (action: string) => void,
+  wake: () => Promise<boolean>,
+): Promise<void>;
+
 /** Update text and bounds for the same ordered keys, widget types and actions. */
 export function render<Action extends string>(
   mounted: MountedView<Action>,

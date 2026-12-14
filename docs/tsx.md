@@ -21,11 +21,33 @@ export async function main(): Promise<void> {
 }
 ```
 
-`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。它不是通用响应式追踪：计时器、传感器或异步操作需要主动刷新时，使用 [System Demo](../typescript/examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
+`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。计时器、传感器或异步操作需要主动刷新时，可以用下方 `runPage`，也可用 [System Demo](../typescript/examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
 
 - 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
 - 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../tests/integration/ui-host/Counter.tsx) 和 [调用](../tests/integration/ui-host/reactive.tsx)。
 - 控件使用非空字面量 `key`。同一屏展开后最多 16 个控件，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
+
+## 有边界的页面
+
+```tsx
+import { runPage } from "@embedts/sdk/view";
+import { sleep } from "@embedts/sdk/system";
+
+export async function main(): Promise<void> {
+  let running = true;
+  await runPage(
+    () => <view onMount="enter" onUnmount="exit">
+      <button key="back" text="Back" x={24} y={40} width={200} height={64} onClick="back" />
+    </view>,
+    action => { if (action === "back") running = false; },
+    async () => { await sleep(20); return running; },
+  );
+}
+```
+
+`runPage` 等挂载成功才向第二个回调分发 `onMount`（外层到内层、按节点顺序），随后按批取动作、等待第三个回调。返回 `true` 刷新，`false` 卸载，宿主释放子树、清空事件并确认后才反序分发 `onUnmount`。请在唤醒回调中等待时钟或设备，避免空转；等待期间不会并行派发点击。钩子是非空字面量动作，只能用于 `runPage`，不要与点击动作重名。[嵌套组件示例](../tests/integration/ui-host/page.tsx)。
+
+手动 `mount` 时用 `await unmount(handle)` 归还前台，之后才能重新挂载或打开 Canvas。所有别名一起失效，拒绝卸载时可以重试。两种路径都要求宿主支持 `view.unmount` v1；只有正常完成的页面有退出通知。异常尽力卸载，取消和强停由宿主收尾，不依赖应用回调做硬件清理。
 
 ## 布局和画布
 

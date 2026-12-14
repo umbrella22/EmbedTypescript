@@ -13,7 +13,7 @@ declare global {
   namespace JSX {
     type Element = View<string>;
     interface IntrinsicElements {
-      view: {};
+      view: { onMount?: string; onUnmount?: string };
       label: Widget;
       button: Widget & { onClick: string | (() => void) };
       row: Layout;

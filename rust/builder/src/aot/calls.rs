@@ -60,6 +60,10 @@ impl Lower<'_> {
             Some("open") => Some("display"),
             Some("exists" | "readText" | "writeText") => Some("storage"),
             Some("mount" | "render" | "runView" | "pollActions") => Some("view"),
+            Some("unmount" | "runPage") => {
+                self.services.standard.insert("view.unmount".into());
+                Some("view")
+            }
             _ => None,
         };
         if let Some(service) = standard {
@@ -115,6 +119,8 @@ impl Lower<'_> {
                         | "readText"
                         | "writeText"
                         | "mount"
+                        | "unmount"
+                        | "runPage"
                         | "render"
                         | "runView"
                         | "pollActions"
@@ -233,6 +239,9 @@ impl Lower<'_> {
         if external == Some("rgb") && args.len() == 1 {
             return self.color(args[0], true);
         }
+        if external == Some("runPage") {
+            return self.page(node, args);
+        }
         if external == Some("runView") {
             if let [view] = args {
                 return self.inline_view(*view);
@@ -279,6 +288,10 @@ impl Lower<'_> {
             Some("exists") if arity == 1 => ("sdk.storage_exists", ".await?"),
             Some("readText") if arity == 1 => ("sdk.storage_read_text", ".await?"),
             Some("writeText") if arity == 2 => ("sdk.storage_write_text", ".await?"),
+            Some("unmount") if arity == 1 => {
+                values.insert(0, "sdk".into());
+                ("sdk::view::unmount", ".await?")
+            }
             Some("mount" | "pollActions") if arity == 1 => {
                 values.insert(0, "sdk".into());
                 if external == Some("mount") {

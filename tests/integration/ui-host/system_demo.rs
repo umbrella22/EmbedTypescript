@@ -27,6 +27,17 @@ mod inline {
     include!(concat!(env!("OUT_DIR"), "/inline.rs"));
 }
 
+#[allow(
+    unused_parens,
+    unused_variables,
+    unused_imports,
+    non_snake_case,
+    while_true
+)]
+mod page {
+    include!(concat!(env!("OUT_DIR"), "/page.rs"));
+}
+
 use embedts_ui_rslvgl::{Adapter, wire as view_wire};
 use rs_lvgl_sys as lv;
 use serde_json::{Value, json};
@@ -111,6 +122,12 @@ impl sdk::Host for Host {
         panic!("unexpected input request")
     }
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
+        if self.fail_operation.get() == Some("poll") && request == [view_wire::POLL_ACTIONS] {
+            return Err("injected poll failure".into());
+        }
+        if self.fail_operation.get() == Some("release") && request == [view_wire::UNMOUNT] {
+            return Err("injected release failure".into());
+        }
         if request == [view_wire::POLL_ACTIONS] && self.taps.get() > 0 {
             // SAFETY: run on the LVGL owner thread after mounting the demo's three widgets.
             unsafe {
@@ -155,12 +172,32 @@ fn check_mount_rollback(context: &sdk::Context<'_, Host>) {
     let error = mount("invalid\0text").err().expect("mount must fail");
     assert_eq!(error, "UI text contains a NUL");
     assert_eq!(children(host), 0);
-    assert!(mount("valid").is_ok());
+    let handle = mount("valid").unwrap();
     assert_eq!(children(host), 1);
     let error = mount("duplicate").err().expect("duplicate mount must fail");
     assert_eq!(error, "a view is already mounted");
     assert_eq!(children(host), 1);
-    host.adapter.borrow_mut().release();
+    host.fail_operation.set(Some("release"));
+    assert_eq!(
+        ready(sdk::view::unmount(context, handle.clone())).unwrap_err(),
+        "injected release failure"
+    );
+    assert_eq!(children(host), 1);
+    host.fail_operation.set(None);
+    ready(sdk::view::unmount(context, handle.clone())).unwrap();
+    let replacement = mount("replacement").unwrap();
+    assert!(ready(sdk::view::poll_actions(context, handle.clone())).is_err());
+    assert!(
+        ready(sdk::view::render(
+            context,
+            handle.clone(),
+            sdk::Array::from_vec(vec![node("first", "wrong"), node("second", "old")])
+        ))
+        .is_err()
+    );
+    assert!(ready(sdk::view::unmount(context, handle)).is_err());
+    assert_eq!(children(host), 1);
+    ready(sdk::view::unmount(context, replacement)).unwrap();
 }
 
 fn check_launch(context: &sdk::Context<'_, Host>, count: &str) {
@@ -194,6 +231,48 @@ fn check_launch(context: &sdk::Context<'_, Host>, count: &str) {
     assert_eq!(children(host), 0);
 }
 
+fn check_page(context: &sdk::Context<'_, Host>) {
+    let host = context.host;
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..50 {
+        host.taps.set(4);
+        host.messages.borrow_mut().clear();
+        let mut app = pin!(page::main(context));
+        for _ in 0..4 {
+            assert!(app.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(children(host), 1);
+        }
+        assert_eq!(app.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+        assert_eq!(children(host), 0);
+        let expected = [
+            "page+:0",
+            "counter+:0",
+            "inc:1",
+            "inc:2",
+            "counter-:2",
+            "page-:2",
+        ];
+        assert_eq!(*host.messages.borrow(), expected.repeat(2));
+    }
+    host.messages.borrow_mut().clear();
+    host.fail_operation.set(Some("poll"));
+    assert_eq!(
+        ready(page::main(context)).unwrap_err(),
+        "injected poll failure"
+    );
+    host.fail_operation.set(None);
+    assert_eq!(children(host), 0);
+    assert_eq!(*host.messages.borrow(), ["page+:0", "counter+:0"]);
+    host.messages.borrow_mut().clear();
+    {
+        let mut app = pin!(page::main(context));
+        assert!(app.as_mut().poll(&mut cx).is_pending());
+    }
+    host.adapter.borrow_mut().release(); // STOP, no calls into a dropped future
+    assert_eq!(children(host), 0);
+    assert_eq!(*host.messages.borrow(), ["page+:0", "counter+:0"]);
+}
+
 #[test]
 fn generated_system_demo_uses_native_views_and_storage() {
     // The test owns LVGL and its display on this thread.
@@ -218,6 +297,7 @@ fn generated_system_demo_uses_native_views_and_storage() {
             host: &host,
         };
         check_mount_rollback(&context);
+        check_page(&context);
         for mut app in [
             Box::pin(reactive::main(&context))
                 as std::pin::Pin<Box<dyn Future<Output = sdk::Result<()>> + '_>>,

@@ -1229,6 +1229,8 @@ impl SdkCapability {
                 "label",
                 "button",
                 "mount",
+                "unmount",
+                "runPage",
                 "render",
                 "pollActions",
                 "runView",

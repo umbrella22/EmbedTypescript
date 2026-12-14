@@ -9,8 +9,8 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6，GEN-018 独立固件已在立创实战派 ESP32-C3 上运行。尚未发布 |
-| 下一项 | Phase 3 · Bloom：页面与组件生命周期、资源作用域。C3 手按 BOOT 和屏幕观感另待人工确认；本次非跨厂商验证 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 1/4。尚未发布 |
+| 下一项 | GEN-020：signal / computed 与局部求值。保持 Canvas 与 View 排他所有权。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
 | 最近证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
@@ -178,6 +178,13 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - 主题包含颜色、字体、间距、圆角，静态值编译期展开。先做 Switch、Slider、Progress、Image、Icon，再评估列表、容器、导航、输入和弹层。
 - 将当前单屏 16 控件限制演进为可校验的宿主能力与资源预算，保留超限诊断。以计数器和异步设备仪表验证重复挂载、卸载、局部更新及无泄漏。
 
+### Bloom 验收项
+
+- [x] GEN-019：显式卸载及页面/组件挂载与卸载事件；重复挂载、失败、强停、旧句柄和残留事件检查。
+- [ ] GEN-020：轻量 signal/computed 与局部求值；验证无变化、批量事件、时钟/设备唤醒，记录回退边界。
+- [ ] GEN-021：编译期主题、基础控件与宿主预算；不把样式字面量解析下放到设备。
+- [ ] GEN-022：两仓回归、计数器与异步设备仪表验收；主机和 S31 的证据分开记录。
+
 ## Phase 4 · Pulse — 0.9.0 图形与资源优化
 
 - 编译器辅助推导脏区，覆盖旧/新位置、相交、遮挡及裁剪；与完整重绘逐像素对照，不能证明安全时回退。
@@ -222,3 +229,5 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | GEN-018 写入 | `idf.py … app`，ESP-IDF v6.1.1、C ABI v1。应用 180,096 B（SHA256 ce3f632e…），用户脚本显式指定串口、偏移改为 0x10000，仅写 44 个扇区。ROM 无 stub、16 B/2 ms，写 33 s，逐字节回读 26.7 s；含填充的区间及外部两段另核 ROM 摘要，非目标区未变。由板上原 v5.1.5 引导启动。见 `trial.log`、`boot1.log`。 | 复位、GPIO 与重复执行 |
 | 2026-12-15 | GEN-018 通过 | `keys.log`：RTS 复位再启动，100 次等待中取消及 1,000 轮完成，计时 25–26 ms，分配请求峰值 240 B、每轮 STOP 0，主任务最少余栈 5,464 B。DTR 驱动真实 GPIO9 三次按下/松开，按下轮次反馈为 1、松开为 0，ST7789 状态条 SPI 传输完成。无软件键态注入；未手按、未目视屏幕、未验证跨芯片厂商。`archives.log`：最终 ELF 中应用归档贡献 Flash 17,930 B、BSS 16 B，非整机占用。 | Freedom 6/6，板上保留演示；Bloom 尚未开始。 |
 | 2026-12-15 | GEN-018 归档 | 20d1f13：`./scripts/check.sh`、独立静态交付 4 项检查通过，误传 RV32IMAC 归档按预期被 CMake 拒绝。`gen018-c3-20261215-20d1f13` 的 31 项文件校验通过；源码、固件回读 SHA256、两次启动的 ELF 摘要前缀与按键记录已交叉核对。原厂数据与设备专用脚本不入库、不随归档。串口已释放。 | Bloom；未推送或发布。 |
+| 2026-12-15 | Bloom 开工 | 起点 e34d9b7 / 49f7de2；S31 R1 串口空闲、代次 12 Ready、Photo 在位。`target/bloom.RpEvI7/health-before.log`。当前 View 仅 mount / render / poll，宿主 STOP 才释放，不存在可重复卸载协议。 | GEN-019，新操作按服务能力独立协商。 |
+| 2026-12-15 | GEN-019 | ABI 4 新增独立 `view.unmount` v1，`runPage` 静态作用域与显式释放。`target/bloom.RpEvI7/`：`ui-19.log` 真实生成代码 + LVGL 连续 100 轮嵌套进出、旧别名、失败回滚、拒绝重试和取消释放；`lvgl-19.log` 残留事件清除，`workspace-19.log`、`os-19.log`、`os-fw.log` 主机回归和 TS 固件交叉构建通过。未更新 S31。 | GEN-020 |

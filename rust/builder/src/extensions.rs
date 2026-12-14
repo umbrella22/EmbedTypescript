@@ -64,6 +64,7 @@ pub(crate) fn register(
                     "display"
                         | "display.waveform"
                         | "view"
+                        | "view.unmount"
                         | "storage"
                         | "system.supports"
                         | "app.string_arg"
