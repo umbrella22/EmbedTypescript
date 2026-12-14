@@ -1,8 +1,8 @@
 import { open, rgb, type Screen } from "@dango/sdk/display";
 import { at, boolArg } from "@dango/sdk/game";
-import { f32, f32Buffer, u32, type F32, type F32Buffer, type U32 } from "@dango/sdk/numeric";
+import { f32, f32Buffer, numberArray, u32, type F32, type F32Buffer, type U32 } from "@dango/sdk/numeric";
 import { nowMs, print, sleep } from "@dango/sdk/system";
-import { request } from "@dango/sdk/native";
+import { exists, readText } from "@dango/sdk/storage";
 import {
   decode_samples as decodeSamples, fir_decimate as rustFir,
   sigma_envelopes as sigmaEnvelopes, welch as rustWelch,
@@ -33,7 +33,7 @@ const threshold = 19;
 const history = 52;
 const pi = 3.141592653589793;
 const lsbUv = 4500000 / (24 * 8388608);
-const assetRoot = "/data/apps/eeg-replay-ts/recording/";
+const assetRoot = "asset:recording/";
 
 const bg = rgb(0x080d15);
 const card = rgb(0x101926);
@@ -306,10 +306,10 @@ export async function main(): Promise<void> {
     screen.text(22, 437, "Loading recording", { fontSize: 20, color: ink });
     if (!(await screen.present())) throw new Error("missing EEG loading frame");
 
-    const input1: number[] = [];
-    const input2: number[] = [];
+    const input1 = numberArray(u32(frames));
+    const input2 = numberArray(u32(frames));
     const preloadStart = nowMs();
-    const packed = (await request("storage.exists", JSON.stringify([assetRoot + "0.b64"]))) as boolean;
+    const packed = await exists(assetRoot + "0.b64");
     const chunkFrames = packed ? 5000 : 2000;
     const extension = packed ? ".b64" : ".json";
     let readMs = 0;
@@ -318,7 +318,7 @@ export async function main(): Promise<void> {
     for (let start = 0; start < frames; start += chunkFrames) {
       const file = assetRoot + start + extension;
       const readStart = nowMs();
-      const text = (await request("storage.read_text", JSON.stringify([file]))) as string;
+      const text = await readText(file);
       const parseStart = nowMs();
       const chunk = packed ? decodeSamples(text, u32(chunkFrames)) : (JSON.parse(text) as number[]);
       if (chunk.length !== chunkFrames * 2) throw new Error("unexpected EEG chunk length");
@@ -415,7 +415,7 @@ export async function main(): Promise<void> {
       " present_p50_p95_max_ms=" + summarize(presentMs));
     print("eeg.cadence interval_p50_p95_max_ms=" + summarize(cadenceMs));
     const referencePath = assetRoot + "reference.json";
-    const referenceText = (await request("storage.read_text", JSON.stringify([referencePath]))) as string;
+    const referenceText = await readText(referencePath);
     compare(fp1, fp2, powers, JSON.parse(referenceText) as Reference);
     print("eeg.done");
     while (true) await sleep(1000);

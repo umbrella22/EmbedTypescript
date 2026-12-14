@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "dragonbox_ecma"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd8e701084c37e7ef62d3f9e453b618130cbc0ef3573847785952a3ac3f746bf"
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -42,6 +48,7 @@ dependencies = [
 name = "s31-native-module"
 version = "0.1.0"
 dependencies = [
+ "dragonbox_ecma",
  "libm",
  "serde_json",
 ]

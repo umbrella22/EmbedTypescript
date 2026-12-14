@@ -65,7 +65,7 @@ fn reads_borrow_immutable_values_and_keep_reassigned_array_arguments() {
     .unwrap();
     let lowered = check_with_options(entry, &options).unwrap();
     assert!(lowered.lines().any(|line| {
-        line.contains(".borrow().clone(); sdk::at(&array, ") && line.contains(".replace(")
+        line.contains(".borrow().clone(); value }; sdk::at(&array, ") && line.contains(".replace(")
     }));
     assert!(lowered
         .lines()

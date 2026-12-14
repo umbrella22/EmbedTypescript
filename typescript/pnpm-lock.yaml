@@ -242,6 +242,16 @@ importers:
         specifier: workspace:*
         version: link:../../packages/builder
 
+  examples/motion-lab:
+    dependencies:
+      '@dango/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@embedts/builder':
+        specifier: workspace:*
+        version: link:../../packages/builder
+
   examples/system-demo:
     dependencies:
       '@dango/sdk':

@@ -5,8 +5,11 @@ use crate::{
     Result,
 };
 mod calls;
+mod device;
+mod modules;
 mod numeric;
 mod rust;
+mod values;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tsrs_ast::{
@@ -71,8 +74,14 @@ struct Lower<'a> {
     imports: HashMap<P<Symbol>, &'static str>,
     rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
     used_rust_modules: BTreeSet<String>,
+    services: BTreeSet<String>,
     bindings: HashMap<P<Symbol>, Binding>,
-    functions: HashSet<P<Symbol>>,
+    functions: HashMap<P<Symbol>, Ast>,
+    aliases: HashMap<P<Symbol>, P<Symbol>>,
+    catching: bool,
+    has_catch: bool,
+    asynchronous: bool,
+    return_type: Option<P<Type>>,
     records: Vec<Record>,
     resolving: HashSet<P<Type>>,
     body: Vec<String>,
@@ -82,6 +91,7 @@ struct Lower<'a> {
 
 pub(crate) struct Lowered {
     pub source: String,
+    pub services: BTreeSet<String>,
     pub rust_modules: Vec<RustModule>,
 }
 
@@ -114,8 +124,14 @@ pub(crate) fn lower(
         imports: HashMap::new(),
         rust_imports: HashMap::new(),
         used_rust_modules: BTreeSet::new(),
+        services: BTreeSet::new(),
         bindings: HashMap::new(),
-        functions: HashSet::new(),
+        functions: HashMap::new(),
+        aliases: HashMap::new(),
+        catching: false,
+        has_catch: false,
+        asynchronous: false,
+        return_type: None,
         records: Vec::new(),
         resolving: HashSet::new(),
         body: Vec::new(),
@@ -154,10 +170,7 @@ impl Lower<'_> {
         let body = main
             .body()
             .ok_or_else(|| self.error(main, "main requires a body"))?;
-        let signature = self.checker.get_signature_from_declaration_exported(main);
-        let mut result = self
-            .checker
-            .get_return_type_of_signature_exported(signature);
+        let mut result = self.function_result(main);
         if main.modifier_flags().intersects(ModifierFlags::Async) {
             result = self
                 .checker
@@ -172,28 +185,14 @@ impl Lower<'_> {
             ));
         }
 
-        for &node in statements {
-            if node.kind() == Kind::ImportDeclaration {
-                self.import(node)?;
-            }
-        }
+        self.return_type = Some(result);
         let result = self.rust_type(result, main)?;
         self.line(format!("pub async fn main<H: sdk::Host>(sdk: &sdk::Context<'_, H>) -> sdk::Result<{result}> {{"));
         self.indent += 1;
-        for &node in statements {
-            if node != main {
-                match node.kind() {
-                    Kind::ImportDeclaration | Kind::InterfaceDeclaration | Kind::TypeAliasDeclaration => {}
-                    Kind::VariableStatement | Kind::FunctionDeclaration
-                        if !node.modifier_flags().intersects(ModifierFlags::Ambient) => self.statement(node)?,
-                    _ => return Err(self.error(node, "only imports, type declarations, and initialized values or functions are supported at module scope")),
-                }
-            }
-        }
+        self.declarations(main)?;
+        self.asynchronous = true;
         self.block(body)?;
-        if kind == ValueKind::Void {
-            self.line("Ok(())");
-        }
+        self.function_end(kind);
         self.indent -= 1;
         self.line("}");
 
@@ -214,14 +213,16 @@ impl Lower<'_> {
             .map(|name| self.workspace.rust_modules[name].clone())
             .collect();
         Ok(Lowered {
+            services: self.services,
             source,
             rust_modules,
         })
     }
 
     fn error(&self, node: Ast, message: impl std::fmt::Display) -> String {
-        let start = tsrs_scanner::get_token_pos_of_node(node, self.file, false);
-        format!("{}: S31 AOT {message}", location(&self.file, start))
+        let file = ast::get_source_file_of_node(node).unwrap_or(self.file);
+        let start = tsrs_scanner::get_token_pos_of_node(node, file, false);
+        format!("{}: S31 AOT {message}", location(&file, start))
     }
 
     fn line(&mut self, line: impl AsRef<str>) {
@@ -230,9 +231,11 @@ impl Lower<'_> {
     }
 
     fn symbol(&mut self, node: Ast) -> Result<P<Symbol>> {
-        self.checker
+        let symbol = self
+            .checker
             .get_symbol_at_location_exported(node)
-            .ok_or_else(|| self.error(node, "cannot resolve this identifier"))
+            .ok_or_else(|| self.error(node, "cannot resolve this identifier"))?;
+        Ok(self.aliases.get(&symbol).copied().unwrap_or(symbol))
     }
 
     fn global(&mut self, node: Ast, name: &str) -> bool {
@@ -243,7 +246,7 @@ impl Lower<'_> {
                 .get_symbol_at_location_exported(node)
                 .and_then(|symbol| symbol.value_declaration())
                 .and_then(ast::get_source_file_of_node)
-                .is_some_and(|file| file != self.file)
+                .is_some_and(|file| file.file_name().ends_with(".d.ts"))
     }
 
     fn import(&mut self, node: Ast) -> Result<()> {
@@ -276,7 +279,10 @@ impl Lower<'_> {
                     .sdk_capabilities
                     .iter()
                     .any(|(&capability, specifier)| {
-                        specifier == module && capability.imports().contains(&original)
+                        specifier == module
+                            && (capability.imports().contains(&original)
+                                || (capability == SdkCapability::Device
+                                    && device::operation(original).is_some()))
                     });
             if !supported {
                 return Err(self.error(
@@ -448,7 +454,9 @@ impl Lower<'_> {
         let name = &binding.name;
         Ok(match binding.storage {
             Storage::Cell => format!("{name}.get()"),
-            Storage::RefCell => format!("{name}.borrow().clone()"),
+            // A read yields an owned JS value. End the borrow before evaluating
+            // the next operand, a callback, or even a for-of loop body.
+            Storage::RefCell => format!("{{ let value = {name}.borrow().clone(); value }}"),
             Storage::Value if kind.is_copy() => name.clone(),
             Storage::Value => format!("{name}.clone()"),
         })
@@ -469,6 +477,7 @@ impl Lower<'_> {
             ValueKind::Bool => format!("({value})"),
             ValueKind::Number => format!("sdk::truth_number({value})"),
             ValueKind::Text => format!("!({value}).is_empty()"),
+            ValueKind::Void => format!("{{ {value}; false }}"),
             ValueKind::Array
             | ValueKind::Record
             | ValueKind::Set
@@ -486,9 +495,15 @@ impl Lower<'_> {
         self.truth(&value, kind, node)
     }
 
-    fn assignment(&mut self, left: Ast, value: &str) -> Result<String> {
+    fn assignment(&mut self, left: Ast, value: &str, source: Option<P<Type>>) -> Result<String> {
         if left.kind() != Kind::Identifier {
             return Err(self.error(left, "only let locals support reassignment"));
+        }
+        let mut stored = String::from("assigned.clone()");
+        if let Some(source) = source {
+            // (narrow = wide) evaluates to wide, not the projected binding.
+            let target = self.checker.get_type_at_location(left);
+            stored = self.project(left, stored, source, target)?;
         }
         let symbol = self.symbol(left)?;
         let binding = self
@@ -498,7 +513,7 @@ impl Lower<'_> {
         let update = match binding.storage {
             Storage::Value => return Err(self.error(left, "only let locals support reassignment")),
             Storage::Cell => format!("{}.set(assigned);", binding.name),
-            Storage::RefCell => format!("{}.replace(assigned.clone());", binding.name),
+            Storage::RefCell => format!("{}.replace({stored});", binding.name),
         };
         Ok(format!("{{ let assigned = {value}; {update} assigned }}"))
     }
@@ -509,10 +524,20 @@ impl Lower<'_> {
         let (left, right, operator) = (binary.left(), binary.right(), binary.operator_token());
         let kind = self.kind_at(left);
         let other = self.kind_at(right);
-        let rhs = self.expression(right)?;
         if operator.kind() == EqualsToken {
-            return self.assignment(left, &rhs);
+            if kind == ValueKind::Record
+                && other == ValueKind::Record
+                && unparenthesized(right).kind() != ObjectLiteralExpression
+            {
+                let source = self.checker.get_type_at_location(right);
+                let rhs = self.expression(right)?;
+                return self.assignment(left, &rhs, Some(source));
+            }
+            let target = self.checker.get_type_at_location(left);
+            let rhs = self.expression_as(right, target)?;
+            return self.assignment(left, &rhs, None);
         }
+        let rhs = self.expression(right)?;
 
         let lhs = self.expression(left)?;
         let both_numbers = kind == ValueKind::Number && other == ValueKind::Number;
@@ -540,7 +565,7 @@ impl Lower<'_> {
                 } else {
                     "-"
                 };
-                return self.assignment(left, &format!("{lhs} {op} {rhs}"));
+                return self.assignment(left, &format!("{lhs} {op} {rhs}"), None);
             }
             PlusToken if both_numbers => "+",
             MinusToken if both_numbers => "-",
@@ -575,7 +600,7 @@ impl Lower<'_> {
             PlusPlusToken | MinusMinusToken if kind == ValueKind::Number => {
                 let value = self.expression(operand)?;
                 let op = if operator == PlusPlusToken { "+" } else { "-" };
-                let updated = self.assignment(operand, &format!("previous {op} 1.0_f64"))?;
+                let updated = self.assignment(operand, &format!("previous {op} 1.0_f64"), None)?;
                 let result = if prefix {
                     updated
                 } else {
@@ -618,31 +643,33 @@ impl Lower<'_> {
             }
             TrueKeyword => "true".into(),
             FalseKeyword => "false".into(),
+            Identifier if self.global(node, "NaN") => "f64::NAN".into(),
+            Identifier if self.global(node, "Infinity") => "f64::INFINITY".into(),
             Identifier => {
                 let symbol = self.symbol(node)?;
                 self.local(node, symbol)?
             }
-            CallExpression => self.call(node, false, false)?,
+            CallExpression => {
+                let ty = self.checker.get_type_at_location(node);
+                if self.kind(ty) == ValueKind::Array {
+                    self.array_call(node, ty)?
+                } else {
+                    self.call(node, false, false)?
+                }
+            }
             AwaitExpression => {
                 let expression = unparenthesized(node.as_await_expression().expression());
                 self.call(expression, true, false)?
             }
             AsExpression => self.cast_json(node)?,
             ArrayLiteralExpression => {
-                let mut values = String::from("{ let array = sdk::Array::new(); ");
-                for &element in node.elements() {
-                    if element.kind() == SpreadElement {
-                        let value = self.expression(element.as_spread_element().expression())?;
-                        values.push_str(&format!("array.extend({value}); "));
-                    } else {
-                        let value = self.expression(element)?;
-                        values.push_str(&format!("array.push({value}); "));
-                    }
-                }
-                values.push_str("array }");
-                values
+                let ty = self.checker.get_type_at_location(node);
+                self.array(node, ty)?
             }
-            ObjectLiteralExpression => self.object(node)?,
+            ObjectLiteralExpression => {
+                let ty = self.checker.get_type_at_location(node);
+                self.object(node, ty)?
+            }
             PropertyAccessExpression => {
                 let access = node.as_property_access_expression();
                 let base = access.expression();
@@ -662,7 +689,7 @@ impl Lower<'_> {
                     if base_kind == ValueKind::Record && field_name(name) {
                         let field = format!("{local}.f_{name}");
                         let kind = self.kind_at(node);
-                        return Ok(if kind.is_copy() || kind == ValueKind::Screen {
+                        return Ok(if kind.is_copy() {
                             field
                         } else {
                             format!("{field}.clone()")
@@ -715,46 +742,21 @@ impl Lower<'_> {
         })
     }
 
-    fn object(&mut self, node: Ast) -> Result<String> {
-        let ty = self.checker.get_type_at_location(node);
-        let record = self.record(ty, node)?;
-        let mut fields = Vec::new();
-        for &prop in node.properties() {
-            let name = property(prop)
-                .ok_or_else(|| self.error(prop, "expected a simple named property"))?;
-            let value = match prop.kind() {
-                Kind::PropertyAssignment => {
-                    self.expression(prop.as_property_assignment().initializer())?
-                }
-                Kind::ShorthandPropertyAssignment
-                    if prop
-                        .as_shorthand_property_assignment()
-                        .object_assignment_initializer()
-                        .is_none() =>
-                {
-                    let symbol = self
-                        .checker
-                        .get_shorthand_assignment_value_symbol(Some(prop))
-                        .ok_or_else(|| self.error(prop, "cannot resolve shorthand property"))?;
-                    self.local(prop.name().unwrap(), symbol)?
-                }
-                _ => return Err(self.error(prop, "unsupported record property")),
-            };
-            fields.push(format!("f_{name}: {value}"));
-        }
-        Ok(format!("Record{record} {{ {} }}", fields.join(", ")))
+    fn function_result(&mut self, node: Ast) -> P<Type> {
+        let signature = self.checker.get_signature_from_declaration_exported(node);
+        self.checker
+            .get_return_type_of_signature_exported(signature)
     }
 
-    fn closure(&mut self, node: Ast, array_from: bool) -> Result<String> {
-        if node.modifier_flags().intersects(ModifierFlags::Async)
-            || !node.type_parameters().is_empty()
-        {
+    fn closure(&mut self, node: Ast, array_from: bool, output: Option<P<Type>>) -> Result<String> {
+        let is_async = node.modifier_flags().intersects(ModifierFlags::Async);
+        if (is_async && (array_from || output.is_some())) || !node.type_parameters().is_empty() {
             return Err(self.error(node, "requires a synchronous, non-generic function"));
         }
-        let signature = self.checker.get_signature_from_declaration_exported(node);
-        let returned = self
-            .checker
-            .get_return_type_of_signature_exported(signature);
+        let mut returned = output.unwrap_or_else(|| self.function_result(node));
+        if is_async {
+            returned = self.awaited(returned, node)?;
+        }
         let mut parameters = Vec::new();
         for (index, &param) in node.parameters().iter().enumerate() {
             let parameter = param.as_parameter_declaration();
@@ -784,19 +786,29 @@ impl Lower<'_> {
             .body()
             .ok_or_else(|| self.error(node, "requires a function body"))?;
         let result = self.rust_type(returned, node)?;
-        let start = format!("|{}| -> sdk::Result<{result}>", parameters.join(", "));
+        let prefix = if is_async { "async " } else { "" };
+        let start = format!(
+            "{prefix}|{}| -> sdk::Result<{result}>",
+            parameters.join(", ")
+        );
         if body.kind() != Kind::Block {
-            let value = self.expression(body)?;
+            let value = self.expression_as(body, returned)?;
             return Ok(format!("{start} {{ Ok({value}) }}"));
         }
         let at = self.body.len();
         self.line(format!("{start} {{"));
+        let outer = self.return_type.replace(returned);
+        let was_catching = std::mem::take(&mut self.catching);
+        let outer_has_catch = std::mem::take(&mut self.has_catch);
+        let was_async = std::mem::replace(&mut self.asynchronous, is_async);
         self.block(body)?;
-        if self.kind(returned) == ValueKind::Void {
-            self.indent += 1;
-            self.line("Ok(())");
-            self.indent -= 1;
-        }
+        self.catching = was_catching;
+        self.asynchronous = was_async;
+        self.return_type = outer;
+        self.indent += 1;
+        self.function_end(self.kind(returned));
+        self.indent -= 1;
+        self.has_catch = outer_has_catch;
         self.line("}");
         let output = self.body.split_off(at).join("\n");
         Ok(output.trim_start().to_owned())
@@ -818,9 +830,9 @@ impl Lower<'_> {
                 if !list.flags().contains(NodeFlags::Const) {
                     return Err(self.error(name, "function bindings must be const"));
                 }
-                let body = self.closure(init, false)?;
+                let body = self.closure(init, false, None)?;
                 let (symbol, name) = self.bind(name, Storage::Value)?;
-                self.functions.insert(symbol);
+                self.functions.insert(symbol, init);
                 self.line(format!("let {name} = {body};"));
                 continue;
             }
@@ -834,7 +846,21 @@ impl Lower<'_> {
                 Storage::Value
             };
             // Lower the initializer before introducing the binding.
-            let value = self.expression(init)?;
+            let target = self.checker.get_type_at_location(name);
+            let literal = unparenthesized(init);
+            let value = if declaration.type_node().is_none()
+                && name.kind() == Kind::Identifier
+                && literal.kind() == Kind::ArrayLiteralExpression
+                && literal.elements().is_empty()
+            {
+                let scope = list
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .unwrap_or(self.file.as_node());
+                self.evolving_array(name, scope)?
+            } else {
+                self.expression_as(init, target)?
+            };
             let (_, name) = self.bind(name, storage)?;
             let value = match storage {
                 Storage::Value => value,
@@ -870,9 +896,9 @@ impl Lower<'_> {
                 if node.as_function_declaration().asterisk_token().is_some() {
                     return Err(self.error(node, "generators are unsupported"));
                 }
-                let body = self.closure(node, false)?;
+                let body = self.closure(node, false, None)?;
                 let (symbol, name) = self.bind(name, Storage::Value)?;
-                self.functions.insert(symbol);
+                self.functions.insert(symbol, node);
                 self.line(format!("let {name} = {body};"));
             }
             ExpressionStatement => {
@@ -889,10 +915,13 @@ impl Lower<'_> {
                 let value = node
                     .as_return_statement()
                     .expression()
-                    .map(|expr| self.expression(expr))
+                    .map(|expr| match self.return_type {
+                        Some(target) => self.expression_as(expr, target),
+                        None => self.expression(expr),
+                    })
                     .transpose()?
                     .unwrap_or_else(|| "()".into());
-                self.line(format!("return Ok({value});"));
+                self.emit_return(&value);
             }
             ThrowStatement => {
                 let error = node.as_throw_statement().expression();
@@ -906,8 +935,30 @@ impl Lower<'_> {
                 let value = self.expression(error.arguments()[0])?;
                 self.line(format!("return Err({value});"));
             }
-            ContinueStatement if node.label().is_none() => self.line("continue;"),
-            BreakStatement if node.label().is_none() => self.line("break;"),
+            ContinueStatement | BreakStatement if node.label().is_none() => {
+                let mut parent = node.parent();
+                while let Some(statement) = parent {
+                    match statement.kind() {
+                        WhileStatement | ForStatement | ForOfStatement => break,
+                        TryStatement
+                            if statement.as_try_statement().catch_clause().is_some()
+                                && statement.as_try_statement().try_block().pos() <= node.pos()
+                                && node.end() <= statement.as_try_statement().try_block().end() =>
+                        {
+                            return Err(self.error(
+                                node,
+                                "break/continue cannot leave a try block with catch",
+                            ));
+                        }
+                        _ => parent = statement.parent(),
+                    }
+                }
+                self.line(if node.kind() == BreakStatement {
+                    "break;"
+                } else {
+                    "continue;"
+                });
+            }
             IfStatement => {
                 let expr = node.as_if_statement();
                 let test = self.condition(expr.expression())?;
@@ -928,6 +979,9 @@ impl Lower<'_> {
             }
             ForStatement => self.for_loop(node)?,
             ForOfStatement => self.for_of(node)?,
+            TryStatement if node.as_try_statement().catch_clause().is_some() => {
+                self.with_catch(node)?
+            }
             TryStatement => self.with_cleanup(node)?,
             EmptyStatement => {}
             _ => return Err(self.error(node, format!("unsupported statement {:?}", node.kind()))),
@@ -1000,6 +1054,64 @@ impl Lower<'_> {
         Ok(())
     }
 
+    fn awaited(&mut self, ty: P<Type>, node: Ast) -> Result<P<Type>> {
+        self.checker
+            .get_awaited_type_exported(ty)
+            .ok_or_else(|| self.error(node, "cannot resolve Promise result"))
+    }
+
+    fn function_end(&mut self, kind: ValueKind) {
+        if kind == ValueKind::Void {
+            self.line("Ok(())");
+        } else if self.has_catch {
+            // TS has already checked all return paths. Rust cannot infer that
+            // Ok(None) is unreachable when every path through the try returns.
+            self.line(
+                "#[allow(unreachable_code)] { Err(String::from(\"missing function return\")) }",
+            );
+        }
+    }
+
+    fn emit_return(&mut self, value: &str) {
+        if self.catching {
+            self.line(format!("return Ok(Some({value}));"));
+        } else {
+            self.line(format!("return Ok({value});"));
+        }
+    }
+
+    // An inner fallible scope distinguishes ordinary completion (None), an
+    // explicit TS return (Some), and a thrown/host error (Err).
+    fn with_catch(&mut self, node: Ast) -> Result<()> {
+        let block = node.as_try_statement();
+        let handler = block.catch_clause().unwrap().as_catch_clause();
+        if let Some(binding) = handler.variable_declaration() {
+            return Err(self.error(binding, "use catch { ... } without an error binding"));
+        }
+        self.has_catch = true;
+        if block.finally_block().is_some() {
+            return Err(self.error(node, "nest try/catch inside try/finally for cleanup"));
+        }
+        let result = self.rust_type(self.return_type.unwrap(), node)?;
+        let (open, close) = if self.asynchronous {
+            ("async {", "}.await")
+        } else {
+            ("(|| {", "})()")
+        };
+        self.line(format!("match {open}"));
+        let outer = std::mem::replace(&mut self.catching, true);
+        self.block(block.try_block())?;
+        self.catching = outer;
+        self.line(format!("    sdk::Result::<Option<{result}>>::Ok(None)"));
+        self.line(format!("{close} {{"));
+        self.line("Ok(None) => (), Ok(Some(value)) => {");
+        self.emit_return("value");
+        self.line("}, Err(_) => {");
+        self.block(handler.block())?;
+        self.line("} }");
+        Ok(())
+    }
+
     fn with_cleanup(&mut self, node: Ast) -> Result<()> {
         let block = node.as_try_statement();
         let Some(cleanup) = block
@@ -1068,9 +1180,25 @@ impl SdkCapability {
             Self::Runtime => &["nowMs", "print", "sleep", "parseJsonNumber"],
             Self::Surface => &["open", "rgb", "Screen", "TextOptions", "Info"],
             Self::Game => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
-            Self::Numeric => &["f32", "u32", "f32Buffer", "F32", "U32", "F32Buffer"],
+            Self::Numeric => &[
+                "f32",
+                "u32",
+                "f32Buffer",
+                "numberArray",
+                "F32",
+                "U32",
+                "F32Buffer",
+            ],
             Self::Host => &["emit", "request", "requestVoid", "nowMs", "sleep"],
             Self::Storage => &["exists", "readText", "writeText"],
+            Self::Device => &[
+                "Touch",
+                "Motion",
+                "supports",
+                "readTouch",
+                "readMotion",
+                "HardwareSnapshot",
+            ],
             Self::View => &[
                 "label",
                 "button",

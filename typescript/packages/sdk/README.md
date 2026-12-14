@@ -11,12 +11,17 @@
 | `@dango/sdk/game` | 参数、数组读取 `at`、更新已有元素 `setAt` 和随机数帮助函数 |
 | `@dango/sdk/storage` | `exists`、`readText`、`writeText` |
 | `@dango/sdk/view` | `label`、`button`、`mount`、`render` 与 `pollActions` |
+| `@dango/sdk/numeric` | `f32`、`u32`、`f32Buffer` 和预留容量的 `numberArray` |
+| `@dango/sdk/device` | 服务版本查询、二进制 `readTouch` / `readMotion`、硬件快照、按键、反馈、音调、启动参数及受限相册操作 |
+| `@dango/sdk/canvas` | `cell` 网格、`contains` / `tapped` 命中、`meter` 与 `waveform`，使用已有 `Screen` |
 | `@dango/sdk/native` | `emit`、JSON `request` / `requestVoid`、时钟与延时 |
 
 `@dango/sdk/view` 根据状态生成带键的控件，`pollActions` 返回按钮绑定的字符串 action。应用处理 action 后用同一组控件键和事件绑定调用 `render`，在原生控件上更新文字与位置。宿主停止应用时清理其控件。完整用法见 [System Demo](../../examples/system-demo)。
 
-文本存储和原生 LVGL 使用异步 JSON 服务。直接使用 `@dango/sdk/native` 请求时，结果应解码到显式类型。布局和生命周期契约见[宿主 ABI](../../../docs/host-abi.md)。像素绘制见 [Snake](../../examples/games/snake) 和 [Particle Radar](../../../tests/integration/benchmarks/particle-display)。
+`canvas` 是纯 TS 组件库，不额外打开屏幕。调用者管理 `begin()` / `present()`，绘制波形前自行清除背景。`waveform` 接受按时间排序的数组；环形数组与触摸控件的专用实现见 [Motion Lab](../../../docs/motion-lab.md)。
 
-原生数值代码支持 `Math.floor`、`Math.abs`、双参数 `Math.min` / `Math.max`，以及 `Math.fround`、`Math.sqrt`、`Math.sin` 和 `Math.cos`。双向滤波和单精度舍入的用法见 [EEG Replay](../../../tests/integration/benchmarks/eeg-replay)。
+文本存储使用异步 JSON，原生 LVGL 和高频输入使用二进制请求。直接使用 `@dango/sdk/native` 请求时，结果应解码到显式类型。布局和生命周期契约见[宿主 ABI](../../../docs/host-abi.md)。像素绘制见 [Snake](../../examples/games/snake) 和 [Particle Radar](../../../tests/integration/benchmarks/particle-display)。
 
-历史 SDK 模块与其声明随示例源码保留。直接导入旧版 UI、硬件、图像、worker 或 brain API 的源程序需要适配当前 AOT 后端。用 `embedts check INPUT.ts` 检查原生目标兼容性。
+原生数值代码支持 `Math.floor`、`Math.abs`、双参数 `Math.min` / `Math.max`，以及 `Math.fround`、`Math.sqrt`、`Math.sin`、`Math.cos` 和 `Math.atan2`。双向滤波和单精度舍入的用法见 [EEG Replay](../../../tests/integration/benchmarks/eeg-replay)。
+
+0.5.0 仅导出 S31 ABI 4 支持的接口。原生能力使用声明文件，只有 `canvas` 是参与编译的 TS 库。旧 UI 改用 `view` 或 `display`，硬件和相册改用 `device`；移除旧线程、脚本大脑和同步 RPC 接口。文件路径相对于本应用的数据目录；`asset:` 前缀只读访问当前应用包文件，如 `readText("asset:recording/reference.json")`。

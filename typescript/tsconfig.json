@@ -19,43 +19,31 @@
         "./examples/tools/photo/scripts/main.ts"
       ],
       "@dango/sdk/system": [
-        "./packages/sdk/src/api/system.ts"
-      ],
-      "@dango/sdk/hardware": [
-        "./packages/sdk/src/api/hardware.ts"
+        "./packages/sdk/src/api/system.d.ts"
       ],
       "@dango/sdk/storage": [
-        "./packages/sdk/src/api/storage.ts"
-      ],
-      "@dango/sdk/ui": [
-        "./packages/sdk/src/api/ui.ts"
+        "./packages/sdk/src/api/storage.d.ts"
       ],
       "@dango/sdk/view": [
         "./packages/sdk/src/api/view.d.ts"
       ],
-      "@dango/sdk/schema": [
-        "./packages/sdk/src/api/schema.ts"
-      ],
       "@dango/sdk/display": [
-        "./packages/sdk/src/api/display.ts"
-      ],
-      "@dango/sdk/image": [
-        "./packages/sdk/src/api/image.ts"
-      ],
-      "@dango/sdk/thread": [
-        "./packages/sdk/src/api/thread.ts"
-      ],
-      "@dango/sdk/brain": [
-        "./packages/sdk/src/api/brain.ts"
-      ],
-      "@dango/sdk/default-brain": [
-        "./packages/sdk/src/api/default-brain.ts"
+        "./packages/sdk/src/api/display.d.ts"
       ],
       "@dango/sdk/native": [
         "./packages/sdk/src/api/host.d.ts"
       ],
+      "@dango/sdk/numeric": [
+        "./packages/sdk/src/api/numeric.d.ts"
+      ],
       "@dango/sdk/game": [
-        "./packages/sdk/src/helpers/game.ts"
+        "./packages/sdk/src/api/game.d.ts"
+      ],
+      "@dango/sdk/device": [
+        "./packages/sdk/src/api/device.d.ts"
+      ],
+      "@dango/sdk/canvas": [
+        "./packages/sdk/src/api/canvas.ts"
       ]
     }
   },

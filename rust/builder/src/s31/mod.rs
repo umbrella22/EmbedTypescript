@@ -23,7 +23,7 @@ use std::{
 };
 
 pub const RUST_TARGET: &str = "riscv32imafc-unknown-none-elf";
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 const MODULE_MANIFEST: &str = include_str!("module/Cargo.toml");
 const MODULE_LOCK: &str = include_str!("module/Cargo.lock");
 
@@ -80,6 +80,7 @@ pub(crate) fn compile(
         bytes: image::pack(&elf)?,
         sdk: checked.sdk,
         native_sources: checked.native_sources,
+        services: checked.lowered.services,
     })
 }
 
@@ -150,6 +151,7 @@ fn link_cached(
         ("sections.ld", include_str!("module/sections.ld")),
         ("src/main.rs", include_str!("module/main.rs")),
         ("src/number.rs", include_str!("module/number.rs")),
+        ("src/device.rs", include_str!("module/device.rs")),
         ("src/sdk.rs", include_str!("module/sdk.rs")),
         ("src/view.rs", include_str!("module/view.rs")),
         (

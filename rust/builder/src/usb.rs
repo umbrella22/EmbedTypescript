@@ -164,11 +164,12 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
     )
     .map_err(|e| format!("launcher.json: {e}"))?;
     let id = app::identity(&manifest)?;
+    let services = crate::services::Services::parse(&manifest)?;
     let entry = manifest["entry"]
         .as_str()
         .ok_or("launcher requires an entry")?;
     if !entry.ends_with(".etapp") {
-        return Err("rebuild the TypeScript app as an ABI 3 .etapp".into());
+        return Err("rebuild the TypeScript app as an ABI 4 .etapp".into());
     }
     // The device VFS accepts repeated separators and current-directory components.
     let entry_parts = entry.split('/').filter(|part| !matches!(*part, "" | "."));
@@ -200,6 +201,22 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
         .write_data_terminal_ready(true)
         .map_err(|e| e.to_string())?;
     console.command("hello", "hello mosaico-push 1")?;
+    for name in services.probes() {
+        console.write(format!("{PREFIX}ts-capabilities {id} {name}\n").as_bytes())?;
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        loop {
+            let line = console
+                .line_until(Some(deadline))?
+                .ok_or("no capability reply")?;
+            if follow {
+                println!("{line}")
+            }
+            if line.starts_with("@ok ") || line.starts_with("@err ") {
+                services.negotiate(name, &line)?;
+                break;
+            }
+        }
+    }
     let begin = format!("begin {id}");
     console.command(&begin, &begin)?;
     let started = Instant::now();

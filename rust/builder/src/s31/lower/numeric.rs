@@ -22,6 +22,7 @@ impl Lower<'_> {
         Ok(match name {
             "f32" => format!("(({value}) as f32)"),
             "u32" => format!("sdk::u32_value({value})?"),
+            "numberArray" => format!("sdk::Array::<f64>::with_capacity({value})?"),
             "f32Buffer" => format!("sdk::Array::<f32>::with_capacity({value})?"),
             _ => unreachable!(),
         })

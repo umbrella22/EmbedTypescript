@@ -1,6 +1,9 @@
 # 2048 · TypeScript
 
-应用 ID 为 `2048`，Lua 版本维护于[团子 OS 仓库](https://github.com/umbrella22/dangoOS/tree/main/apps/games/2048/lua)。
-此目录包含独立 TS 源码、启动清单、资源和 pnpm 包配置。
+应用 ID 为 `2048`，使用 S31 ABI 4 的绘图与设备服务。
 
-此源码使用旧版应用入口或宿主 API。原生构建入口见[应用与示例](../../README.md)。
+```sh
+embedts app typescript/examples/games/2048 --out artifacts/2048
+```
+
+构建与安装要求见[应用与示例](../../README.md)。原始素材和许可见本目录的 SOURCE.json 与 LICENSE。

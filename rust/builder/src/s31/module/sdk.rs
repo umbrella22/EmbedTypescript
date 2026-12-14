@@ -15,6 +15,8 @@ use core::{
 };
 use serde_json::Value;
 
+#[path = "device.rs"]
+pub mod device;
 #[path = "view.rs"]
 pub mod view;
 
@@ -32,6 +34,7 @@ pub trait Host {
     async fn sleep(&self, ms: u32) -> Result<()>;
     async fn request_json(&self, operation: &str, args: &str) -> Result<Value>;
     async fn request_view(&self, request: &[u8]) -> Result<Vec<u8>>;
+    async fn request_input(&self, motion: bool, timeout_ms: u32) -> Result<device::Input>;
 }
 
 #[derive(Clone, Copy)]
@@ -80,6 +83,7 @@ impl<'a, H: Host> Context<'a, H> {
         Ok(Screen {
             host: self.host,
             info,
+            closed: Rc::new(Cell::new(false)),
         })
     }
 
@@ -92,17 +96,17 @@ impl<'a, H: Host> Context<'a, H> {
     }
 
     pub async fn storage_exists(&self, path: String) -> Result<bool> {
-        let args = serde_json::json!([path]).to_string();
+        let args = serde_json::to_string(&[path]).map_err(|error| error.to_string())?;
         decode_boolean(&self.host.request_json("storage.exists", &args).await?)
     }
 
     pub async fn storage_read_text(&self, path: String) -> Result<String> {
-        let args = serde_json::json!([path]).to_string();
+        let args = serde_json::to_string(&[path]).map_err(|error| error.to_string())?;
         decode_string(&self.host.request_json("storage.read_text", &args).await?)
     }
 
     pub async fn storage_write_text(&self, path: String, text: String) -> Result<()> {
-        let args = serde_json::json!([path, text]).to_string();
+        let args = serde_json::to_string(&[path, text]).map_err(|error| error.to_string())?;
         self.host.request_json("storage.write_text", &args).await?;
         Ok(())
     }
@@ -148,27 +152,43 @@ fn parse_hex(text: &str) -> Option<f64> {
 pub struct Screen<'a, H> {
     host: &'a H,
     info: Info,
+    closed: Rc<Cell<bool>>,
 }
-impl<H> Copy for Screen<'_, H> {}
 impl<H> Clone for Screen<'_, H> {
     fn clone(&self) -> Self {
-        *self
+        Self {
+            host: self.host,
+            info: self.info,
+            closed: self.closed.clone(),
+        }
     }
 }
 impl<H: Host> Screen<'_, H> {
+    fn live(&self) -> Result<()> {
+        if self.closed.get() {
+            return Err("closed display handle".into());
+        }
+        Ok(())
+    }
     pub fn info(&self) -> Result<Info> {
+        self.live()?;
         Ok(self.info)
     }
     pub fn close(&self) {
-        self.host.close();
+        if !self.closed.replace(true) {
+            self.host.close();
+        }
     }
     pub fn begin(&self, color: f64) -> Result<()> {
+        self.live()?;
         self.host.begin(u32_value(color)?)
     }
-    pub async fn present(self) -> Result<bool> {
+    pub async fn present(&self) -> Result<bool> {
+        self.live()?;
         self.host.present().await
     }
     fn draw(&self, operation: i32, positions: [f64; 6], color: f64) -> Result<()> {
+        self.live()?;
         let mut coordinates = [0; 6];
         for (out, n) in coordinates.iter_mut().zip(positions) {
             *out = i32_value(n)?;
@@ -212,6 +232,7 @@ impl<H: Host> Screen<'_, H> {
         self.draw(8, positions, color)
     }
     pub fn text(&self, x: f64, y: f64, text: String, opts: TextOptions) -> Result<()> {
+        self.live()?;
         self.host.text(
             i32_value(x)?,
             i32_value(y)?,
@@ -285,31 +306,9 @@ impl StringValue for bool {
 }
 impl StringValue for f64 {
     fn into_js_string(self) -> String {
-        if self == 0.0 {
-            return String::from("0");
-        }
-        if self.is_nan() {
-            return String::from("NaN");
-        }
-        if self == f64::INFINITY {
-            return String::from("Infinity");
-        }
-        if self == f64::NEG_INFINITY {
-            return String::from("-Infinity");
-        }
-        if (i32::MIN as f64..=i32::MAX as f64).contains(&self) && f64::from(self as i32) == self {
-            return (self as i32).to_string();
-        }
-        if self.abs() >= 1e21 || self.abs() < 1e-6 {
-            let mut text = format!("{self:e}");
-            if let Some((mantissa, exponent)) = text.split_once('e') {
-                if !exponent.starts_with('-') {
-                    text.insert(mantissa.len() + 1, '+');
-                }
-            }
-            return text;
-        }
-        self.to_string()
+        // Use ECMAScript exponent thresholds and tie-breaking for both
+        // interpolation and JSON. Rust Display can round the last digit up.
+        dragonbox_ecma::Buffer::new().format(self).into()
     }
 }
 pub fn string(value: impl StringValue) -> String {
@@ -371,7 +370,12 @@ impl<T: Clone> Array<T> {
     }
 
     pub fn from_length(length: f64, mapper: impl Fn(f64) -> Result<T>) -> Result<Self> {
-        let len = usize::try_from(u32_value(length)?).map_err(|_| "array length overflow")?;
+        // Array.from truncates fractions and treats NaN and negatives as zero.
+        // The unsigned cast does that after excluding invalid JS array lengths.
+        if length >= 4_294_967_296.0 {
+            return Err("array length overflow".into());
+        }
+        let len = length as usize;
         let mut values = Vec::new();
         values
             .try_reserve_exact(len)
@@ -424,11 +428,12 @@ impl<T: Clone> Array<T> {
         Self::from_vec(values[start..bound(end).max(start)].to_vec())
     }
 
-    pub fn map<U: Clone>(&self, f: impl Fn(T) -> Result<U>) -> Result<Array<U>> {
+    pub fn map<U: Clone>(&self, f: impl Fn(T, f64) -> Result<U>) -> Result<Array<U>> {
         let count = self.0.borrow().len();
         self.iter()
             .take(count)
-            .map(f)
+            .enumerate()
+            .map(|(i, value)| f(value, i as f64))
             .collect::<Result<Vec<_>>>()
             .map(Array::from_vec)
     }
@@ -453,19 +458,21 @@ impl<T: Clone> Array<T> {
                 j -= 1;
             }
         }
-        self.0.replace(values);
+        // Comparators can append to the same array. Only the original prefix
+        // was sorted; do not replace the tail or borrow across a callback.
+        self.0.borrow_mut()[..values.len()].swap_with_slice(&mut values);
         Ok(self.clone())
     }
-}
-impl Array<f32> {
+
     pub(crate) fn with_capacity(capacity: u32) -> Result<Self> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(capacity as usize)
-            .map_err(|_| "f32 buffer too large")?;
+            .map_err(|_| "array capacity too large")?;
         Ok(Self::from_vec(values))
     }
-
+}
+impl Array<f32> {
     pub(crate) fn len_u32(&self) -> u32 {
         self.0.borrow().len() as u32
     }
@@ -534,18 +541,27 @@ impl<T: Ord + Clone> Set<T> {
     }
 }
 
-pub fn json_number(value: f64) -> Value {
-    // JavaScript JSON emits whole handles and coordinates without a fractional part.
-    let whole = value as i64;
-    if value == whole as f64 && value >= -(1i64 << 53) as f64 && value <= (1i64 << 53) as f64 {
-        Value::from(whole)
+pub fn json_numbers(out: &mut String, values: Array<f64>) {
+    out.push('[');
+    for (i, &v) in values.0.borrow().iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        out.push_str(&json_number(v));
+    }
+    out.push(']');
+}
+
+pub fn json_number(value: f64) -> String {
+    if value.is_finite() {
+        string(value)
     } else {
-        Value::from(value)
+        String::from("null")
     }
 }
 
-pub fn json_stringify(value: Value) -> String {
-    value.to_string()
+pub fn json_string(value: String) -> String {
+    serde_json::to_string(&value).expect("strings always serialize to JSON")
 }
 
 pub fn json_parse(text: String) -> Result<Value> {

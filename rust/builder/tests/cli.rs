@@ -16,7 +16,7 @@ fn assert_native_image(bytes: &[u8]) {
 }
 
 #[test]
-fn push_rejects_abi_2_before_opening_the_port() {
+fn push_rejects_abi_3_before_opening_the_port() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("launcher.json"),
@@ -24,7 +24,7 @@ fn push_rejects_abi_2_before_opening_the_port() {
     )
     .unwrap();
     let mut image = b"DGTSAOT\0".to_vec();
-    image.extend(2u32.to_le_bytes());
+    image.extend(3u32.to_le_bytes());
     fs::write(app.path().join("main.etapp"), image).unwrap();
     let result = cli()
         .arg("push")
@@ -33,7 +33,7 @@ fn push_rejects_abi_2_before_opening_the_port() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("must be rebuilt for ABI 3"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("must be rebuilt for ABI 4"));
 }
 
 #[test]
@@ -145,6 +145,49 @@ fn app_uses_launcher_identity_and_publishes_only_successful_payloads() {
 }
 
 #[test]
+fn app_excludes_prior_custom_outputs_but_keeps_user_reports() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path();
+    fs::write(
+        source.join("launcher.json"),
+        r#"{"id":"probe","entry":"main.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("main.ts"),
+        "export function main():number{return 1;}",
+    )
+    .unwrap();
+    fs::create_dir(source.join("assets")).unwrap();
+    fs::write(
+        source.join("assets/build-report.json"),
+        r#"{"target":"s31"}"#,
+    )
+    .unwrap();
+    for (out, contents) in [("build/out1", "old"), ("out2", "new")] {
+        fs::write(source.join("assets/banner.txt"), contents).unwrap();
+        let result = cli()
+            .current_dir(source)
+            .args(["app", ".", "--out", out])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(source.join(out).join("build-report.json").is_file());
+        let payload = source.join(out).join("probe");
+        assert_eq!(
+            fs::read_to_string(payload.join("assets/banner.txt")).unwrap(),
+            contents
+        );
+        assert!(payload.join("assets/build-report.json").is_file());
+        assert!(!payload.join("build/out1").exists());
+    }
+}
+
+#[test]
 fn copied_native_cli_checks_pure_ts_with_an_empty_path() {
     let root = tempfile::tempdir().unwrap();
     let binary = root.path().join("embedts");
@@ -214,7 +257,7 @@ fn doctor_only_installs_missing_libraries_after_explicit_opt_in() {
             "cargo",
             r#"#!/bin/sh
 set -eu
-[ . -ef "$CARGO_HOME/embedts/s31-abi3" ]
+[ . -ef "$CARGO_HOME/embedts/s31-abi4" ]
 [ "$1" = rustc ]
 printf '%s\n' "$EMBEDTS_TEST_LIBDIR"
 "#,
@@ -223,7 +266,7 @@ printf '%s\n' "$EMBEDTS_TEST_LIBDIR"
             "rustup",
             r#"#!/bin/sh
 set -eu
-[ . -ef "$CARGO_HOME/embedts/s31-abi3" ]
+[ . -ef "$CARGO_HOME/embedts/s31-abi4" ]
 case "$*" in
     "toolchain list") printf 'test-default (active, default)\ntest-toolchain\n' ;;
     "run test-default rustc --target riscv32imafc-unknown-none-elf --print=target-libdir")
@@ -275,4 +318,35 @@ esac
     // The libraries alone suffice, even when the active compiler has no Rustup.
     fs::remove_file(bin.join("rustup")).unwrap();
     assert!(doctor().output().unwrap().status.success());
+}
+
+#[test]
+fn invalid_services_are_rejected_before_build_or_usb_access() {
+    let source = tempfile::tempdir().unwrap();
+    fs::write(
+        source.path().join("launcher.json"),
+        r#"{"id":"example","entry":"absent.ts","requires":{"sensor.motion":0}}"#,
+    )
+    .unwrap();
+    let out = source.path().join("dist");
+    for result in [
+        cli()
+            .arg("app")
+            .arg(source.path())
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap(),
+        cli()
+            .arg("push")
+            .arg(source.path())
+            .args(["--port", "invalid-port"])
+            .output()
+            .unwrap(),
+    ] {
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr)
+            .contains("invalid requires version for sensor.motion"));
+    }
+    assert!(!out.exists());
 }

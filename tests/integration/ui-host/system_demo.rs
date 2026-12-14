@@ -11,6 +11,8 @@ mod number;
 #[rustfmt::skip]
 #[path = "../../../rust/builder/src/s31/module/sdk.rs"]
 mod sdk;
+mod motion;
+mod semantics;
 
 #[allow(unused_parens, unused_variables, unused_imports, while_true)]
 mod app {
@@ -94,6 +96,9 @@ impl sdk::Host for Host {
         })
     }
 
+    async fn request_input(&self, _: bool, _: u32) -> sdk::Result<sdk::device::Input> {
+        panic!("unexpected input request")
+    }
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
         if request == [view_wire::POLL_ACTIONS] && self.taps.get() > 0 {
             // SAFETY: run on the LVGL owner thread after mounting the demo's three widgets.

@@ -53,8 +53,28 @@ class Workspaces(unittest.TestCase):
             manifest = json.loads(package.read_text())
             manifest['embedts']['s31']['fixture_metadata'] = 'SDK-private'
             package.write_text(json.dumps(manifest))
-            (root / 'main.ts').write_text('import {nowMs} from "@dango/sdk/system";export function main():number{return nowMs();}')
-            (root / 'launcher.json').write_text('{"id":"detached","entry":"main.ts"}')
+            (root / 'sensor.ts').write_text('''
+                import { readMotion, feedback, supports } from "@dango/sdk/device";
+                import { request } from "@dango/sdk/native";
+                export async function read(): Promise<number> {
+                    if (await supports("hardware.feedback", 1)) await feedback();
+                    const pin = (await request("hardware.button", "[3]")) as boolean;
+                    const m = await readMotion(20);
+                    return pin ? m.ax : m.ay;
+                }
+            ''')
+            (root / 'main.ts').write_text('''
+                import {read as sample} from "./sensor";
+                import {cell} from "@dango/sdk/canvas";
+                export async function main():Promise<number> {
+                    const r = cell({x:0,y:0,width:100,height:100},2,1,0,0);
+                    try { return await sample(); } catch { return r.width; }
+                }
+            ''')
+            (root / 'launcher.json').write_text(json.dumps({
+                'id': 'detached', 'entry': 'main.ts', 'requires': {'sensor.motion': 2},
+                'optional': {'hardware.feedback': 1},
+            }))
             (root / 'embedts.workspace.json').write_text(json.dumps({'sdk': sdk.name}))
             output = root / 'output'
             rust_bin = root / '.rust-only'
@@ -74,6 +94,12 @@ class Workspaces(unittest.TestCase):
                 'abi': identity['s31']['abi'],
                 'capabilities': manifest['embedts']['s31']['capabilities'],
             })
+            launcher = json.loads((output / 'detached/launcher.json').read_text())
+            self.assertEqual(launcher['requires'], {'hardware.button': 1, 'sensor.motion': 2})
+            self.assertEqual(launcher['optional'], {'hardware.feedback': 1})
+            for field in ('requires', 'optional'):
+                self.assertEqual(launcher[field], report['applications'][0][field])
+            self.assertFalse((output / 'detached/sensor.ts').exists())
             self.assertFalse((output / 'detached/embedts.workspace.json').exists())
 
 

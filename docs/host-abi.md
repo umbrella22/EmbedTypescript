@@ -1,12 +1,12 @@
 # S31 宿主 ABI
 
-S31 ABI 3 使用 32 位小端 RISC-V ILP32F。`rust/builder/src/s31/module/abi.rs` 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
+S31 ABI 4 使用 32 位小端 RISC-V ILP32F。`rust/builder/src/s31/module/abi.rs` 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
 
 ## 映像
 
 `.etapp` 使用 `DGTSAOT\0` 魔数。其后七个小端 `u32` 依次记录 ABI 版本、入口偏移、初始化区大小、内存总大小、可执行区起止偏移和重定位数量。剩余数据为初始化区与按地址排序的 32 位相对重定位位置。加载器将内存总大小与文件大小分别限制在 256 KiB 内，校验 ABI 和可执行入口，复制初始化数据，清零 BSS，并为重定位值加上 PSRAM 基址。
 
-升级需要支持 ABI 3 的固件和重新构建的 `.etapp`。应用沿用 `launcher.json` 中的 ID 即可访问已有数据。
+升级需要支持 ABI 4 的固件和重新构建的 `.etapp`。应用沿用 `launcher.json` 中的 ID 即可访问已有数据。
 
 ## 生命周期
 
@@ -14,7 +14,7 @@ S31 ABI 3 使用 32 位小端 RISC-V ILP32F。`rust/builder/src/s31/module/abi.r
 
 - 核心回调提供分配、释放、日志、时钟和休眠。宿主通过同一个等待槽接收休眠或像素帧提交，应用在下次 `POLL` 取结果。
 - `surface` 回调处理 framebuffer 的打开、关闭、清屏、绘制和文字。未提供像素功能的宿主在 `open` 返回失败。应用完成打开后才使用其余像素回调。
-- `request_view` 提交二进制 View 请求，S31 的 LVGL 线程串行处理。启动参数与 `request_json` 的存储请求使用 JSON。存储相对路径以 `/data/appdata/<id>` 为基准。已经执行的文件操作在释放实例前完成。
+- `request_view` 提交二进制 View 请求，S31 的 LVGL 线程串行处理。启动参数与 `request_json` 的存储请求使用 JSON。文件服务仅接受相对于 `/data/appdata/<id>` 的路径；`asset:recording/0.b64` 只读访问当前文件系统应用包内的资源。绝对路径、父目录段、反斜杠和对包资源的写入均被拒绝。已经执行的文件操作在释放实例前完成。
 - 宿主在请求回调返回前复制输入。应用在 `POLL` 调用 `reply_service` 读取状态码和借用的字节区间，并在下次服务请求或 `STOP` 前读完。非零状态码的字节为 UTF-8 错误文本。
 - 原生代码与固件权限相同。应用来源与固件采用同等信任。
 
@@ -31,3 +31,19 @@ View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并�
 文本为小端 `u16` 字节长度加 UTF-8。位置和尺寸各由两个小端 `i32` 表示。控件索引从零开始。每屏最多 16 个控件，每次请求至多 16 KiB，事件队列最多保留最近 256 次点击。
 
 挂载在一次请求内创建并发布首屏，失败时释放已建控件。更新在修改控件前校验整批输入。宿主在应用退出时删除子树并释放事件队列。基于宿主 LVGL 根容器的接入见 [embedts-ui-rslvgl](../rust/ui-rslvgl/README.md)。
+
+## 服务版本与二进制输入
+
+装载 ABI 和设备服务分开协商。`launcher.json` 的 `requires`、`optional` 为服务名到最低版本的对象；名字为 1–64 个 ASCII 字母、数字、`.`、`_` 或 `-`，版本为 1–65535 的整数，同一名字不能同时出现。`push` 在 `hello` 后、`begin` 前发 `@mosaico ts-capabilities <id> <name>`，期待 `@ok ts-capabilities 4 <name>=<version>`。0 表示不提供；单项查询避免 158 字节控制台文本上限。未声明服务时查询 `display` 以核对 ABI。协议错误、未识别的命令和 ABI 不匹配都会中止安装。宿主登记应用时也验证要求，相册服务仅向 `photo` 提供。`supports(name, version)` 用 JSON `system.supports` 做运行时查询，不支持时返回 false，通信错误抛出异常。服务存在不保证传感器当前有效。
+
+`Api` 为 76 字节。`request_input(context, kind: u32, timeout_ms: u32)` 位于偏移 68，`reply_service` 位于 72。输入不经过 `request_view` 或 LVGL。`kind=0` 读取触摸，`kind=1` 订阅并读取一项 IMU，0 ms 表示不等待。触摸边沿、样本到达或超时均可唤醒，STOP 可中断等待。回复字节只借用至下一次请求或 STOP。SDK 校验长度和已定义标志后按小端定长字解码。
+
+| 32 位字下标 | 内容 |
+| --- | --- |
+| 0–7（两种回复共有） | 按下次数、释放次数、按下状态 0/1、最近一次完成触摸的起止坐标 `i32 × 4`、最后边沿毫秒数 |
+| 8–12（仅 Motion） | 序号、累计溢出、队列剩余数、样本毫秒数、有效标志（位 0 加速度、1 角速度、2 新样本、4 磁场） |
+| 13–18 | 加速度 mg、角速度 °/s，各三轴 `i32` |
+| 19–21 | 磁场 µT，三轴 `f32` |
+| 22–23 | 应用存活与峰值申请字节数 |
+
+触摸回复为 32 字节，Motion 为 96 字节。序号和时钟为回绕的 `u32`。IMU 队列仅在前台首次读取后启用，容量 32，溢出丢最早一项，STOP 重置。只有 `fresh` 为真才增加采样计数。磁场来自取包时的最新快照。[Motion Lab](motion-lab.md) 给出显示、录制及长测方法。

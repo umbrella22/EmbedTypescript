@@ -1,6 +1,9 @@
 # Photo · TypeScript
 
-应用 ID 为 `photo`，Lua 版本维护于[团子 OS 仓库](https://github.com/umbrella22/dangoOS/tree/main/apps/tools/photo/lua)。
-此目录包含独立 TS 源码、启动清单、资源和 pnpm 包配置。
+应用 ID 为 `photo`，使用 S31 ABI 4 的绘图与设备服务。
 
-此源码使用旧版应用入口或宿主 API。原生构建入口见[应用与示例](../../README.md)。
+```sh
+embedts app typescript/examples/tools/photo --out artifacts/photo
+```
+
+构建与安装要求见[应用与示例](../../README.md)。原始素材和许可见本目录的 SOURCE.json 与 LICENSE。

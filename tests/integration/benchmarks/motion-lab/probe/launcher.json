@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "ts-mbench-ui",
+  "entry": "scripts/main.ts",
+  "display_name": "Canvas Probe",
+  "visible": true,
+  "args": {
+    "label": "sensor",
+    "tint": {
+      "r": 16,
+      "g": 32,
+      "b": 64
+    }
+  },
+  "optional": {
+    "photos.list": 1
+  }
+}

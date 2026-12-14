@@ -11,5 +11,9 @@
   },
   "devDependencies": {
     "@embedts/builder": "workspace:*"
+  },
+  "scripts": {
+    "check": "embedts check scripts/main.ts",
+    "build": "node ../../build.mjs"
   }
 }

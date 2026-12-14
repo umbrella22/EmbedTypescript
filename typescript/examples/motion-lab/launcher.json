@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "ts-motion-lab",
+  "entry": "scripts/main.ts",
+  "display_name": "Motion Lab",
+  "visible": true,
+  "requires": { "sensor.motion": 1, "display": 1, "storage": 1 },
+  "optional": { "hardware.feedback": 1 },
+  "args": { "self_test": false }
+}

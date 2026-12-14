@@ -2,6 +2,7 @@
 mod app;
 mod frontend;
 mod s31;
+mod services;
 mod subset;
 mod usb;
 mod workspace;
@@ -78,6 +79,7 @@ pub(crate) struct CompiledModule {
     pub bytes: Vec<u8>,
     pub sdk: Option<serde_json::Value>,
     pub native_sources: Vec<PathBuf>,
+    pub services: std::collections::BTreeSet<String>,
 }
 
 pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {

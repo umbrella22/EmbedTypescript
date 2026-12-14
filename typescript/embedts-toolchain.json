@@ -1,7 +1,7 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "s31": {
-    "abi": 3,
+    "abi": 4,
     "extension": ".etapp",
     "rust_target": "riscv32imafc-unknown-none-elf"
   }

@@ -1,6 +1,6 @@
 # embedts-ui-rslvgl
 
-该 `no_std` crate 在现有 LVGL 实例里运行 EmbedTS ABI 3 View 请求。宿主在 LVGL 线程创建 `Adapter`，传入有效的 `lv_obj_t` 根容器。适配器将控件安装在其子容器中。控件使用宿主显示器的主题与字体配置，沿用宿主输入设备和刷新调度。
+该 `no_std` crate 在现有 LVGL 实例里运行 EmbedTS ABI 4 View 请求。宿主在 LVGL 线程创建 `Adapter`，传入有效的 `lv_obj_t` 根容器。适配器将控件安装在其子容器中。控件使用宿主显示器的主题与字体配置，沿用宿主输入设备和刷新调度。
 
 宿主把二进制请求转给 `Adapter::request`，将字节回执交回应用。`Mount` 一次创建并发布整屏，失败时回收已创建的控件。`Render` 批量更新文字与布局，`PollActions` 按点击顺序返回控件索引。宿主管理显示切换、文件服务和像素绘制。应用退出时，宿主调用 `release` 删除适配器创建的子树并清空事件。宿主在删除根容器、显示器或 LVGL 实例前释放适配器。协议见 [宿主 ABI](../../docs/host-abi.md)。
 

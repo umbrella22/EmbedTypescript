@@ -48,3 +48,6 @@ export interface F32Buffer {
 
 /** Allocate an empty buffer with space reserved for capacity elements. */
 export function f32Buffer(capacity: U32): F32Buffer;
+
+/** Reserve binary64 storage without filling it. length starts at zero; push can grow it. */
+export function numberArray(capacity: U32): number[];

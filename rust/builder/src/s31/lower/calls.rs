@@ -1,7 +1,8 @@
-use super::{property, unparenthesized, Ast, Lower, ValueKind};
+use super::{device, property, unparenthesized, Ast, Lower, ValueKind};
 use crate::Result;
 use tsrs_ast::{Kind, SymbolFlags};
 use tsrs_checker::Type;
+use tsrs_core::P;
 
 impl Lower<'_> {
     pub(super) fn arguments(&mut self, args: &[Ast]) -> Result<Vec<String>> {
@@ -35,6 +36,14 @@ impl Lower<'_> {
                     "requires an awaited host request with operation and JSON text",
                 ));
             }
+            let op = unparenthesized(args[0]);
+            if matches!(
+                op.kind(),
+                Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
+            ) && device::requires_version(op.text())
+            {
+                self.services.insert(op.text().to_owned());
+            }
             let values = self.arguments(args)?.join(", ");
             let value = format!("sdk.request_json({values}).await?");
             return match external {
@@ -43,19 +52,58 @@ impl Lower<'_> {
                 _ => Err(self.error(node, "host values require an explicit decoded result type")),
             };
         }
-        let asynchronous = matches!(
-            external,
-            Some(
-                "sleep" | "exists" | "readText" | "writeText" | "mount" | "render" | "pollActions"
-            )
-        );
-        if awaited != asynchronous || json_cast {
+        let device_op = external.and_then(device::operation);
+        let asynchronous = device_op.is_some()
+            || matches!(
+                external,
+                Some(
+                    "sleep"
+                        | "exists"
+                        | "readText"
+                        | "writeText"
+                        | "mount"
+                        | "render"
+                        | "pollActions"
+                        | "supports"
+                        | "readTouch"
+                        | "readMotion"
+                )
+            );
+        let user_async = self.functions.get(&symbol).is_some_and(|node| {
+            node.modifier_flags()
+                .intersects(tsrs_ast::ModifierFlags::Async)
+        });
+        if awaited != (asynchronous || user_async) || json_cast {
             return Err(self.error(node, "await requires a supported OS operation"));
         }
         if self.rust_imports.contains_key(&symbol) {
             return self.rust_call(node, symbol, args);
         }
-        if let Some(name @ ("f32" | "u32" | "f32Buffer")) = external {
+        if let Some(&declaration) = self.functions.get(&symbol) {
+            let parameters = declaration.parameters();
+            if args.len() != parameters.len() {
+                return Err(self.error(node, "expected one argument per function parameter"));
+            }
+            let mut values = Vec::new();
+            for (&arg, &param) in args.iter().zip(parameters) {
+                let target = self.checker.get_type_at_location(param.name().unwrap());
+                values.push(self.expression_as(arg, target)?);
+            }
+            let suffix = if user_async { ".await" } else { "" };
+            let value = format!(
+                "{}({}){suffix}?",
+                self.bindings[&symbol].name,
+                values.join(", ")
+            );
+            let mut returned = self.function_result(declaration);
+            let mut target = self.checker.get_type_at_location(node);
+            if user_async {
+                returned = self.awaited(returned, node)?;
+                target = self.awaited(target, node)?;
+            }
+            return self.project(node, value, returned, target);
+        }
+        if let Some(name @ ("f32" | "u32" | "f32Buffer" | "numberArray")) = external {
             return self.numeric_constructor(node, name, args);
         }
         if let Some("label" | "button") = external {
@@ -85,21 +133,55 @@ impl Lower<'_> {
             _ => None,
         };
         if let (Some(operation), [array, rest @ ..]) = (array_operation, args) {
+            let args = match rest {
+                [index, value] => {
+                    let ty = self.checker.get_type_at_location(*array);
+                    let item = self.array_item(ty, *array)?;
+                    format!(
+                        "{}, {}",
+                        self.expression(*index)?,
+                        self.expression_as(*value, item)?
+                    )
+                }
+                _ => self.arguments(rest)?.join(", "),
+            };
             // A const binding can be borrowed across evaluation of the index.
             // For a reassignable binding, keep the original array alive.
             if let Some(local) = self.immutable_local(*array) {
-                let args = self.arguments(rest)?.join(", ");
                 return Ok(format!("sdk::{operation}(&{local}, {args})?"));
             }
             let array = self.expression(*array)?;
-            let args = self.arguments(rest)?.join(", ");
             return Ok(format!(
                 "{{ let array = {array}; sdk::{operation}(&array, {args})? }}"
             ));
         }
+        if let Some((op, count)) = device_op {
+            if count != args.len() {
+                return Err(self.error(node, "invalid device arguments"));
+            }
+            self.services.insert(op.to_string());
+            let promise = self.checker.get_type_at_location(node);
+            let ty = self.awaited(promise, node)?;
+            let decode = self.decode_json(ty, "&reply", node)?;
+            // Emit the same bytes as JSON.stringify([args...]) without a
+            // temporary Value tree or a second number serializer on the MCU.
+            let mut out = String::from("{ let mut json = String::new(); ");
+            self.write_json_array(args, &mut out)?;
+            out.push_str(&format!(
+                "let reply=sdk.request_json(String::from({op:?}), json).await?; {decode} }}"
+            ));
+            return Ok(out);
+        }
         let mut values = self.arguments(args)?;
         let arity = values.len();
         let target = match external {
+            Some(name @ ("readMotion" | "readTouch")) if arity == 1 => {
+                return self.input(node, name == "readMotion", &values[0]);
+            }
+            Some("supports") if arity == 2 => {
+                values.insert(0, "sdk".into());
+                ("sdk::device::supports", ".await?")
+            }
             Some("rgb") if arity == 1 => ("sdk::rgb", ""),
             Some("open") if arity == 0 => ("sdk.open", "?"),
             Some("nowMs") if arity == 0 => ("sdk.now_ms", ""),
@@ -133,7 +215,6 @@ impl Lower<'_> {
                 }
                 ("sdk.number_arg", "")
             }
-            None if self.functions.contains(&symbol) => (&*self.bindings[&symbol].name, "?"),
             _ => return Err(self.error(node, format!("unsupported call to {}", callee.text()))),
         };
         Ok(format!("{}({}){}", target.0, values.join(", "), target.1))
@@ -180,7 +261,10 @@ impl Lower<'_> {
         if self.global(base, "JSON") {
             return match (name, args) {
                 ("stringify", [arg]) if !awaited && !json_cast => {
-                    Ok(format!("sdk::json_stringify({})", self.json_value(*arg)?))
+                    let mut out = String::from("{ let mut json = String::new(); ");
+                    self.write_json(*arg, &mut out)?;
+                    out.push_str("json }");
+                    Ok(out)
                 }
                 ("parse", [arg]) if !awaited && json_cast => {
                     Ok(format!("sdk::json_parse({})?", self.expression(*arg)?))
@@ -207,7 +291,7 @@ impl Lower<'_> {
         if self.global(base, "Math") {
             let arity = match name {
                 "floor" | "abs" | "fround" | "sqrt" | "sin" | "cos" => 1,
-                "min" | "max" => 2,
+                "min" | "max" | "atan2" => 2,
                 _ => 0,
             };
             if arity == 0 || args.len() != arity {
@@ -232,7 +316,7 @@ impl Lower<'_> {
             let arguments = self.arguments(args)?.join(", ");
             return Ok(match name {
                 "fround" => format!("(({arguments}) as f32 as f64)"),
-                "sqrt" | "sin" | "cos" => format!("libm::{name}({arguments})"),
+                "sqrt" | "sin" | "cos" | "atan2" => format!("libm::{name}({arguments})"),
                 _ => format!("sdk::{name}({arguments})"),
             });
         }
@@ -246,17 +330,17 @@ impl Lower<'_> {
                 }
             }
         }
-        if self.global(base, "Array") && name == "from" {
-            return self.array_from(node, args);
-        }
-        let target = self.expression(base)?;
         if receiver == ValueKind::Screen {
+            let target = match self.immutable_local(base) {
+                Some(local) => local,
+                None => self.expression(base)?,
+            };
             return self.screen_call(node, &target, name, args);
         }
+        let target = self.expression(base)?;
         let (method, arity, suffix) = match (receiver, name) {
             (ValueKind::Array, "push") => ("push", 1, ""),
             (ValueKind::Array, "slice") => ("slice", 2, ""),
-            (ValueKind::Array, "map") => ("map", 1, "?"),
             (ValueKind::Array, "findIndex") => ("find_index", 1, "?"),
             (ValueKind::Array, "sort") => ("sort", 1, "?"),
             (ValueKind::Set, "has") => ("has", 1, ""),
@@ -267,8 +351,14 @@ impl Lower<'_> {
         if args.len() != arity {
             return Err(self.error(node, format!("{name} requires {arity} argument(s)")));
         }
-        let values = if matches!(name, "map" | "findIndex" | "sort") {
-            self.array_callback(name, args[0])?
+        let values = if matches!(name, "findIndex" | "sort" | "push") {
+            let ty = self.checker.get_type_at_location(base);
+            let item = self.array_item(ty, base)?;
+            if name == "push" {
+                self.expression_as(args[0], item)?
+            } else {
+                self.array_callback(name, args[0], item, None)?
+            }
         } else {
             self.arguments(args)?.join(", ")
         };
@@ -297,6 +387,28 @@ impl Lower<'_> {
         };
         if args.len() != arity {
             return Err(self.error(node, format!("unsupported arguments to screen.{name}")));
+        }
+        if name == "info" {
+            // Convert the host DTO once, at its boundary. From here on Info
+            // uses the same structural record as a TS literal or parameter.
+            let ty = self.checker.get_type_at_location(node);
+            let record = self.record(ty, node)?;
+            let mut fields = Vec::new();
+            for (name, ty) in &self.records[record].fields {
+                if ty != "f64"
+                    || !matches!(
+                        name.as_str(),
+                        "width" | "height" | "bpp" | "framebuffer_count"
+                    )
+                {
+                    return Err(self.error(node, "unsupported screen info field"));
+                }
+                fields.push(format!("f_{name}: info.f_{name}"));
+            }
+            return Ok(format!(
+                "{{ let info = ({target}).info()?; Record{record} {{ {} }} }}",
+                fields.join(", ")
+            ));
         }
         let values = if name == "text" {
             let mut values = self.arguments(&args[..3])?;
@@ -343,7 +455,43 @@ impl Lower<'_> {
         ))
     }
 
-    fn array_from(&mut self, node: Ast, args: &[Ast]) -> Result<String> {
+    // These two factories allocate a new array. Apply the contextual item type
+    // inside the mapper, without copying a populated or aliased array.
+    pub(super) fn array_call(&mut self, node: Ast, target: P<Type>) -> Result<String> {
+        let call = node.as_call_expression();
+        let callee = call.expression();
+        if callee.kind() == Kind::PropertyAccessExpression && call.question_dot_token().is_none() {
+            let member = callee.as_property_access_expression();
+            if member.question_dot_token().is_some() {
+                return Err(self.error(callee, "optional calls are unsupported"));
+            }
+            let base = member.expression();
+            let args = call.arguments().nodes();
+            match member.name().text() {
+                "from" if self.global(base, "Array") => {
+                    let output = self.array_item(target, node)?;
+                    return self.array_from(node, args, output);
+                }
+                "map" if self.kind_at(base) == ValueKind::Array => {
+                    let [callback] = args else {
+                        return Err(self.error(node, "map requires one callback"));
+                    };
+                    let ty = self.checker.get_type_at_location(base);
+                    let item = self.array_item(ty, base)?;
+                    let output = self.array_item(target, node)?;
+                    let array = self.expression(base)?;
+                    let mapper = self.array_callback("map", *callback, item, Some(output))?;
+                    return Ok(format!("({array}).map({mapper})?"));
+                }
+                _ => {}
+            }
+        }
+        let actual = self.checker.get_type_at_location(node);
+        let value = self.call(node, false, false)?;
+        self.project(node, value, actual, target)
+    }
+
+    fn array_from(&mut self, node: Ast, args: &[Ast], output: P<Type>) -> Result<String> {
         let [options, callback] = args else {
             return Err(self.error(node, "requires Array.from({ length }, (_, index) => value)"));
         };
@@ -356,35 +504,84 @@ impl Lower<'_> {
         let [length] = options.properties() else {
             return Err(self.error(*options, "Array.from requires only a length field"));
         };
-        if length.kind() != Kind::PropertyAssignment || property(*length) != Some("length") {
+        if property(*length) != Some("length") {
             return Err(self.error(*length, "Array.from requires a length field"));
         }
-        let length = self.expression(length.as_property_assignment().initializer())?;
-        let callback = self.closure(*callback, true)?;
+        let length = match length.kind() {
+            Kind::PropertyAssignment => {
+                self.expression(length.as_property_assignment().initializer())?
+            }
+            Kind::ShorthandPropertyAssignment => {
+                let symbol = self
+                    .checker
+                    .get_shorthand_assignment_value_symbol(Some(*length))
+                    .ok_or_else(|| self.error(*length, "cannot resolve length"))?;
+                self.local(length.name().unwrap(), symbol)?
+            }
+            _ => return Err(self.error(*length, "Array.from requires a length field")),
+        };
+        let callback = self.closure(*callback, true, Some(output))?;
         Ok(format!("sdk::Array::from_length({length}, {callback})?"))
     }
 
-    fn array_callback(&mut self, method: &str, callback: Ast) -> Result<String> {
-        if method == "map" && callback.kind() == Kind::Identifier {
-            let symbol = self.symbol(callback)?;
-            if self.functions.contains(&symbol) {
-                return Ok(format!("|value| {}(value)", self.bindings[&symbol].name));
+    fn array_callback(
+        &mut self,
+        method: &str,
+        callback: Ast,
+        item: P<Type>,
+        output: Option<P<Type>>,
+    ) -> Result<String> {
+        let callback = unparenthesized(callback);
+        let (declaration, function) = match callback.kind() {
+            Kind::Identifier => {
+                let symbol = self.symbol(callback)?;
+                let Some(&declaration) = self.functions.get(&symbol) else {
+                    return Err(self.error(callback, format!("unsupported {method} callback")));
+                };
+                (declaration, self.bindings[&symbol].name.clone())
+            }
+            Kind::ArrowFunction => (callback, self.closure(callback, false, output)?),
+            _ => return Err(self.error(callback, format!("unsupported {method} callback"))),
+        };
+        if declaration
+            .modifier_flags()
+            .intersects(tsrs_ast::ModifierFlags::Async)
+        {
+            return Err(self.error(callback, "array callbacks must be synchronous"));
+        }
+        let params = declaration.parameters();
+        if params.len() > 2 {
+            return Err(self.error(
+                callback,
+                format!("{method} callbacks support at most two parameters"),
+            ));
+        }
+        let mut args = Vec::new();
+        for (index, &param) in params.iter().enumerate() {
+            let name = if index == 0 { "first" } else { "second" };
+            let ty = self.checker.get_type_at_location(param.name().unwrap());
+            if index == 1 && method != "sort" {
+                if self.kind(ty) != ValueKind::Number {
+                    return Err(self.error(callback, "array callback index must be a number"));
+                }
+                args.push(name.to_owned());
+            } else {
+                args.push(self.project(callback, name.to_owned(), item, ty)?);
             }
         }
-        let arity = match method {
-            "findIndex" => 1..=2,
-            "map" => 1..=1,
-            _ => 2..=2,
+        let invoke = format!("({function})({})?", args.join(", "));
+        let result = match (method, output) {
+            ("findIndex", _) => {
+                let returned = self.function_result(declaration);
+                self.truth(&invoke, self.kind(returned), callback)?
+            }
+            ("map", Some(output)) if callback.kind() == Kind::Identifier => {
+                let returned = self.function_result(declaration);
+                self.project(callback, invoke, returned, output)?
+            }
+            _ => invoke,
         };
-        if callback.kind() != Kind::ArrowFunction || !arity.contains(&callback.parameters().len()) {
-            return Err(self.error(callback, format!("unsupported {method} callback")));
-        }
-        let function = self.closure(callback, false)?;
-        if method == "findIndex" && callback.parameters().len() == 1 {
-            Ok(format!("|value, _| ({function})(value)"))
-        } else {
-            Ok(function)
-        }
+        Ok(format!("|first, second| Ok({result})"))
     }
 
     pub(super) fn construct(&mut self, node: Ast) -> Result<String> {
@@ -401,7 +598,13 @@ impl Lower<'_> {
             let ty = self.checker.get_type_at_location(node);
             self.rust_type(ty, node)?;
             return match values {
-                [] => Ok("sdk::Set::new()".into()),
+                [] => Ok("sdk::Set::<String>::new()".into()),
+                [arg]
+                    if unparenthesized(*arg).kind() == Kind::ArrayLiteralExpression
+                        && unparenthesized(*arg).elements().is_empty() =>
+                {
+                    Ok("sdk::Set::<String>::new()".into())
+                }
                 [arg] if self.kind_at(*arg) == ValueKind::Array => {
                     Ok(format!("sdk::Set::from_array({})", self.expression(*arg)?))
                 }
@@ -425,46 +628,70 @@ impl Lower<'_> {
         Ok(format!("{{ let json = {json}; {decoded} }}"))
     }
 
-    fn json_value(&mut self, node: Ast) -> Result<String> {
-        let node = unparenthesized(node);
-        Ok(match node.kind() {
-            Kind::NullKeyword => "serde_json::Value::Null".into(),
-            Kind::ArrayLiteralExpression => {
-                let values = node
-                    .elements()
-                    .iter()
-                    .map(|&value| self.json_value(value))
-                    .collect::<Result<Vec<_>>>()?;
-                format!(
-                    "serde_json::Value::Array(alloc::vec![{}])",
-                    values.join(", ")
-                )
+    fn write_json_array(&mut self, elements: &[Ast], out: &mut String) -> Result<()> {
+        out.push_str("json.push('['); ");
+        for (i, &value) in elements.iter().enumerate() {
+            if i != 0 {
+                out.push_str("json.push(','); ");
             }
+            self.write_json(value, out)?;
+        }
+        out.push_str("json.push(']'); ");
+        Ok(())
+    }
+
+    // Supported object keys are non-index identifiers, so JS enumeration
+    // order is source order. A serde_json::Map would sort those keys.
+    fn write_json(&mut self, node: Ast, out: &mut String) -> Result<()> {
+        let node = unparenthesized(node);
+        match node.kind() {
+            Kind::NullKeyword => out.push_str(r#"json.push_str("null"); "#),
+            Kind::ArrayLiteralExpression => self.write_json_array(node.elements(), out)?,
             Kind::ObjectLiteralExpression => {
-                let mut out = String::from("{ let mut object = serde_json::Map::new(); ");
-                for &item in node.properties() {
+                out.push_str("json.push('{'); ");
+                for (i, &item) in node.properties().iter().enumerate() {
                     let Some(key) =
                         property(item).filter(|_| item.kind() == Kind::PropertyAssignment)
                     else {
                         return Err(self.error(item, "JSON requires explicit named fields"));
                     };
-                    let value = self.json_value(item.as_property_assignment().initializer())?;
-                    out.push_str(&format!("object.insert(String::from({key:?}), {value}); "));
+                    let comma = if i == 0 { "" } else { "," };
+                    out.push_str(&format!(r#"json.push_str("{comma}\"{key}\":"); "#));
+                    self.write_json(item.as_property_assignment().initializer(), out)?;
                 }
-                out.push_str("serde_json::Value::Object(object) }");
-                out
+                out.push_str("json.push('}'); ");
             }
-            _ => match self.kind_at(node) {
-                ValueKind::Number => format!("sdk::json_number({})", self.expression(node)?),
-                ValueKind::Bool | ValueKind::Text => {
-                    format!("serde_json::Value::from({})", self.expression(node)?)
-                }
-                _ => return Err(self.error(node, "JSON supports scalar values and plain literals")),
-            },
-        })
+            _ => {
+                let function = match self.kind_at(node) {
+                    ValueKind::Number => "json_number",
+                    ValueKind::Array => {
+                        let ty = self.checker.get_type_at_location(node);
+                        let item = self.array_item(ty, node)?;
+                        if self.kind(item) != ValueKind::Number {
+                            return Err(
+                                self.error(node, "JSON array variables must contain numbers")
+                            );
+                        }
+                        let value = self.expression(node)?;
+                        out.push_str(&format!("sdk::json_numbers(&mut json, {value}); "));
+                        return Ok(());
+                    }
+                    ValueKind::Bool => "string",
+                    ValueKind::Text => "json_string",
+                    _ => {
+                        return Err(
+                            self.error(node, "JSON supports scalar values and plain literals")
+                        );
+                    }
+                };
+                let value = self.expression(node)?;
+                out.push_str(&format!("json.push_str(&sdk::{function}({value})); "));
+            }
+        }
+        Ok(())
     }
 
-    fn decode_json(&mut self, ty: tsrs_core::P<Type>, json: &str, node: Ast) -> Result<String> {
+    fn decode_json(&mut self, ty: P<Type>, json: &str, node: Ast) -> Result<String> {
         Ok(match self.kind(ty) {
             ValueKind::Number => format!("sdk::decode_number({json})?"),
             ValueKind::Bool => format!("sdk::decode_boolean({json})?"),

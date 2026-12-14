@@ -49,7 +49,21 @@ def main():
         run([node, toolchain, 'install', manifests[0]], project, env)
         (project / 'embedts.workspace.json').write_text('{"sdk":"node_modules/@dango/sdk"}')
         (project / 'launcher.json').write_text('{"id":"distribution-check","entry":"main.ts"}')
-        (project / 'main.ts').write_text('import {nowMs} from "@dango/sdk/system";import {Random} from "@dango/sdk/game";export function main():number{return nowMs()+new Random(1).int(0, 42);}')
+        (project / 'touch.ts').write_text('''
+            import {readTouch} from "@dango/sdk/device";
+            export async function taps():Promise<number> {
+                const touch = await readTouch(0);
+                return touch.releases;
+            }
+        ''')
+        (project / 'main.ts').write_text('''
+            import {nowMs} from "@dango/sdk/system";
+            import {Random} from "@dango/sdk/game";
+            import {taps} from "./touch";
+            export async function main():Promise<number> {
+                return nowMs() + new Random(1).int(0, 42) + await taps();
+            }
+        ''')
         native = run([node, toolchain, 'path'], project, env).strip()
         empty_path = {**env, 'PATH': ''}
         run([node, launcher, 'check', 'main.ts'], project, empty_path)
@@ -71,6 +85,7 @@ def main():
         assert report['toolchain'] == identity
         sdk = json.loads((project / 'node_modules/@dango/sdk/package.json').read_text())
         assert report['sdk']['version'] == sdk['version']
+        assert report['applications'][0]['requires'] == {'input.wait': 1}
         payload = native_output / 'distribution-check/main.etapp'
         data = payload.read_bytes()
         assert data == (wrapped_output / 'distribution-check/main.etapp').read_bytes()
@@ -80,7 +95,7 @@ def main():
         assert 0 <= text_start <= entry < text_end <= initialized <= memory
         assert len(data) == 36 + initialized + relocations * 4
         assert report['applications'][0]['sha256'] == hashlib.sha256(data).hexdigest()
-        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.ts'):
+        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.ts', 'touch.ts'):
             assert not (native_output / 'distribution-check' / excluded).exists(), excluded
         receipt = {'status': 'passed', 'toolchain': identity, 'sdk': report['sdk'],
                    'platform': json.loads(manifests[0].read_text())['platform'],

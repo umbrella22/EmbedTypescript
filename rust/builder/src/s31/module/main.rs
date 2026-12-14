@@ -175,6 +175,12 @@ impl sdk::Host for Host {
         .await
     }
 
+    async fn request_input(&self, motion: bool, timeout_ms: u32) -> sdk::Result<sdk::device::Input> {
+        let api = api();
+        let status = unsafe { (api.request_input)(api.context, u32::from(motion), timeout_ms) };
+        service_reply(status, |bytes| sdk::device::Input::decode(motion, bytes)).await
+    }
+
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
         let api = api();
         let status = unsafe { (api.request_view)(api.context, abi::Bytes::new(request)) };

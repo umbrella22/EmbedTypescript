@@ -27,6 +27,32 @@ pub(crate) fn identity(manifest: &Value) -> Result<&str> {
     Ok(id)
 }
 
+// A previous `app --out` can be anywhere under the source. Match both our
+// report and its payload, not a user directory name or an arbitrary JSON file.
+fn is_app_output(path: &Path) -> bool {
+    let report = path.join("build-report.json");
+    if !report.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Some(report) = std::fs::File::open(report)
+        .ok()
+        .and_then(|file| serde_json::from_reader::<_, Value>(std::io::BufReader::new(file)).ok())
+    else {
+        return false;
+    };
+    report["toolchain"]["name"] == "embedts"
+        && report["target"] == "s31"
+        && report["applications"].as_array().is_some_and(|apps| {
+            apps.iter().any(|app| {
+                identity(app).is_ok_and(|id| {
+                    let payload = path.join(id);
+                    payload.symlink_metadata().is_ok_and(|m| m.is_dir())
+                        && payload.join("launcher.json").is_file()
+                })
+            })
+        })
+}
+
 fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathBuf]) -> Result<()> {
     for item in std::fs::read_dir(source.join(relative)).map_err(|e| e.to_string())? {
         let item = item.map_err(|e| e.to_string())?;
@@ -44,7 +70,7 @@ fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathB
         }
         let child = relative.join(&name);
         if kind.is_dir() {
-            if !native.contains(&item.path()) {
+            if !native.contains(&item.path()) && !is_app_output(&item.path()) {
                 resources(source, &child, destination, native)?;
             }
             continue;
@@ -116,6 +142,7 @@ pub fn build_app_for_target_with_install(
     )
     .map_err(|e| e.to_string())?;
     let identity = identity(&manifest)?.to_owned();
+    let mut services = crate::services::Services::parse(&manifest)?;
     let entry = Path::new(
         manifest["entry"]
             .as_str()
@@ -141,6 +168,14 @@ pub fn build_app_for_target_with_install(
     let compiled = match target {
         AppTarget::S31 => s31::compile(&source.join(&entry), options, install)?,
     };
+    for name in compiled.services {
+        if !services.optional.contains_key(&name) {
+            services.required.entry(name).or_insert(1);
+        }
+    }
+    if !services.required.is_empty() {
+        manifest["requires"] = json!(services.required);
+    }
     resources(
         &source,
         Path::new(""),
@@ -164,6 +199,7 @@ pub fn build_app_for_target_with_install(
         "target":"s31", "toolchain":toolchain_identity(), "sdk":compiled.sdk,
         "applications":[{
             "id":identity, "source":source, "entry":manifest["entry"],
+            "requires":services.required, "optional":services.optional,
             "bytes":compiled.bytes.len(), "sha256":sha256
         }]
     });

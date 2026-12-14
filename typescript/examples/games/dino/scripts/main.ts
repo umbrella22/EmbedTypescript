@@ -1,509 +1,200 @@
-// Procedural Dino Dash, ported from main.lua. See package LICENSE/SOURCE.json.
-import { open, rgb, color } from "@dango/sdk/display";
-import { Button } from "@dango/sdk/hardware";
-import { nowMs, sleep, print, argument } from "@dango/sdk/system";
-import {
-  at,
-  numberArg,
-  boolArg,
-  stringArg,
-  clamp,
-  Random,
-  centered,
-} from "@dango/sdk/game";
+// Procedural Dino Dash. See LICENSE and SOURCE.json.
+import { open, rgb } from "@dango/sdk/display";
+import { at, boolArg, numberArg, Random, setAt } from "@dango/sdk/game";
+import { buttonPressed, getRgbArg, getStringArg, readTouch } from "@dango/sdk/device";
+import { nowMs, print, sleep } from "@dango/sdk/system";
+
 interface Obstacle {
   x: number;
-  y: number;
-  w: number;
-  h: number;
-  kind: number;
-  scored: boolean;
+  width: number;
+  height: number;
+  stems: number;
+  passed: boolean;
 }
-export class Runner {
-  y: number;
-  vy = 0;
-  grounded = true;
-  over = false;
-  score = 0;
-  best = 0;
-  speed: number;
-  scroll = 0;
-  spawn = 160;
-  animation = 0;
-  obstacles: Obstacle[] = [];
-  constructor(
-    readonly ground: number,
-    readonly dh: number,
-    readonly dw: number,
-    readonly dx: number,
-    readonly width: number,
-    readonly gravity: number,
-    readonly jump: number,
-    readonly initialSpeed: number,
-    readonly maximumSpeed: number,
-    readonly acceleration: number,
-    readonly spawnMin: number,
-    readonly spawnMax: number,
-    private random: Random,
-  ) {
-    this.y = ground - dh;
-    this.speed = initialSpeed;
-  }
-  reset(): void {
-    this.y = this.ground - this.dh;
-    this.vy = 0;
-    this.grounded = true;
-    this.over = false;
-    this.score = 0;
-    this.speed = this.initialSpeed;
-    this.scroll = 0;
-    this.spawn = 160;
-    this.animation = 0;
-    this.obstacles = [];
-  }
-  press(): void {
-    if (this.over) this.reset();
-    else if (this.grounded) {
-      this.vy = this.jump;
-      this.grounded = false;
-    }
-  }
-  step(df: number): void {
-    this.animation += df;
-    if (this.over) return;
-    this.speed = clamp(
-      this.speed + this.acceleration * df,
-      this.initialSpeed,
-      this.maximumSpeed,
-    );
-    if (!this.grounded) {
-      this.vy += this.gravity * df;
-      this.y += this.vy * df;
-      if (this.y >= this.ground - this.dh) {
-        this.y = this.ground - this.dh;
-        this.vy = 0;
-        this.grounded = true;
-      }
-    }
-    const sv = this.speed * df;
-    this.scroll += sv;
-    for (const o of this.obstacles) {
-      o.x -= sv;
-      if (!o.scored && o.x + o.w < this.dx) {
-        o.scored = true;
-        this.score++;
-        this.best = Math.max(this.best, this.score);
-      }
-    }
-    this.obstacles = this.obstacles.filter((o) => o.x + o.w >= -24);
-    this.spawn -= sv;
-    if (this.spawn <= 0) {
-      const kind = this.random.int(1, 3),
-        w = this.random.int(
-          kind === 1 ? 14 : kind === 2 ? 24 : 38,
-          kind === 1 ? 18 : kind === 2 ? 34 : 48,
-        ),
-        h = this.random.int(
-          kind === 1 ? 28 : kind === 2 ? 24 : 20,
-          kind === 1 ? 42 : kind === 2 ? 38 : 30,
-        );
-      this.obstacles.push({
-        x: this.width + 6,
-        y: this.ground - h,
-        w,
-        h,
-        kind,
-        scored: false,
-      });
-      this.spawn = this.random.int(this.spawnMin, this.spawnMax);
-    }
-    const x1 = this.dx + Math.floor(this.dw * 0.18),
-      y1 = this.y + Math.floor(this.dh * 0.2),
-      x2 = this.dx + this.dw - Math.floor(this.dw * 0.18),
-      y2 = this.y + this.dh - Math.floor(this.dh * 0.12);
-    if (
-      this.obstacles.some(
-        (o) =>
-          x1 < o.x + o.w - 2 && x2 > o.x + 2 && y1 < o.y + o.h && y2 > o.y + 2,
-      )
-    )
-      this.over = true;
-  }
+
+function pixel(value: number): number {
+  return Math.floor(value + 0.5);
 }
+
+function bodyColor(name: string): number {
+  if (name === "green") return 0x37b950;
+  if (name === "red") return 0xdc4632;
+  if (name === "blue") return 0x4691eb;
+  if (name === "purple") return 0x965fdc;
+  if (name === "orange") return 0xf58723;
+  return 0x535353;
+}
+
 export async function main(): Promise<void> {
   const screen = open();
-  let button: Button | undefined;
   try {
-    const info = screen.info(),
-      w = info.width,
-      h = info.height,
-      frame = Math.floor(numberArg("frame_ms", 33, 16, 1000)),
-      duration = numberArg("run_ms", 0),
-      scale = numberArg(
-        "scale",
-        stringArg("preset", "classic") === "mini_blue"
-          ? 0.85
-          : stringArg("preset", "classic") === "big_orange"
-            ? 1.25
-            : 1,
-        0.7,
-        1.6,
-      ),
-      dw = Math.floor(48 * scale + 0.5),
-      dh = Math.floor(44 * scale + 0.5),
-      dx = Math.floor(numberArg("dino_x", 34)),
-      ground =
-        h -
-        Math.floor(
-          numberArg("ground_margin", clamp(Math.floor(h * 0.11), 22, 34)),
-        ),
-      top = Math.floor(
-        numberArg("top_safe", clamp(Math.floor(h * 0.12), 18, 30)),
-      ),
-      font = Math.floor(
-        numberArg("font_size", clamp(Math.floor(h / 12), 14, 24), 12, 40),
-      ),
-      random = new Random(nowMs() + w + h);
-    const mode = stringArg("input_mode", "auto"),
-      touch = boolArg("enable_touch", mode !== "button");
-    if (
-      boolArg(
-        "enable_button",
-        mode === "button" ||
-          mode === "both" ||
-          typeof argument("button_gpio") === "number",
-      )
-    )
-      button = new Button(
-        numberArg("button_gpio", numberArg("key_gpio", 7)),
-        numberArg("button_active_level", numberArg("key_active_level", 0)),
-        numberArg("button_long_press_ms", 1500),
-        numberArg("button_short_press_ms", 180),
-      );
-    const runner = new Runner(
-      ground,
-      dh,
-      dw,
-      dx,
-      w,
-      numberArg("gravity", 0.42),
-      numberArg("jump_v", -10),
-      numberArg("scroll_v0", 2.1),
-      numberArg("scroll_max", 3.4),
-      numberArg("scroll_acc", 0.0003),
-      Math.floor(numberArg("spawn_min", 175)),
-      Math.floor(numberArg("spawn_max", 300)),
-      random,
-    );
-    const sky = rgb(0xf7f4eb),
-      ink = rgb(0x232f2b),
-      card = rgb(0xfffcf4);
-    let body = rgb(0x535353);
-    const palette = new Map<string, number>([
-      ["gray", 0x535353],
-      ["green", 0x37b950],
-      ["red", 0xdc4632],
-      ["blue", 0x4691eb],
-      ["purple", 0x965fdc],
-      ["orange", 0xf58723],
-    ]);
-    body = rgb(
-      palette.get(
-        stringArg(
-          "color",
-          stringArg("preset", "classic") === "mini_blue"
-            ? "blue"
-            : stringArg("preset", "classic") === "big_orange"
-              ? "orange"
-              : "gray",
-        ),
-      ) ?? 0x535353,
-    );
-    const custom = argument("body_color");
-    if (
-      custom &&
-      typeof custom === "object" &&
-      "r" in custom &&
-      "g" in custom &&
-      "b" in custom &&
-      typeof custom.r === "number" &&
-      typeof custom.g === "number" &&
-      typeof custom.b === "number"
-    )
-      body = color(
-        Math.floor(clamp(custom.r, 0, 255)),
-        Math.floor(clamp(custom.g, 0, 255)),
-        Math.floor(clamp(custom.b, 0, 255)),
-      );
-    const gulls = Array.from({ length: 4 }, () => ({
-        x: random.int(0, w),
-        y: random.int(24, 78),
-        s: random.int(10, 18),
-        v: random.int(18, 36) / 100,
-      })),
-      decor = Array.from({ length: 8 }, () => ({
-        x: random.int(0, w * 2),
-        t: random.int(0, 2),
-      }));
-    async function dino(): Promise<void> {
-      const x = dx,
-        y = Math.floor(runner.y),
-        sz = (n: number): number => Math.max(1, Math.floor(n * scale + 0.5));
-      function block(
-        px: number,
-        py: number,
-        pw: number,
-        ph: number,
-        c: number = body,
-      ): void {
-        screen.fillRect(
-          x + Math.floor(px * scale + 0.5),
-          y + Math.floor(py * scale + 0.5),
-          sz(pw),
-          sz(ph),
-          c,
-        );
-      }
-      let blocks = 0;
-      for (const b of [
-        [0, 18, 3, 11],
-        [3, 22, 5, 8],
-        [8, 25, 6, 7],
-        [14, 28, 6, 6],
-        [10, 23, 20, 11],
-        [15, 18, 17, 12],
-        [20, 14, 12, 10],
-        [24, 11, 8, 7],
-        [28, 4, 8, 19],
-        [31, 0, 18, 12],
-        [34, 12, 15, 7],
-        [40, 19, 8, 2],
-        [31, 24, 8, 3],
-        [38, 27, 3, 4],
-        [18, 32, 14, 4],
-      ]) {
-        block(at(b, 0), at(b, 1), at(b, 2), at(b, 3));
-        if (++blocks % 4 === 0) await sleep(0);
-      }
-      block(34, 4, 3, 3, sky);
-      block(41, 12, 8, 4, sky);
-      const leg = runner.grounded ? Math.floor(runner.animation / 4) % 2 : 2;
-      for (const b of leg === 0
-        ? [
-            [14, 35, 5, 8],
-            [11, 42, 8, 2],
-            [27, 35, 4, 6],
-            [27, 40, 7, 2],
-          ]
-        : leg === 1
-          ? [
-              [14, 35, 4, 6],
-              [14, 40, 7, 2],
-              [27, 35, 5, 8],
-              [27, 42, 8, 2],
-            ]
-          : [
-              [15, 35, 4, 7],
-              [27, 35, 4, 7],
-            ])
-        block(at(b, 0), at(b, 1), at(b, 2), at(b, 3));
+    const info = screen.info();
+    const width = info.width;
+    const height = info.height;
+    const random = new Random(numberArg("seed", nowMs(), 0));
+    const duration = numberArg("run_ms", 0, 0);
+    const frameMs = Math.floor(numberArg("frame_ms", 33, 16, 1000));
+    const preset = await getStringArg("preset");
+    const rawColor = await getStringArg("color");
+    const presetScale = preset === "mini_blue" ? 0.85 : preset === "big_orange" ? 1.25 : 1;
+    const presetColor = preset === "mini_blue" ? "blue" : preset === "big_orange" ? "orange" : "gray";
+    const fallback = bodyColor(rawColor === "" ? presetColor : rawColor);
+    const body = rgb(await getRgbArg("body_color", fallback));
+    const scale = numberArg("scale", presetScale, 0.7, 1.6);
+    const fontSize = Math.floor(numberArg("font_size", 24, 12, 40));
+    const dinoWidth = 42 * scale;
+    const dinoHeight = 48 * scale;
+    const dinoX = pixel(numberArg("dino_x", 68, 32, width - dinoWidth));
+    const ground = height - pixel(numberArg("ground_margin", 54, 25, 100));
+    const gravity = numberArg("gravity", 0.42, 0.1, 4);
+    const jump = numberArg("jump_v", -10, -40, -1);
+    const initial = numberArg("scroll_v0", 2.1, 1, 10);
+    const maximum = numberArg("scroll_max", Math.max(initial, 3.4), initial, 20);
+    const acceleration = numberArg("scroll_acc", 0.0003, 0, 1);
+    const spawnMin = Math.floor(numberArg("spawn_min", 175, 100, 500));
+    const spawnMax = Math.floor(numberArg("spawn_max", 300, spawnMin, 800));
+    const pin = Math.floor(numberArg("button_gpio", numberArg("key_gpio", -1, -1, 63), -1, 63));
+    const mode = await getStringArg("input_mode");
+    const touchEnabled = boolArg("enable_touch", mode !== "button");
+    const buttonEnabled = pin >= 0 && boolArg("enable_button", true);
+    const ink = rgb(0x243540);
+    const empty = Array.from({ length: 0 }, (_, i) => ({ x: i, width: 0, height: 0, stems: 0, passed: false }));
+    let obstacles = empty.slice(0, 0);
+    let state = 0;
+    let jumpHeight = 0;
+    let speedY = 0;
+    let speed = initial;
+    let scroll = 0;
+    let spawn = 160;
+    let score = 0;
+    let best = 0;
+    let presses = 0;
+    let held = false;
+
+    function scaled(value: number): number {
+      return pixel(value * scale);
     }
-    function cactus(
-      x: number,
-      base: number,
-      height: number,
-      width: number,
-    ): void {
-      screen.fillRoundRect(
-        x,
-        base - height,
-        width,
-        height,
-        Math.max(1, Math.floor(width / 2)),
-        rgb(0x2d7452),
-      );
-      screen.fillRoundRect(
-        x - Math.floor(width * 0.7),
-        base - Math.floor(height * 0.65),
-        width,
-        Math.floor(height * 0.25),
-        2,
-        rgb(0x2d7452),
-      );
-      screen.fillRoundRect(
-        x + width - 1,
-        base - Math.floor(height * 0.8),
-        width,
-        Math.floor(height * 0.35),
-        2,
-        rgb(0x569768),
-      );
+
+    function drawDino(): void {
+      const y = ground - pixel(jumpHeight + dinoHeight);
+      const step = state === 1 && jumpHeight === 0 && Math.floor(scroll / 12) % 2 === 0;
+      screen.fillRoundRect(dinoX + scaled(7), y + scaled(20), scaled(30), scaled(21), 6, body);
+      screen.fillTriangle(dinoX, y + scaled(18), dinoX + scaled(18), y + scaled(26),
+        dinoX + scaled(12), y + scaled(36), body);
+      screen.fillRoundRect(dinoX + scaled(22), y, scaled(22), scaled(22), 5, body);
+      screen.fillRect(dinoX + scaled(35), y + scaled(15), scaled(9), scaled(4), rgb(0xf1d39d));
+      screen.fillRect(dinoX + scaled(27), y + scaled(5), scaled(4), scaled(4), rgb(0xffffff));
+      screen.fillRect(dinoX + scaled(34), y + scaled(26), scaled(9), scaled(4), body);
+      screen.fillRect(dinoX + scaled(14), y + scaled(38), scaled(6), scaled(step ? 6 : 10), body);
+      screen.fillRect(dinoX + scaled(29), y + scaled(38), scaled(6), scaled(step ? 10 : 6), body);
     }
-    async function overlay(lines: string[]): Promise<void> {
-      const bw = Math.min(
-          w - 10,
-          Math.max(...lines.map((t) => t.length * font * 0.65)) + 40,
-        ),
-        bh = lines.length * (font + 8) + 12,
-        bx = Math.floor((w - bw) / 2),
-        by = Math.floor((h - bh) / 2);
-      screen.fillRoundRect(bx, by, Math.floor(bw), bh, 13, card);
-      screen.roundRect(bx, by, Math.floor(bw), bh, 13, rgb(0xdacdb5));
-      await sleep(0);
-      for (let i = 0; i < lines.length; i++) {
-        centered(
-          screen,
-          bx,
-          by + 6 + i * (font + 8),
-          bw,
-          font,
-          at(lines, i),
-          font,
-          ink,
-        );
-        await sleep(0);
+
+    function drawCactus(o: Obstacle): void {
+      const green = rgb(0x367562);
+      const stem = Math.max(4, pixel(o.width / 4));
+      const left = pixel(o.x);
+      const middle = left + pixel(o.width / 2);
+      screen.fillRoundRect(middle - pixel(stem / 2), ground - o.height, stem, o.height, 3, green);
+      if (o.stems > 1) {
+        screen.fillRoundRect(left, ground - pixel(o.height * 0.72), stem, pixel(o.height * 0.46), 3, green);
+        screen.fillRect(left, ground - pixel(o.height * 0.36), pixel(o.width / 2), stem, green);
+      }
+      if (o.stems > 2) {
+        screen.fillRoundRect(left + o.width - stem, ground - pixel(o.height * 0.59), stem, pixel(o.height * 0.35), 3, green);
+        screen.fillRect(middle, ground - pixel(o.height * 0.30), pixel(o.width / 2), stem, green);
       }
     }
-    async function render(): Promise<void> {
-      screen.begin(sky);
-      await sleep(0);
-      screen.fillCircle(w - 48, top + 50, 25, rgb(0xffc452));
-      screen.fillCircle(w - 48, top + 50, 17, rgb(0xffd77e));
-      await sleep(0);
-      screen.fillTriangle(
-        0,
-        ground,
-        Math.floor(w * 0.27),
-        ground - 50,
-        Math.floor(w * 0.58),
-        ground,
-        rgb(0xebe2ce),
-      );
-      await sleep(0);
-      screen.fillTriangle(
-        Math.floor(w * 0.38),
-        ground,
-        Math.floor(w * 0.72),
-        ground - 58,
-        w,
-        ground,
-        rgb(0xebe2ce),
-      );
-      await sleep(0);
-      screen.fillTriangle(
-        0,
-        ground,
-        Math.floor(w * 0.42),
-        ground - 28,
-        Math.floor(w * 0.77),
-        ground,
-        rgb(0xdecfb0),
-      );
-      for (const g of gulls) {
-        const x = Math.floor(g.x),
-          y = g.y;
-        screen.line(x, y + 8, x + 8, y + 4, rgb(0x707769));
-        screen.line(x + 8, y + 4, x + 12, y, rgb(0x707769));
-        screen.line(x + 12, y, x + g.s, y, rgb(0x707769));
-        screen.line(x + g.s, y, x + g.s + 16, y + 8, rgb(0x707769));
-        await sleep(0);
+
+    function draw(): void {
+      screen.begin(rgb(0xffe4b3));
+      screen.fillCircle(pixel(width * 0.73), 118, 46, rgb(0xffb284));
+      screen.fillTriangle(0, ground, pixel(width * 0.39), 208, pixel(width * 0.76), ground, rgb(0xe7ad84));
+      screen.fillTriangle(pixel(width * 0.24), ground, pixel(width * 0.83), 246, width, ground, rgb(0xedbc8b));
+      screen.fillRect(0, ground, width, height - ground, rgb(0xc98a58));
+      screen.line(0, ground, width - 1, ground, ink);
+      for (let i = 0; i <= 16; i++) {
+        const x = 30 * i - pixel(scroll % 30);
+        screen.fillRect(x, ground + 10 + 4 * (i % 3), 9, 2, rgb(0xeeb27a));
       }
-      screen.fillRect(0, ground, w, h - ground, rgb(0xf6e7c7));
-      screen.fillRect(0, ground, w, 2, ink);
-      await sleep(0);
-      for (const d of decor) {
-        screen.fillRect(
-          Math.floor(d.x),
-          ground + 9 + d.t * 4,
-          d.t === 0 ? 8 : d.t === 1 ? 3 : 2,
-          d.t === 2 ? 2 : 1,
-          rgb(0xd8bf91),
-        );
-        await sleep(0);
+      for (const obstacle of obstacles) drawCactus(obstacle);
+      drawDino();
+      screen.text(36, 24, `HI ${best}    ${score}`, { fontSize: fontSize, color: ink });
+      if (state !== 1) {
+        screen.fillRoundRect(width / 2 - 140, height / 2 - 58, 280, 100, 12, rgb(0xfff3d8));
+        screen.text(width / 2 - 90, height / 2 - 44, state === 0 ? "DINO DASH" : "GAME OVER",
+          { fontSize: 29, color: ink });
+        screen.text(width / 2 - 84, height / 2 - 4, state === 0 ? "Tap to jump" : "Tap to retry",
+          { fontSize: 20, color: ink });
       }
-      for (const o of runner.obstacles) {
-        const x = Math.floor(o.x);
-        cactus(
-          x,
-          ground,
-          o.h,
-          Math.max(4, Math.floor(o.w / (o.kind === 1 ? 2 : 4))),
-        );
-        if (o.kind > 1)
-          cactus(x + Math.floor(o.w * 0.6), ground, Math.floor(o.h * 0.8), 6);
-        await sleep(0);
-      }
-      await dino();
-      await sleep(0);
-      for (const [x, title, value, c] of [
-        [10, "BEST", runner.best, card],
-        [w - 120, "RUN", runner.score, ink],
-      ]) {
-        if (
-          typeof x !== "number" ||
-          typeof title !== "string" ||
-          typeof value !== "number" ||
-          typeof c !== "number"
-        )
-          continue;
-        screen.fillRoundRect(x, top, 110, font + 19, 9, c);
-        screen.text(x + 9, top + 4, title, {
-          fontSize: Math.max(10, font - 7),
-          color: rgb(0x707769),
-        });
-        screen.text(x + 9, top + 13, String(value).padStart(5, "0"), {
-          fontSize: font,
-          color: c === ink ? card : ink,
-        });
-        await sleep(0);
-      }
-      if (runner.over)
-        await overlay([
-          "RUN COMPLETE",
-          "SCORE  " + String(runner.score).padStart(5, "0"),
-          "TAP OR PRESS TO RETRY",
-        ]);
-      else if (
-        runner.score === 0 &&
-        runner.grounded &&
-        !runner.obstacles.length
-      )
-        await overlay(["DINO DASH", "TAP OR PRESS TO JUMP"]);
-      await screen.present();
     }
-    print(`[dino] ready ${w}x${h} run_ms=${duration}`);
-    let last = nowMs(),
-      wasDown = false;
-    const start = last;
-    while (duration <= 0 || nowMs() - start < duration) {
-      const now = nowMs(),
-        df = Math.min(3, Math.max(0, now - last) / frame);
-      last = now;
-      const down =
-        (touch && screen.touch().length > 0) ||
-        (button !== undefined && button.level() === button.active);
-      if (down && !wasDown) runner.press();
-      wasDown = down;
-      runner.step(df);
-      if (!runner.over) {
-        for (const g of gulls) {
-          g.x -= g.v * df;
-          if (g.x < -12) {
-            g.x = w + random.int(0, 80);
-            g.y = random.int(24, 78);
+
+    function setObstacle(i: number, x: number, o: Obstacle, passed: boolean): void {
+      setAt(obstacles, i, { x: x, width: o.width, height: o.height, stems: o.stems, passed: passed });
+    }
+
+    draw();
+    await screen.present();
+    print("[dino] ready");
+    const started = nowMs();
+    let last = started;
+    while (duration === 0 || nowMs() - started < duration) {
+      const tick = nowMs();
+      const frames = Math.min(2, Math.max(0.1, (tick - last) / frameMs));
+      last = tick;
+      const touch = await readTouch(0);
+      const button = buttonEnabled ? await buttonPressed(pin) : false;
+      const jumpPressed = (touchEnabled && touch.presses !== presses) || (button && !held);
+      presses = touch.presses;
+      held = button;
+      if (jumpPressed) {
+        if (state !== 1) {
+          state = 1;
+          obstacles = empty.slice(0, 0);
+          jumpHeight = 0;
+          speedY = 0;
+          speed = initial;
+          score = 0;
+          spawn = 160;
+        }
+        if (jumpHeight === 0) speedY = jump;
+      }
+      if (state === 1) {
+        const travel = speed * frames;
+        scroll += travel;
+        speed = Math.min(maximum, speed + acceleration * frames);
+        if (jumpHeight > 0 || speedY < 0) {
+          jumpHeight = Math.max(0, jumpHeight - speedY * frames);
+          speedY += gravity * frames;
+        }
+        spawn -= travel;
+        if (spawn <= 0) {
+          const stems = random.int(1, 3);
+          obstacles.push({ x: width + 4, width: stems * 12, height: random.int(28, 52),
+            stems: stems, passed: false });
+          spawn = random.int(spawnMin, spawnMax);
+        }
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = at(obstacles, i);
+          const x = o.x - travel;
+          const passed = x + o.width < dinoX;
+          if (passed && !o.passed) score++;
+          best = Math.max(best, score);
+          if (x + 5 < dinoX + dinoWidth - 4 && x + o.width - 5 > dinoX + 6 &&
+              jumpHeight + 6 < o.height) {
+            state = 2;
           }
+          setObstacle(i, x, o, passed);
         }
-        for (const d of decor) {
-          d.x -= runner.speed * df * 0.85;
-          if (d.x < -12) d.x = w + random.int(30, 200);
+        if (obstacles.length > 0 && at(obstacles, 0).x + at(obstacles, 0).width < -8) {
+          obstacles = obstacles.slice(1, obstacles.length);
         }
+        draw();
+        await screen.present();
       }
-      await render();
-      await sleep(Math.max(1, frame - (nowMs() - now)));
+      await sleep(Math.max(1, frameMs - (nowMs() - tick)));
     }
+
   } finally {
-    button?.close();
     screen.close();
   }
-  print("[dino] done");
 }

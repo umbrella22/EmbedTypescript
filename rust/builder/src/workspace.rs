@@ -10,6 +10,8 @@ pub(crate) struct Workspace {
     pub sdk_files: Vec<PathBuf>,
     pub sdk: Option<Value>,
     pub modules: BTreeMap<String, PathBuf>,
+    // Explicit pure TypeScript library exports, each bounded by its package.
+    pub sdk_libraries: BTreeMap<String, PathBuf>,
     pub sdk_capabilities: BTreeMap<SdkCapability, String>,
     pub rust_modules: BTreeMap<String, RustModule>,
     _assets: tempfile::TempDir,
@@ -24,10 +26,11 @@ pub(crate) enum SdkCapability {
     Host,
     Storage,
     View,
+    Device,
 }
 
 impl SdkCapability {
-    const MANIFEST_KEYS: [(&str, Self); 7] = [
+    const MANIFEST_KEYS: [(&str, Self); 8] = [
         ("runtime", Self::Runtime),
         ("surface", Self::Surface),
         ("game", Self::Game),
@@ -35,6 +38,7 @@ impl SdkCapability {
         ("host", Self::Host),
         ("storage", Self::Storage),
         ("view", Self::View),
+        ("device", Self::Device),
     ];
 }
 
@@ -204,8 +208,10 @@ fn sdk_capabilities(
             .and_then(|export| export_specifier(name, export))
             .and_then(|specifier| modules.get_key_value(&specifier))
             .ok_or_else(|| format!("SDK S31 capability {key:?} must name a package export"))?;
-        if matches!(capability, SdkCapability::Host | SdkCapability::Numeric)
-            && !file.to_string_lossy().ends_with(".d.ts")
+        if matches!(
+            capability,
+            SdkCapability::Host | SdkCapability::Numeric | SdkCapability::Device
+        ) && !file.to_string_lossy().ends_with(".d.ts")
         {
             return Err(format!(
                 "SDK intrinsic types require a .d.ts export: {}",
@@ -282,6 +288,7 @@ impl Workspace {
         let mut sdk = None;
         let mut sdk_files = Vec::new();
         let mut capabilities = BTreeMap::new();
+        let mut sdk_libraries = BTreeMap::new();
         if let Some(path) = sdk_path {
             let directory = path
                 .canonicalize()
@@ -304,6 +311,28 @@ impl Workspace {
             exports(&directory, &package, &mut modules)?;
             let entries = &package["embedts"]["s31"]["capabilities"];
             capabilities = sdk_capabilities(entries, name, &modules)?;
+            if let Some(list) = package["embedts"]["s31"].get("libraries") {
+                for subpath in list
+                    .as_array()
+                    .ok_or("SDK libraries must be an array of exports")?
+                {
+                    let (specifier, file) = subpath
+                        .as_str()
+                        .and_then(|path| export_specifier(name, path))
+                        .and_then(|specifier| modules.get_key_value(&specifier))
+                        .ok_or("SDK library must name a package export")?;
+                    if file.to_string_lossy().ends_with(".d.ts")
+                        || capabilities.values().any(|s| s == specifier)
+                        || sdk_libraries
+                            .insert(specifier.clone(), directory.clone())
+                            .is_some()
+                    {
+                        return Err(format!(
+                            "SDK library requires a distinct TypeScript source export: {specifier}"
+                        ));
+                    }
+                }
+            }
             // SDK source is compiled, including private relative modules in
             // node_modules that tsrs otherwise classifies as external libraries.
             // Every SDK source file must be a depth-zero compilation input.
@@ -390,6 +419,7 @@ impl Workspace {
             sdk_files,
             sdk,
             modules,
+            sdk_libraries,
             sdk_capabilities: capabilities,
             rust_modules,
             _assets: assets,

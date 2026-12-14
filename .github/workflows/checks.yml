@@ -43,7 +43,10 @@ jobs:
           EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts
         run: |
           python3 -m unittest discover -s tests/integration -p 'test_*.py'
-      - name: Run the generated system-demo with native LVGL
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24.23.0'
+      - name: Run generated apps with native LVGL and compare S31 semantics to Node
         working-directory: tests/integration/ui-host
         run: |
           cargo fetch --locked
