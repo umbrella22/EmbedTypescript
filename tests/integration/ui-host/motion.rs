@@ -43,6 +43,7 @@ mod canvas {
 #[derive(Default)]
 struct Host {
     app: bool,
+    snapshot_trace: bool,
     frame: Cell<bool>,
     waves: Cell<usize>,
     segments: RefCell<Vec<[i32; 6]>>,
@@ -122,6 +123,24 @@ impl Device for Host {
         }
         let mut touch = Touch::default();
         let n = self.seq.get() + 1;
+        if self.snapshot_trace {
+            // Exercise the real packet and generated counters. Identical queue
+            // pressure with and without a magnetic snapshot must stay distinct.
+            if n > 1500 {
+                return None;
+            }
+            self.seq.set(n);
+            self.elapsed.set(u64::from(n) * 20);
+            return Some(Motion {
+                sequence: n,
+                sample_ms: Some(n * 20),
+                accel_mg: Some([0, 0, 1000]),
+                gyro_dps: Some([0; 3]),
+                pending: if matches!(n, 250 | 750) { 31 } else { 0 },
+                magnetic_ut: (n != 750).then_some([0.; 3]),
+                ..Default::default()
+            });
+        }
         if n > 255 {
             return None;
         }
@@ -273,6 +292,30 @@ fn input_lengths_and_reserved_flags_are_checked() {
     data[48] = 8;
     assert!(Reply::decode(Command::Motion(0), &data).is_err());
 }
+#[test]
+fn motion_lab_distinguishes_a_missing_snapshot_from_queue_loss_and_reports_recovery() {
+    let h = Host {
+        app: true,
+        snapshot_trace: true,
+        ..Default::default()
+    };
+    assert_eq!(ready(lab::main(&h.context())).unwrap_err(), "stop test");
+    assert!(h.closed.get());
+    let messages = h.messages.borrow();
+    let mut imu = messages
+        .iter()
+        .filter(|line| line.starts_with("motion.imu "));
+    for (samples, valid) in [(500, 500), (1000, 999), (1500, 1499)] {
+        assert_eq!(
+            imu.next().unwrap(),
+            &format!(
+                "motion.imu n={samples} drop=0 gaps=0 pending=31 a={samples} g={samples} m={valid}"
+            ),
+        );
+    }
+    assert!(imu.next().is_none());
+}
+
 #[test]
 fn scripted_touch_runs_actual_motion_lab_and_closes_screen_on_error() {
     let h = Host {
