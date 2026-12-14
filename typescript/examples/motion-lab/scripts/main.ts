@@ -54,7 +54,7 @@ function controls(s: Screen, page: number, gain: number, held: boolean, recordin
 
 export async function main(): Promise<void> {
   const selfTest = boolArg("self_test", false);
-  const haptic = await supports("hardware.feedback", 1);
+  const haptic = await supports("output.feedback", 1);
   const initial = await readTouch(0);
   let releases = initial.releases;
   const xs: number[] = Array.from({ length: 64 }, (_, i) => 0);

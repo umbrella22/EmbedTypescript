@@ -1,6 +1,6 @@
 # Motion Lab：S31 三轴分析仪
 
-[入口](../typescript/examples/motion-lab/scripts/main.ts)依赖本分支的构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
+[入口](../typescript/examples/motion-lab/scripts/main.ts)使用 EmbedTS 0.5.0 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
 
 在仓库根目录构建和上传；输出目录必须不存在。不要让另一个串口监视器占用同一设备。
 

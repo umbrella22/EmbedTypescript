@@ -5,6 +5,6 @@
   "display_name": "Motion Lab",
   "visible": true,
   "requires": { "sensor.motion": 1, "display": 1, "storage": 1 },
-  "optional": { "hardware.feedback": 1 },
+  "optional": { "output.feedback": 1 },
   "args": { "self_test": false }
 }

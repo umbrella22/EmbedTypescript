@@ -42,6 +42,19 @@ class Workspaces(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"Cannot find module '{specifier}'", result.stderr)
 
+    def test_device_commands_cannot_use_the_json_transport(self):
+        with tempfile.TemporaryDirectory(prefix='embedts-device-') as temporary:
+            entry = Path(temporary) / 'main.ts'
+            for operation in ('hardware.button', 'input.button', 'output.tone', 'power.battery'):
+                with self.subTest(operation=operation):
+                    entry.write_text('import {request} from "@dango/sdk/native";'
+                                     'export async function main():Promise<number>{'
+                                     f'return (await request("{operation}", "[]")) as number;}}')
+                    result = subprocess.run([self.compiler, 'check', entry, '--sdk', SDK],
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('use the typed @dango/sdk/device operation', result.stderr)
+
     def test_copied_compiler_and_sdk_build_without_checkout_or_node(self):
         with tempfile.TemporaryDirectory(prefix='embedts-detached-') as temporary:
             root = Path(temporary)
@@ -54,11 +67,10 @@ class Workspaces(unittest.TestCase):
             manifest['embedts']['s31']['fixture_metadata'] = 'SDK-private'
             package.write_text(json.dumps(manifest))
             (root / 'sensor.ts').write_text('''
-                import { readMotion, feedback, supports } from "@dango/sdk/device";
-                import { request } from "@dango/sdk/native";
+                import { readMotion, feedback, supports, buttonPressed } from "@dango/sdk/device";
                 export async function read(): Promise<number> {
-                    if (await supports("hardware.feedback", 1)) await feedback();
-                    const pin = (await request("hardware.button", "[3]")) as boolean;
+                    if (await supports("output.feedback", 1)) await feedback();
+                    const pin = await buttonPressed(3);
                     const m = await readMotion(20);
                     return pin ? m.ax : m.ay;
                 }
@@ -73,7 +85,7 @@ class Workspaces(unittest.TestCase):
             ''')
             (root / 'launcher.json').write_text(json.dumps({
                 'id': 'detached', 'entry': 'main.ts', 'requires': {'sensor.motion': 2},
-                'optional': {'hardware.feedback': 1},
+                'optional': {'output.feedback': 1},
             }))
             (root / 'embedts.workspace.json').write_text(json.dumps({'sdk': sdk.name}))
             output = root / 'output'
@@ -95,8 +107,8 @@ class Workspaces(unittest.TestCase):
                 'capabilities': manifest['embedts']['s31']['capabilities'],
             })
             launcher = json.loads((output / 'detached/launcher.json').read_text())
-            self.assertEqual(launcher['requires'], {'hardware.button': 1, 'sensor.motion': 2})
-            self.assertEqual(launcher['optional'], {'hardware.feedback': 1})
+            self.assertEqual(launcher['requires'], {'input.button': 1, 'sensor.motion': 2})
+            self.assertEqual(launcher['optional'], {'output.feedback': 1})
             for field in ('requires', 'optional'):
                 self.assertEqual(launcher[field], report['applications'][0][field])
             self.assertFalse((output / 'detached/sensor.ts').exists())

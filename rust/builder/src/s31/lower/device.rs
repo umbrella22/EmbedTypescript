@@ -1,16 +1,16 @@
 use super::{Ast, Lower};
 use crate::Result;
 
-// Typed low-frequency operations share the existing request_json transport.
-// Keep the names in one table so literal request() calls in migrated apps get
-// the same pre-upload check, independent of the binary input service.
+use embedts_device::Service;
+
+// Native capability names come from the same wire contract used by providers.
 const OPERATIONS: &[(&str, &str, usize)] = &[
-    ("hardwareSnapshot", "hardware.snapshot", 0),
+    ("readBattery", Service::Battery.name(), 0),
     ("getStringArg", "app.string_arg", 1),
     ("getRgbArg", "app.rgb_arg", 2),
-    ("buttonPressed", "hardware.button", 1),
-    ("tone", "audio.tone", 2),
-    ("feedback", "hardware.feedback", 0),
+    ("buttonPressed", Service::Button.name(), 1),
+    ("tone", Service::Tone.name(), 2),
+    ("feedback", Service::Feedback.name(), 0),
     ("listPhotos", "photos.list", 1),
     ("drawPhoto", "photos.draw", 6),
     ("removePhoto", "photos.remove", 2),
@@ -28,12 +28,18 @@ pub(super) fn requires_version(op: &str) -> bool {
 }
 
 impl Lower<'_> {
+    pub(super) fn battery(&mut self, node: Ast) -> Result<String> {
+        let promise = self.checker.get_type_at_location(node);
+        let ty = self.awaited(promise, node)?;
+        let record = self.record(ty, node)?;
+        Ok(format!("{{ let b=sdk::device::battery(sdk).await?; Record{record} {{ f_valid:b.flag(0,1),f_percent:b.unsigned(1),f_millivolts:b.unsigned(2),f_milliamps:b.signed(3),f_charging:b.flag(4,1) }} }}"))
+    }
     pub(super) fn input(&mut self, node: Ast, motion: bool, timeout: &str) -> Result<String> {
         self.services.insert(
             if motion {
-                "sensor.motion"
+                Service::Motion.name()
             } else {
-                "input.wait"
+                Service::Touch.name()
             }
             .into(),
         );

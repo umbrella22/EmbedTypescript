@@ -1,9 +1,7 @@
 extern crate alloc;
+use embedts_device::wire as device_wire;
 
-#[allow(dead_code)]
-#[rustfmt::skip]
-#[path = "../../../rust/builder/src/s31/module/abi.rs"]
-mod abi;
+use embedts_device::abi;
 #[rustfmt::skip]
 #[path = "../../../rust/builder/src/s31/module/number.rs"]
 mod number;
@@ -96,7 +94,10 @@ impl sdk::Host for Host {
         })
     }
 
-    async fn request_input(&self, _: bool, _: u32) -> sdk::Result<sdk::device::Input> {
+    async fn request_device(
+        &self,
+        _: crate::device_wire::Command,
+    ) -> sdk::Result<sdk::device::Reply> {
         panic!("unexpected input request")
     }
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {

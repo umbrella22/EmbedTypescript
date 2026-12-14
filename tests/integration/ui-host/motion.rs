@@ -1,6 +1,7 @@
 //! Run actual generated app code on a deterministic host. Times and gestures
 //! below are test inputs; the physical board is the only performance oracle.
 use super::{abi, ready, sdk};
+use embedts_device::{Battery, Button, Command, Device, Motion, Service, Touch};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -58,53 +59,102 @@ impl Host {
             host: self,
         }
     }
-    fn packet(&self, motion: bool, timeout: u32) -> sdk::Result<Vec<u8>> {
-        let mut words = [0u32; 24];
+}
+impl Device for Host {
+    const SERVICES: &'static [Service] = &[
+        Service::Touch,
+        Service::Motion,
+        Service::Button,
+        Service::Tone,
+        Service::Feedback,
+        Service::Battery,
+    ];
+    fn button(&self, key: Button) -> Option<bool> {
+        assert_eq!(key, Button::Primary);
+        Some(false)
+    }
+    fn tone(&self, hz: u16, ms: u16) -> Option<bool> {
+        assert_eq!((hz, ms), (440, 30));
+        Some(true)
+    }
+    fn feedback(&self) -> Option<bool> {
+        self.feedback.set(self.feedback.get() + 1);
+        Some(true)
+    }
+    fn battery(&self) -> Option<Battery> {
+        Some(Battery {
+            valid: true,
+            percent: 85,
+            millivolts: 3850,
+            milliamps: -25,
+            charging: false,
+        })
+    }
+    async fn touch(&self, timeout: u32) -> Option<Touch> {
         if !self.app {
-            assert_eq!(timeout, if motion { 65537 } else { 513 });
-            words[2] = 1;
-            words[3] = (-20i32) as u32;
-            words[6] = 77;
-            words[9..13].copy_from_slice(&[4, 7, u32::MAX, 0x16]);
-            words[17] = (-40i32) as u32;
-            words[19] = (-1.5f32).to_bits();
-            words[21] = 3.25f32.to_bits();
-            words[22..].copy_from_slice(&[512, 1024]);
-        } else if motion {
-            let n = self.seq.get() + 1;
-            if n > 255 {
-                return Err("stop test".into());
-            }
-            self.seq.set(n);
-            self.elapsed.set(u64::from(n) * 20);
-            words[8] = n;
-            words[11] = n * 20;
-            words[12] = 0x17;
-            words[15] = 1000;
-            // Cross-button drag ignored, then hold/resume, source, gain,
-            // missing file, record, replay and export via real hit tests.
-            for (when, x, y, end_x) in [
-                (3, 80, 330, 200),
-                (5, 80, 330, 80),
-                (10, 80, 330, 80),
-                (12, 80, 380, 80),
-                (14, 200, 380, 200),
-                (16, 320, 330, 320),
-                (20, 200, 330, 200),
-                (125, 320, 330, 320),
-                (235, 320, 380, 320),
-            ] {
-                if n >= when {
-                    words[0] += 1;
-                    words[1] += 1;
-                    words[3..8].copy_from_slice(&[x, y, end_x, y, when * 20]);
-                }
+            assert_eq!(timeout, 513);
+        }
+        Some(Touch {
+            pressed: true,
+            start: [-20, 0],
+            ..Default::default()
+        })
+    }
+    async fn motion(&self, timeout: u32) -> Option<Motion> {
+        if !self.app {
+            assert_eq!(timeout, 65537);
+            return Some(Motion {
+                touch: Touch {
+                    end: [0, 77],
+                    ..Default::default()
+                },
+                dropped: 4,
+                pending: 7,
+                sample_ms: Some(u32::MAX),
+                gyro_dps: Some([0, -40, 0]),
+                magnetic_ut: Some([-1.5, 0., 3.25]),
+                heap_bytes: 512,
+                peak_bytes: 1024,
+                ..Default::default()
+            });
+        }
+        let mut touch = Touch::default();
+        let n = self.seq.get() + 1;
+        if n > 255 {
+            return None;
+        }
+        self.seq.set(n);
+        self.elapsed.set(u64::from(n) * 20);
+        // Cross-button drag ignored, then hold/resume, source, gain,
+        // missing file, record, replay and export via real hit tests.
+        for (when, x, y, end_x) in [
+            (3, 80, 330, 200),
+            (5, 80, 330, 80),
+            (10, 80, 330, 80),
+            (12, 80, 380, 80),
+            (14, 200, 380, 200),
+            (16, 320, 330, 320),
+            (20, 200, 330, 200),
+            (125, 320, 330, 320),
+            (235, 320, 380, 320),
+        ] {
+            if n >= when {
+                touch.presses += 1;
+                touch.releases += 1;
+                touch.start = [x, y];
+                touch.end = [end_x, y];
+                touch.edge_ms = when * 20;
             }
         }
-        Ok(words[..if motion { 24 } else { 8 }]
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect())
+        Some(Motion {
+            touch,
+            sequence: n,
+            sample_ms: Some(n * 20),
+            accel_mg: Some([0, 0, 1000]),
+            gyro_dps: Some([0; 3]),
+            magnetic_ut: Some([0.; 3]),
+            ..Default::default()
+        })
     }
 }
 impl sdk::Host for Host {
@@ -154,37 +204,29 @@ impl sdk::Host for Host {
     async fn request_view(&self, _: &[u8]) -> sdk::Result<Vec<u8>> {
         panic!("input must not reach View")
     }
-    async fn request_input(&self, motion: bool, timeout: u32) -> sdk::Result<sdk::device::Input> {
-        sdk::device::Input::decode(motion, &self.packet(motion, timeout)?)
+    async fn request_device(&self, command: Command) -> sdk::Result<sdk::device::Reply> {
+        let (op, arg) = command.encode();
+        let decoded = Command::decode(op, arg).unwrap();
+        assert_eq!(decoded, command);
+        let packet = embedts_device::dispatch(self, decoded)
+            .await
+            .ok_or("stop test")?;
+        sdk::device::Reply::decode(command, packet.as_slice())
     }
     async fn request_json(&self, op: &str, args: &str) -> sdk::Result<Value> {
         // Check wire form too: numbers must use the same spelling as TS JSON.
         match op {
-            "audio.tone" => assert_eq!(args, "[440,30]"),
-            "hardware.button" => assert_eq!(args, "[7]"),
             "app.string_arg" => assert_eq!(args, r#"["title\"\\\n团子"]"#),
             "app.rgb_arg" => assert_eq!(args, r#"["color",255]"#),
-            "hardware.snapshot" | "hardware.feedback" => assert_eq!(args, "[]"),
             _ => {}
         }
         let args: Value = serde_json::from_str(args).unwrap();
         Ok(match op {
-            "system.supports" if self.app => {
-                assert_eq!(args[0], "hardware.feedback");
-                json!(true)
-            }
-            "system.supports" => json!(false),
-            "hardware.feedback" => {
-                self.feedback.set(self.feedback.get() + 1);
-                json!(true)
-            }
-            "hardware.button" => json!(false),
-            "hardware.snapshot" => {
-                json!({"available":7,"valid":35,"accel":[1,2,3],"gyro":[0,0,0],"magnetic":[1.5,0,1],"temperature":0,"sensor_time":0,"imu_status":0,"magnet_status":0,"magnet_state":0,"voltage_mv":3850,"current_ma":-25,"soc":85,"charging":0,"button_pins":[7,8],"button_pressed":[0,0]})
+            "system.supports" => {
+                json!(Self::SERVICES.iter().any(|svc| svc.name() == args[0]) && args[1] == 1)
             }
             "app.string_arg" => json!("probe"),
             "app.rgb_arg" => args[1].clone(),
-            "audio.tone" => json!(true),
             "storage.write_text" => {
                 assert_eq!(args[0], "motion-v1.json");
                 self.file.replace(Some(args[1].as_str().unwrap().into()));
@@ -213,17 +255,17 @@ fn typed_packets_async_return_and_nested_recovery() {
 }
 #[test]
 fn input_lengths_and_reserved_flags_are_checked() {
-    use sdk::device::Input;
-    for (motion, size) in [(false, 32), (true, 96)] {
-        assert!(Input::decode(motion, &vec![0; size - 1]).is_err());
-        assert!(Input::decode(motion, &vec![0; size + 1]).is_err());
+    use sdk::device::Reply;
+    for (motion, size) in [(Command::Touch(0), 32), (Command::Motion(0), 96)] {
+        assert!(Reply::decode(motion, &vec![0; size - 1]).is_err());
+        assert!(Reply::decode(motion, &vec![0; size + 1]).is_err());
         let mut data = vec![0; size];
         data[8] = 2;
-        assert!(Input::decode(motion, &data).is_err());
+        assert!(Reply::decode(motion, &data).is_err());
     }
     let mut data = [0; 96];
     data[48] = 8;
-    assert!(Input::decode(true, &data).is_err());
+    assert!(Reply::decode(Command::Motion(0), &data).is_err());
 }
 #[test]
 fn scripted_touch_runs_actual_motion_lab_and_closes_screen_on_error() {
@@ -270,4 +312,27 @@ fn sdk_source_components_share_bounds_and_clip_coordinates() {
             [75, 20, 100, 10, 0, 0],
         ]
     );
+}
+
+#[test]
+fn invalid_output_arguments_never_reach_hardware_and_invalid_replies_fail() {
+    let host = Host::default();
+    let context = host.context();
+    for key in [-1., 1.5, 4., 61.] {
+        assert!(ready(sdk::device::button(&context, key)).is_err());
+    }
+    for n in [-1., 2.5, 65536., f64::NAN] {
+        assert!(ready(sdk::device::tone(&context, n, 30.)).is_err());
+        assert!(ready(sdk::device::tone(&context, 440., n)).is_err());
+    }
+    use sdk::device::Reply;
+    assert!(Reply::decode(Command::Feedback, &2u32.to_le_bytes()).is_err());
+    assert!(Reply::decode(Command::Battery, &[0; 19]).is_err());
+    let mut battery = [0; 20];
+    battery[0] = 1;
+    battery[4] = 101;
+    assert!(Reply::decode(Command::Battery, &battery).is_err());
+    battery[4] = 0;
+    battery[16] = 2;
+    assert!(Reply::decode(Command::Battery, &battery).is_err());
 }

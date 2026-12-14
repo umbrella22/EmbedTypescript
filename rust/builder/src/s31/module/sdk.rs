@@ -34,7 +34,7 @@ pub trait Host {
     async fn sleep(&self, ms: u32) -> Result<()>;
     async fn request_json(&self, operation: &str, args: &str) -> Result<Value>;
     async fn request_view(&self, request: &[u8]) -> Result<Vec<u8>>;
-    async fn request_input(&self, motion: bool, timeout_ms: u32) -> Result<device::Input>;
+    async fn request_device(&self, command: crate::device_wire::Command) -> Result<device::Reply>;
 }
 
 #[derive(Clone, Copy)]

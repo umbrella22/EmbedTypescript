@@ -1197,7 +1197,7 @@ impl SdkCapability {
                 "supports",
                 "readTouch",
                 "readMotion",
-                "HardwareSnapshot",
+                "Battery",
             ],
             Self::View => &[
                 "label",

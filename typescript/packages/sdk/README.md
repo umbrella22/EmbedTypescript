@@ -12,7 +12,7 @@
 | `@dango/sdk/storage` | `exists`、`readText`、`writeText` |
 | `@dango/sdk/view` | `label`、`button`、`mount`、`render` 与 `pollActions` |
 | `@dango/sdk/numeric` | `f32`、`u32`、`f32Buffer` 和预留容量的 `numberArray` |
-| `@dango/sdk/device` | 服务版本查询、二进制 `readTouch` / `readMotion`、硬件快照、按键、反馈、音调、启动参数及受限相册操作 |
+| `@dango/sdk/device` | 服务版本查询、二进制 `readTouch` / `readMotion` / `readBattery`、逻辑按键、反馈、音调、启动参数及受限相册操作 |
 | `@dango/sdk/canvas` | `cell` 网格、`contains` / `tapped` 命中、`meter` 与 `waveform`，使用已有 `Screen` |
 | `@dango/sdk/native` | `emit`、JSON `request` / `requestVoid`、时钟与延时 |
 
@@ -20,7 +20,7 @@
 
 `canvas` 是纯 TS 组件库，不额外打开屏幕。调用者管理 `begin()` / `present()`，绘制波形前自行清除背景。`waveform` 接受按时间排序的数组；环形数组与触摸控件的专用实现见 [Motion Lab](../../../docs/motion-lab.md)。
 
-文本存储使用异步 JSON，原生 LVGL 和高频输入使用二进制请求。直接使用 `@dango/sdk/native` 请求时，结果应解码到显式类型。布局和生命周期契约见[宿主 ABI](../../../docs/host-abi.md)。像素绘制见 [Snake](../../examples/games/snake) 和 [Particle Radar](../../../tests/integration/benchmarks/particle-display)。
+文本存储使用异步 JSON，原生 LVGL 和设备读写使用二进制请求。直接使用 `@dango/sdk/native` 请求时，结果应解码到显式类型。布局和生命周期契约见[宿主 ABI](../../../docs/host-abi.md)。像素绘制见 [Snake](../../examples/games/snake) 和 [Particle Radar](../../../tests/integration/benchmarks/particle-display)。
 
 原生数值代码支持 `Math.floor`、`Math.abs`、双参数 `Math.min` / `Math.max`，以及 `Math.fround`、`Math.sqrt`、`Math.sin`、`Math.cos` 和 `Math.atan2`。双向滤波和单精度舍入的用法见 [EEG Replay](../../../tests/integration/benchmarks/eeg-replay)。
 

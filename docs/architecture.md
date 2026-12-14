@@ -10,6 +10,8 @@ flowchart LR
   Link --> Package[.etapp 与 launcher.json]
   Package --> Loader[S31 运行时]
   Loader --> Services[原生宿主服务]
+  Services --> Device[embedts-device: Device + dispatch]
+  Device --> Provider[板级驱动或模拟实现]
 ```
 
 | 阶段 | 契约 |
@@ -19,5 +21,7 @@ flowchart LR
 | 构建 | 应用 Cargo 项目使用独立的锁文件和按 ABI 缓存的目录。加锁覆盖源码更新、链接和取出 ELF |
 | 交付 | `build` 输出单个 `.etapp`。`app` 构建启动清单、载荷、资源和含摘要的报告 |
 | 运行 | S31 验证 ABI、段布局和重定位，加载器调用入口。显式挂起的服务请求由固件调度 |
+
+设备服务契约与目标后端分离。按键、触摸、运动、电池、短音和反馈走 [embedts-device](../rust/device/README.md)，屏幕经同一 crate 的 `Surface` 表调用。S31 的加载器、USB 命令和驱动不进入该 crate。宿主从同一份设备能力清单回答安装协商、运行时探测和设备分发。
 
 应用格式与宿主函数表见[宿主 ABI](host-abi.md)。历史字节码验证记录保留于 `docs/history/` 和带日期的验证文档。

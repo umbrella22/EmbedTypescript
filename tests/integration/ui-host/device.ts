@@ -1,4 +1,4 @@
-import { readMotion, readTouch, supports, tone, buttonPressed, hardwareSnapshot, getStringArg, getRgbArg } from "@dango/sdk/device";
+import { readMotion, readTouch, supports, tone, buttonPressed, readBattery, getStringArg, getRgbArg } from "@dango/sdk/device";
 import { numberArray, u32 } from "@dango/sdk/numeric";
 import { print } from "@dango/sdk/system";
 import { nested, readOr as count } from "./recovery";
@@ -14,11 +14,12 @@ export async function main(): Promise<number> {
   print(JSON.stringify(values));
   if (await supports("future", 1)) throw new Error("unknown service advertised");
   if (!(await tone(440, 30))) throw new Error("tone");
-  if (await buttonPressed(7)) throw new Error("button");
-  const snapshot = await hardwareSnapshot();
+  if (await buttonPressed(0)) throw new Error("button");
+  const snapshot = await readBattery();
+  if (!snapshot.valid || snapshot.milliamps !== -25 || snapshot.charging) throw new Error("battery");
   const label = await getStringArg("title\"\\\n团子");
   const color = await getRgbArg("color", 255);
-  print(`${label} ${color} ${snapshot.soc}`);
+  print(`${label} ${color} ${snapshot.percent}`);
   const a = await count("ok", 99);
   const b = await count("bad", 10);
   const c = await count("empty", 20);

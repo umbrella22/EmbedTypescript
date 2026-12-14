@@ -70,7 +70,10 @@ impl sdk::Host for Probe {
     async fn request_json(&self, _: &str, _: &str) -> sdk::Result<Value> {
         unreachable!()
     }
-    async fn request_input(&self, _: bool, _: u32) -> sdk::Result<sdk::device::Input> {
+    async fn request_device(
+        &self,
+        _: crate::device_wire::Command,
+    ) -> sdk::Result<sdk::device::Reply> {
         panic!("unexpected input request")
     }
     async fn request_view(&self, _: &[u8]) -> sdk::Result<Vec<u8>> {

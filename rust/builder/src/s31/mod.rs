@@ -23,7 +23,7 @@ use std::{
 };
 
 pub const RUST_TARGET: &str = "riscv32imafc-unknown-none-elf";
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = embedts_device::abi::VERSION;
 const MODULE_MANIFEST: &str = include_str!("module/Cargo.toml");
 const MODULE_LOCK: &str = include_str!("module/Cargo.lock");
 
@@ -152,13 +152,17 @@ fn link_cached(
         ("src/main.rs", include_str!("module/main.rs")),
         ("src/number.rs", include_str!("module/number.rs")),
         ("src/device.rs", include_str!("module/device.rs")),
+        (
+            "src/device_wire.rs",
+            include_str!("../../../device/src/wire.rs"),
+        ),
         ("src/sdk.rs", include_str!("module/sdk.rs")),
         ("src/view.rs", include_str!("module/view.rs")),
         (
             "src/view_wire.rs",
             include_str!("../../../ui-rslvgl/src/wire.rs"),
         ),
-        ("src/abi.rs", include_str!("module/abi.rs")),
+        ("src/abi.rs", include_str!("../../../device/src/abi.rs")),
         ("src/app.rs", rust),
     ] {
         write_if_changed(&cache.join(path), contents).map_err(|e| e.to_string())?;

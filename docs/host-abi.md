@@ -1,6 +1,6 @@
 # S31 宿主 ABI
 
-S31 ABI 4 使用 32 位小端 RISC-V ILP32F。`rust/builder/src/s31/module/abi.rs` 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
+S31 ABI 4 使用 32 位小端 RISC-V ILP32F。[`rust/device/src/abi.rs`](../rust/device/src/abi.rs) 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
 
 ## 映像
 
@@ -32,11 +32,22 @@ View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并�
 
 挂载在一次请求内创建并发布首屏，失败时释放已建控件。更新在修改控件前校验整批输入。宿主在应用退出时删除子树并释放事件队列。基于宿主 LVGL 根容器的接入见 [embedts-ui-rslvgl](../rust/ui-rslvgl/README.md)。
 
-## 服务版本与二进制输入
+## 服务版本与二进制设备调用
 
 装载 ABI 和设备服务分开协商。`launcher.json` 的 `requires`、`optional` 为服务名到最低版本的对象；名字为 1–64 个 ASCII 字母、数字、`.`、`_` 或 `-`，版本为 1–65535 的整数，同一名字不能同时出现。`push` 在 `hello` 后、`begin` 前发 `@mosaico ts-capabilities <id> <name>`，期待 `@ok ts-capabilities 4 <name>=<version>`。0 表示不提供；单项查询避免 158 字节控制台文本上限。未声明服务时查询 `display` 以核对 ABI。协议错误、未识别的命令和 ABI 不匹配都会中止安装。宿主登记应用时也验证要求，相册服务仅向 `photo` 提供。`supports(name, version)` 用 JSON `system.supports` 做运行时查询，不支持时返回 false，通信错误抛出异常。服务存在不保证传感器当前有效。
 
-`Api` 为 76 字节。`request_input(context, kind: u32, timeout_ms: u32)` 位于偏移 68，`reply_service` 位于 72。输入不经过 `request_view` 或 LVGL。`kind=0` 读取触摸，`kind=1` 订阅并读取一项 IMU，0 ms 表示不等待。触摸边沿、样本到达或超时均可唤醒，STOP 可中断等待。回复字节只借用至下一次请求或 STOP。SDK 校验长度和已定义标志后按小端定长字解码。
+`Api` 为 76 字节。偏移 68 是 `request_device(context, op: u32, arg: u32)`，偏移 72 是 `reply_service`。保留二字调用约定，服务按名字独立协商。以下操作不经过 JSON、View 或 LVGL，成功回执均为小端定长字。操作码和参数由 [`Command`](../rust/device/src/wire.rs) 编解码。
+
+| op | v1 服务 | 参数 | 成功回执 |
+| --- | --- | --- | --- |
+| 0 | `input.wait` | 超时毫秒 `u32` | 触摸 32 B |
+| 1 | `sensor.motion` | 超时毫秒 `u32` | 运动和触摸 96 B |
+| 2 | `input.button` | 0 主键、1 次键、2 左、3 右 | 按下 0/1，4 B |
+| 3 | `output.tone` | 低 16 位 Hz，高 16 位毫秒 | 接受 0/1，4 B |
+| 4 | `output.feedback` | 0 | 接受 0/1，4 B |
+| 5 | `power.battery` | 0 | 有效 0/1、百分比、mV、有符号 mA、充电 0/1，共 20 B |
+
+`buttonPressed` 不再接受 GPIO；`readBattery()` 和 `readMotion()` 取代板级 `hardwareSnapshot()`。不暴露原始寄存器、GPIO 或控制器状态。旧 JSON 设备调用已移除，重编应用并同步清单。音效和按键等可选能力应在初始化阶段用 `supports` 查询一次。触摸与运动的 0 ms 表示不等待，触摸边沿、样本到达或超时可唤醒，STOP 可中断等待。
 
 | 32 位字下标 | 内容 |
 | --- | --- |

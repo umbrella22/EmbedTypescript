@@ -5,6 +5,7 @@ EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器
 | 目录 | 职责 |
 | --- | --- |
 | [rust/builder](rust/builder/README.md) | 原生 `embedts` 命令，类型检查、Rust AOT、目标检测、USB 安装 |
+| [rust/device](rust/device/README.md) | 无芯片依赖的 `no_std` 宿主接口、逻辑设备与二进制协议 |
 | [typescript](typescript/README.md) | 可选 pnpm 工作区，包含 SDK、应用源码和命令入口 |
 | [typescript/examples](typescript/examples/README.md) | Hello、System Demo、Motion Lab 和五个 S31 内置应用 |
 | [docs](docs/architecture.md) | 构建、应用格式与原生宿主接口 |
@@ -25,11 +26,11 @@ rust/target/debug/embedts push artifacts/snake/snake --port PORT --run
 
 `doctor` 和构建命令会在交互终端提示安装缺失的 Rust 目标。在 CI 中可显式传入 `--install-target`。应用源码目录使用 `embedts.workspace.json` 选择 SDK，例如 `{"sdk":"node_modules/@dango/sdk"}`。命令行 `--sdk SDK_DIR` 优先于项目配置。
 
-## 0.5.0 开发版：S31 ABI 4
+## EmbedTS 0.5.0：S31 ABI 4
 
-与 dangoOS 0.9.0 开发固件和本仓 SDK 配套使用。跨代升级使用匹配的 full ZIP，按包内说明同时安装字体和 v4 团子。**旧 `.etapp` 不能直接使用，需从源代码重编。** 保留应用 ID 可继续访问 `/data/appdata/<id>`。刷写 full 会覆盖 NOR，安装资源无需格式化已挂载的 NAND。
+与 dangoOS 0.9.0 固件和 `@dango/sdk` 0.5.0 配套使用。跨代升级使用匹配的 full ZIP，按包内说明同时安装字体和 v4 团子。**旧 `.etapp` 不能直接使用，需从源代码重编。** 保留应用 ID 可继续访问 `/data/appdata/<id>`。刷写 full 会覆盖 NOR，安装资源无需格式化已挂载的 NAND。
 
-触摸与运动有独立的宿主入口，不再通过 View 或 `input.touch` JSON 请求读取。使用 `@dango/sdk/device` 的 `readTouch(0)` 读取快照，或 `readMotion(timeoutMs)` 等待采样。`push` 在开始传输前校验固件 ABI 和服务版本。见[宿主接口](docs/host-abi.md)和 [Motion Lab 三轴分析仪](docs/motion-lab.md)。
+触摸、运动、逻辑按键、短音、反馈和电池共用二进制设备入口。宿主按需实现 [`Device`](rust/device/README.md)，应用不再传入 GPIO 编号。使用 `@dango/sdk/device` 的 `readTouch(0)` 读取快照，或 `readMotion(timeoutMs)` 等待采样。`push` 在开始传输前校验固件 ABI 和服务版本。见[宿主接口](docs/host-abi.md)和 [Motion Lab 三轴分析仪](docs/motion-lab.md)。
 
 ## 使用 pnpm 工作区
 

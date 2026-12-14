@@ -1,5 +1,5 @@
 [workspace]
-members = ["builder"]
+members = ["builder", "device"]
 resolver = "2"
 
 [workspace.package]

@@ -7,6 +7,8 @@ extern crate alloc;
 mod abi;
 #[allow(unused_imports, unused_parens, unused_variables, non_snake_case)]
 mod app;
+#[allow(dead_code)]
+mod device_wire;
 mod number;
 #[allow(dead_code)]
 mod sdk;
@@ -175,10 +177,14 @@ impl sdk::Host for Host {
         .await
     }
 
-    async fn request_input(&self, motion: bool, timeout_ms: u32) -> sdk::Result<sdk::device::Input> {
+    async fn request_device(
+        &self,
+        command: device_wire::Command,
+    ) -> sdk::Result<sdk::device::Reply> {
+        let (op, arg) = command.encode();
         let api = api();
-        let status = unsafe { (api.request_input)(api.context, u32::from(motion), timeout_ms) };
-        service_reply(status, |bytes| sdk::device::Input::decode(motion, bytes)).await
+        let status = unsafe { (api.request_device)(api.context, op, arg) };
+        service_reply(status, |bytes| sdk::device::Reply::decode(command, bytes)).await
     }
 
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {

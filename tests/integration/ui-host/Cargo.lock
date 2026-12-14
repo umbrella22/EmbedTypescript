@@ -213,6 +213,7 @@ name = "embedts-builder"
 version = "0.5.0"
 dependencies = [
  "crc32fast",
+ "embedts-device",
  "regex",
  "serde_json",
  "serialport",
@@ -228,11 +229,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedts-device"
+version = "0.1.0"
+
+[[package]]
 name = "embedts-ui-host-tests"
 version = "0.0.0"
 dependencies = [
  "dragonbox_ecma",
  "embedts-builder",
+ "embedts-device",
  "embedts-ui-rslvgl",
  "libm",
  "rs_lvgl_sys",

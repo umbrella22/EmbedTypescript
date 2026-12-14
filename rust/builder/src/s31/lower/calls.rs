@@ -40,9 +40,26 @@ impl Lower<'_> {
             if matches!(
                 op.kind(),
                 Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
-            ) && device::requires_version(op.text())
-            {
-                self.services.insert(op.text().to_owned());
+            ) {
+                if embedts_device::Service::ALL
+                    .iter()
+                    .any(|service| service.name() == op.text())
+                    || matches!(
+                        op.text(),
+                        "hardware.button"
+                            | "hardware.feedback"
+                            | "hardware.snapshot"
+                            | "audio.tone"
+                    )
+                {
+                    return Err(self.error(
+                        node,
+                        "use the typed @dango/sdk/device operation instead of JSON",
+                    ));
+                }
+                if device::requires_version(op.text()) {
+                    self.services.insert(op.text().to_owned());
+                }
             }
             let values = self.arguments(args)?.join(", ");
             let value = format!("sdk.request_json({values}).await?");
@@ -160,6 +177,20 @@ impl Lower<'_> {
                 return Err(self.error(node, "invalid device arguments"));
             }
             self.services.insert(op.to_string());
+            match external {
+                Some("readBattery") => return self.battery(node),
+                Some("feedback") => return Ok("sdk::device::feedback(sdk).await?".into()),
+                Some("buttonPressed" | "tone") => {
+                    let function = if external == Some("tone") {
+                        "tone"
+                    } else {
+                        "button"
+                    };
+                    let values = self.arguments(args)?.join(",");
+                    return Ok(format!("sdk::device::{function}(sdk,{values}).await?"));
+                }
+                _ => {}
+            }
             let promise = self.checker.get_type_at_location(node);
             let ty = self.awaited(promise, node)?;
             let decode = self.decode_json(ty, "&reply", node)?;

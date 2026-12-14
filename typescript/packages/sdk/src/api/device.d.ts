@@ -33,36 +33,25 @@ export interface Motion extends Touch {
 export function readTouch(timeoutMs: number): Promise<Touch>;
 /** Start the bounded stream on first use. The host releases it at STOP. */
 export function readMotion(timeoutMs: number): Promise<Motion>;
-export function buttonPressed(pin: number): Promise<boolean>;
+/** Logical keys: 0 primary, 1 secondary, 2 left, 3 right. Never GPIO numbers. */
+export function buttonPressed(key: number): Promise<boolean>;
 export function feedback(): Promise<boolean>;
+/** Both arguments are unsigned 16-bit integers. False means not accepted. */
 export function tone(hz: number, durationMs: number): Promise<boolean>;
 /** Photo operations are restricted to the system album app. */
 export function listPhotos(directory: string): Promise<string[]>;
 export function drawPhoto(directory: string, name: string, x: number, y: number, width: number, height: number): Promise<boolean>;
 export function removePhoto(directory: string, name: string): Promise<boolean>;
 
-/** Latest device state. This is a low-frequency JSON query, not a FIFO read. */
-export interface HardwareSnapshot {
-  /** IMU, magnetometer, gauge, buttons, LED and haptics (bits 0..5). */
-  available: number;
-  /** Accel, gyro, temperature, time, magnetometer, gauge and buttons (bits 0..6). */
-  valid: number;
-  accel: number[];
-  gyro: number[];
-  magnetic: number[];
-  temperature: number;
-  sensor_time: number;
-  imu_status: number;
-  magnet_status: number;
-  magnet_state: number;
-  voltage_mv: number;
-  current_ma: number;
-  soc: number;
-  charging: number;
-  button_pins: number[];
-  button_pressed: number[];
+/** Latest gauge measurement; a missing sample is distinct from 0% charge. */
+export interface Battery {
+  valid: boolean;
+  percent: number;
+  millivolts: number;
+  milliamps: number;
+  charging: boolean;
 }
-export function hardwareSnapshot(): Promise<HardwareSnapshot>;
+export function readBattery(): Promise<Battery>;
 /** Missing and non-string launcher arguments produce the empty string. */
 export function getStringArg(name: string): Promise<string>;
 /** A packed RGB value, with a 24-bit fallback. */
