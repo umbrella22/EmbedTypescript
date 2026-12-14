@@ -38,6 +38,32 @@ class MotionReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'miss counter reset'):
             analyze(LOG.replace('n=500 miss=1', 'n=500 miss=0'), 20, app_id='probe')
 
+    def test_host_warnings_are_ordered_by_uptime_and_correlated_by_sequence(self):
+        warnings = """[WARN] motion.diag mag ms=10120 bus=I2C0 addr=0x11 reg=0x4a error=Some(Timeout) recovered=true
+[WARN] motion.diag dequeue ms=10123 seq=503 pending=16 dropped=0 valid=true
+[WARN] motion.diag tick ms=10020 gap=20 depth=1 mag=100 valid=true
+[INFO] ts[probe-other]> motion.diag dequeue ms=44 seq=502 pending=0 dropped=0 valid=false
+"""
+        text = LOG.replace('native stats', warnings + 'native stats')
+        report, _ = analyze(text, 20, app_id='probe')
+        tick, mag, dequeue = report['sensor_events']
+        self.assertEqual([tick['ms'], mag['ms'], dequeue['ms']], [10020, 10120, 10123])
+        self.assertEqual((mag['reg'], mag['error']), ('0x4a', 'Some(Timeout)'))
+        self.assertIs(mag['recovered'], True)
+        self.assertIs(dequeue['valid'], True)
+        self.assertEqual(dequeue['segment'], 2)
+        self.assertNotIn('segment', tick)
+
+    def test_invalid_dequeue_after_the_last_report_is_not_a_pass(self):
+        event = 'motion.diag dequeue ms=20020 seq=1006 pending=0 dropped=0 valid=false\n'
+        text = LOG.replace('native stats', event + 'native stats')
+        with self.assertRaisesRegex(ValueError, 'invalid sensor snapshots') as exc:
+            analyze(text, 20, app_id='probe')
+        self.assertIsNone(exc.exception.report['sensor_events'][0]['segment'])
+        self.assertNotIn('sensor_events', analyze(event + LOG, 20, app_id='probe')[0])
+        with self.assertRaisesRegex(ValueError, 'dropped samples'):
+            analyze(text.replace('dropped=0 valid=false', 'dropped=1 valid=true'), 20, app_id='probe')
+
     def test_invalid_magnetic_snapshot_is_a_failure_even_without_queue_loss(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'probe.log'

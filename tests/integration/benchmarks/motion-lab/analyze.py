@@ -27,6 +27,35 @@ def counters(line, fields):
     return {name: int(values[name]) for name in fields.split()}
 
 
+def sensor_timeline(lines, reports):
+    """Order host warnings by uptime, not the serial arrival order of two cores.
+
+    Only a dequeue has an exact report window: the app samples the clock before
+    its first present, and a slow tick prints its start *after* all the work.
+    """
+    events = []
+    for line in lines:
+        match = re.fullmatch(r'(?:\[WARN\]\s+)?motion\.diag (mag|tick|dequeue) (.*)', line.strip())
+        if not match:
+            continue
+        kind, payload = match.groups()
+        fields = dict(re.findall(r'(\w+)=([^\s]+)', payload))
+        require(fields.get('ms', '').isdecimal(), 'missing diagnostic uptime')
+        event = {k: int(v) if v.isdecimal() else {'true': True, 'false': False}.get(v, v)
+                 for k, v in fields.items()}
+        event['kind'] = kind
+        if kind == 'dequeue':
+            require(fields.get('seq', '').isdecimal() and event['seq'] > 0
+                    and isinstance(event.get('valid'), bool), 'invalid dequeue diagnostic')
+            require(event.get('dropped') == 0, 'stream dropped samples at dequeue')
+            # Reports with dropped samples or sequence gaps were rejected above.
+            # None denotes the unreported tail between the last report and STOP.
+            event['segment'] = next((i for i, r in enumerate(reports, 1)
+                                     if r['imu']['n'] >= event['seq']), None)
+        events.append(event)
+    return sorted(events, key=lambda e: e['ms'])
+
+
 def analyze(text, seconds=1800, self_test=False, *, app_id=APP, include_segments=False):
     # Match one run only. Do not silently mix cumulative counters across restarts.
     require(re.fullmatch(r"[A-Za-z0-9_-]{1,63}", app_id), "invalid application id")
@@ -102,7 +131,11 @@ def analyze(text, seconds=1800, self_test=False, *, app_id=APP, include_segments
                                  cumulative_p95=frame['p95'], cumulative_p99=frame['p99']))
             ms, frames, missed, samples = frame['ms'], frame['n'], frame['miss'], imu['n']
         result['segments'] = segments
-    if any(any(row['invalid'].values()) for row in reports):
+    events = sensor_timeline(lines, reports)
+    if events:
+        result['sensor_events'] = events
+    if (any(any(row['invalid'].values()) for row in reports)
+            or any(e['kind'] == 'dequeue' and not e['valid'] for e in events)):
         raise InvalidSnapshots(result)
     return result, csv
 
