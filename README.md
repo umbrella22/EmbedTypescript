@@ -1,6 +1,6 @@
 # EmbedTS
 
-EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器使用 tsrs 检查源码，将受支持的 TypeScript 转成 Rust，再交叉编译为 **EmbedTS Application（`.etapp`）**。当前动态目标为 ESP32-S31。通用 Runtime 也可以在无屏幕的 Rust 测试宿主执行同一份源码。见 [Genesis 路线](docs/genesis.md) 和 [Exodus 迁移与最小工程](docs/exodus.md)。
+EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器使用 tsrs 检查源码，将受支持的 TypeScript 转成 Rust，既能生成 ESP32-S31 的动态 **EmbedTS Application（`.etapp`）**，也可将同一份源码[静态链接到 C 或 Rust 工程](docs/freedom.md)。静态应用不需要 dangoOS、显示屏或 USB。见 [Genesis 路线](docs/genesis.md) 和 [Exodus 迁移与最小工程](docs/exodus.md)。
 
 | 目录 | 职责 |
 | --- | --- |
@@ -18,7 +18,7 @@ EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器
 
 ## 原生命令
 
-使用预编译的 `embedts`，或从仓库根目录构建。S31 应用编译需要 Rust 和相应目标库。原生命令可在只有 Rust 工具的构建机上运行。安装已构建的应用只需 `embedts` 与 USB 端口。
+使用预编译的 `embedts`，或从仓库根目录构建。S31 应用编译需要 Rust 和相应目标库。应用构建不需要 Python 或 Node.js；首次编译 Cargo 依赖时可能需要宿主链接器。安装已构建的应用只需 `embedts` 与 USB 端口。
 
 ```sh
 (cd rust && cargo build -p embedts-builder --locked)
@@ -30,6 +30,19 @@ rust/target/debug/embedts push artifacts/snake/snake --port PORT --run
 ```
 
 `doctor` 和构建命令会在交互终端提示安装缺失的 Rust 目标。在 CI 中可显式传入 `--install-target`。应用源码目录使用 `embedts.workspace.json` 选择 SDK，例如 `{"sdk":"node_modules/@embedts/sdk"}`。命令行 `--sdk SDK_DIR` 优先于项目配置。
+
+## C / Rust 静态集成
+
+```sh
+rust/target/debug/embedts build typescript/examples/headless/scripts/main.ts \
+  --mode static --target "$(rustc --print host-tuple)" --emit staticlib \
+  --launcher typescript/examples/headless/launcher.json --out artifacts/headless
+cc -std=c11 -Iartifacts/headless tests/integration/static/host.c \
+  artifacts/headless/libembedts_app.a -o artifacts/host
+artifacts/host
+```
+
+`--emit rust` 生成可移植的 `no_std` Cargo 源码包。静态 C ABI v1 首先支持无屏应用，能力和内存边界、独立 Rust 工程及 RV32 裸机示例见 [Freedom](docs/freedom.md)。
 
 ## EmbedTS 0.6.0-dev.1：S31 ABI 4
 

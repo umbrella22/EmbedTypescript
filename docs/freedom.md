@@ -1,0 +1,80 @@
+# Freedom：把 TypeScript 链进现有固件
+
+`embedts build --mode static` 复用动态应用的类型检查、AOT 和 `no_std + alloc` Runtime。应用不加载 `.etapp`，不运行 JavaScript，也不需要 dangoOS、USB、文件系统或显示器。**目标三元组描述代码生成和调用约定，不会提供板级驱动。** 每个目标要重新编译。
+
+| 交付方式 | 消费方 | 宿主提供什么 |
+| --- | --- | --- |
+| `--emit staticlib` | C/C++ 链接 `libembedts_app.a`，包含 `embedts_app.h` | C ABI v1，分配、释放、致命错误、按需的时钟、日志和设备回调 |
+| `--emit rust` | Cargo 以 `path` 引入生成的 `embedts-app` 源码包 | `sdk::Host`、执行器或 `Instance`、分配器和 panic 策略 |
+| `app` 或默认 `build` | S31 动态加载器 | [动态 ABI 4](host-abi.md)，与静态 C ABI 独立 |
+
+## 用同一份应用验证三条路径
+
+以下命令从仓库根目录执行。使用预编译 CLI 时把 `cli` 换成其路径。需要 Cargo、rustc、目标的 `core`/`alloc` 和项目依赖；冷构建的 Cargo `build.rs` 可能需要**构建机**的 C 链接器。构建应用不依赖 Node.js、Python 或本仓库。脱离仓库时用 `--sdk /path/to/sdk` 或配置 `embedts.workspace.json`。预装依赖后可加 `--offline --locked`。安装缺失目标可显式用 `--install-target`。
+
+```sh
+(cd rust && cargo build --locked -p embedts-builder)
+cli="$PWD/rust/target/debug/embedts"
+app=typescript/examples/headless
+hosts=tests/integration/static
+out=$(mktemp -d)
+triple=$(rustc --print host-tuple)
+
+# C11：用实际编译出的静态库链接，无 Rust 工程或加载器。
+"$cli" build "$app/scripts/main.ts" --target "$triple" --mode static \
+  --emit staticlib --launcher "$app/launcher.json" --out "$out/c"
+cc -std=c11 -O2 -I"$out/c" "$hosts/host.c" "$out/c/libembedts_app.a" -o "$out/host"
+"$out/host"
+
+# Rust：让最终应用拥有分配器及 panic 策略，不要再链接上面的 C 归档。
+cp -R "$hosts/rust" "$out/rust"
+"$cli" build "$app/scripts/main.ts" --target "$triple" --mode static \
+  --emit rust --launcher "$app/launcher.json" --out "$out/rust/app"
+cargo run --locked --manifest-path "$out/rust/Cargo.toml"
+
+# 动态对照：这一步另需 riscv32imafc-unknown-none-elf。
+"$cli" app "$app" --target s31 --out "$out/dynamic"
+```
+
+[应用](../typescript/examples/headless/scripts/main.ts) 等待 25 ms、读取主逻辑键，仅在按下且支持 `output.feedback` v1 时输出反馈，然后记录时间和键状态。[C 宿主](../tests/integration/static/host.c) 还检查取消、重入、错误、缺失回调和回收；保留 `assert`，不要设置 `NDEBUG`。[Rust 宿主](../tests/integration/static/rust/src/main.rs) 使用逻辑时钟。两者都应出现 `elapsed=25 pressed=true`。真实主循环允许晚于请求时间恢复。
+
+## 能力与交付边界
+
+- `--out` 指向**新目录**，默认 `embedts-static`。编译和报告成功后才发布目录。`--target` 传 Rust 三元组，不传 `s31`。应用工作区或清单若钉住动态 `profile`，应先解除该限制或拆分工作区。不要在同一目录混放应用源码、构建包与私人资源。
+- 两种静态产物都含 `capabilities.json` 与 `memory.json`。`core` 按调用收集，不按 import 收集；`requires` 与 `optional` 复用应用服务版本规则。SDK 的 `contract.abi` 是 SDK 输入兼容性，不是 C 表版本。`--launcher` 只读取同入口服务策略，不复制 ID、资源或参数；省略时按编译器推导，标准服务默认必需。可选服务必须由应用主动 `supports()` 判断。
+- C v1 只实现日志、时钟、异步休眠、能力查询、`input.button` v1 与 `output.feedback` v1。无时钟调用的程序不要求时钟槽。声明了不支持的服务（包括可选）、调用原始 JSON、使用启动参数等会在构建时失败。需显示、存储、扩展等服务可选 Rust 宿主并实现相应接口，不会自动生成驱动。TSX 和 Canvas 的现有动态路径不变。
+- `--emit rust` 先为目标构建 `rlib`，交付可再编译的源码包，不把 Rust 编译器内部 ABI 当作稳定二进制接口。包不导出 C 符号，也不安装 `#[global_allocator]` 或 `#[panic_handler]`。`run(&host, &args)` 在业务入口前检查 `REQUIRED`，`OPTIONAL` 供宿主检查。默认启用 `local-capabilities`，`local_supports()` 的 `Some(false)` 表示不支持，`None` 才回退至 `system.supports` 通道。通道出错不能当作 `false`。携带本地 `rust:` 源依赖的工程暂不支持可移植源码导出。
+- `embedts-builder --no-default-features` 可构建没有串口依赖的 CLI，`--version` 中 `transports` 为空，拒绝 USB 部署。构建方式为 `(cd rust && cargo build --locked -p embedts-builder --no-default-features)`。
+
+## C ABI v1
+
+以生成的[头文件](../rust/builder/src/static_app/module/embedts_app.h)为准。引入一个应用归档；单实例、单任务，不能从多个线程或中断并发进入。宿主初始化 `abi = EMBEDTS_APP_ABI`、`size = sizeof(embedts_host)`，不用的槽置 `NULL`。结构前缀至少可读两个 `uint32_t`，整表对齐且有效，`wait_ms` 必须指向可写的独立 `uint32_t`。启动时复制表，`context`、回调及分配器在 STOP 返回前有效。日志是只在调用内借用的 UTF-8 字节，不含尾零。回调不得抛异常、跨边界跳转或重入。按键编号 0–3 为主、次、左、右；按键与反馈仅允许返回 0/1，其他值按错误处理。
+
+```c
+uint32_t delay;
+int32_t rc = embedts_app_start(&host, &delay);  /* 同步执行至第一次挂起或结束 */
+while (rc == EMBEDTS_PENDING) {
+    /* 宿主实现：等到截止时间或取消；0 也要让出一次调度。 */
+    if (wait_or_cancel(delay)) break;
+    rc = embedts_app_poll(&delay);
+}
+/* 仅由本次成功取得实例的所有者收尾。先撤销定时器，防止旧唤醒误投新实例。 */
+if (rc == EMBEDTS_COMPLETE || rc == EMBEDTS_FAILED || rc == EMBEDTS_PENDING)
+    embedts_app_stop();
+```
+
+`now_ms` 返回单调 `uint64_t` 毫秒，硬件计数器回绕由宿主扩展。只有 `PENDING` 写等待时长；提前轮询返回剩余时间。`COMPLETE`/`FAILED` 均须 STOP 才可重启，STOP 幂等；取消直接丢弃未完成的 future。`INVALID` 表示空指针或表头不兼容，`UNSUPPORTED` 表示缺必需回调，`STATE` 表示调用顺序错误，`BUSY` 表示回调重入。它们不把既有实例转交给调用者。TS `main` 的数字结果同动态版一样被丢弃，不作为 ABI 状态码。
+
+`embedts_alloc(size, align)` 返回满足二幂对齐的可用内存，`embedts_free` 收到原大小和对齐。耗尽返回 NULL 将触发不可恢复的错误；`embedts_abort()` 不得返回。宿主负责平台复位或终止策略，不保证 panic 后可以回收或重启。`Instance` 使用装箱 future；静态链接**不是零堆**。执行和回调都使用调用者的栈。内存报告统计归档大小及链接前目标文件节，包含可能被裁剪的内建函数；不是最终 Flash/RAM。Rust `rlib` 还未按具体宿主单态化。未测的峰值与最终占用是 `null`，请用最终 ELF、宿主分配计数与栈水位复核。
+
+## RV32 无操作系统验证
+
+安装 `riscv32imac-unknown-none-elf` Rust 目标、支持 RV32 的 GNU 裸机工具链与 Spike。可设 `RISCV_PREFIX` 替代默认 `riscv64-unknown-elf-`。在上面的 shell 中执行：
+
+```sh
+"$cli" build "$app/scripts/main.ts" --mode static --target riscv32imac-unknown-none-elf \
+  --emit staticlib --launcher "$app/launcher.json" --out "$out/rv32"
+"$hosts/rv32/run.sh" "$out/rv32" "$out/firmware.elf"
+```
+
+[独立固件](../tests/integration/static/rv32/firmware.c) 自带启动栈、清零、2 KiB 短任务分配区和逻辑输入。它用 `-nostdlib` 链接，包括 C 宿主、TS 程序、Runtime、HTIF 测试输出与断言。HTIF 仅用于模拟器回执与退出。逻辑时钟不是硬件定时器，栈填充水位不是最坏栈深，测试分配区不适合长期运行。**不能把此 ELF 直接刷入一块任意 RV32 板**：真板要匹配指令集、浮点 ABI、内存布局、启动、时钟、分配器和驱动。实测记录和未验项见 [Genesis](genesis.md)。

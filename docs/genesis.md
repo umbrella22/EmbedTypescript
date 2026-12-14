@@ -9,10 +9,11 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；GEN-011 严格复验已通过。尚未发布，Phase 2 未开工 |
-| 下一项 | Freedom 建议先用桌面无界面宿主跑通同源静态构建、C 链接与启停；不混入后端扩张。另跟踪下方发行前专项 |
+| 当前任务 | Exodus 12/12；Freedom 5/6，GEN-013 至 GEN-017 通过，非 S31 真板待验。尚未发布 |
+| 下一项 | GEN-018：确认一块非 S31 板的型号、接线和刷写范围，再移植独立宿主。上板前不宣称跨厂商支持 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
-| 最近证据 | EmbedTS 13b4c87 / dangoOS 49f7de2。S31 generation 12 / Ready；长稳 1,810.019 s、45,250 帧、90,934 条样本，三类有效数一致，drop/gaps=0/0，STOP live=0。首轮异常保留，见 GEN-011 两轮对照与本地归档 gen011-s31-20261215-49f7de2。 |
+| 最近证据 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。见 [Freedom 接入](freedom.md)。 |
+| Exodus 证据 | EmbedTS 13b4c87 / dangoOS 49f7de2。S31 generation 12 / Ready；长稳 1,810.019 s、45,250 帧、90,934 条样本，三类有效数一致，drop/gaps=0/0，STOP live=0。首轮异常保留，见 GEN-011 两轮对照与本地归档 gen011-s31-20261215-49f7de2。 |
 
 接续时先核对两仓实际 HEAD、工作区和下方任务状态。基线提交用于对比，不是回退目标。每完成一项或遇到阻塞，更新上表、任务复选框与文末记录，保留验证命令、结果及证据位置。已完成项不重复开发；部分通过的项目保留未验收范围。硬件暂不可用时，设备项保持待验，继续不依赖设备的工作。
 
@@ -34,7 +35,7 @@ TypeScript / TSX 应用 ── @embedts/sdk + 可选的宿主扩展声明
           独立固件、桌面测试宿主、dangoOS 等平台适配
 ```
 
-CPU 与工具链、操作系统与宿主、板级驱动、交付形式分别建模。传输工具也独立选择：USB Mosaico 协议只服务于匹配的宿主。现有 S31 动态链路是第一个实现；静态模式、其他芯片和下文新 API 均为规划。
+CPU 与工具链、操作系统与宿主、板级驱动、交付形式分别建模。传输工具也独立选择：USB Mosaico 协议只服务于匹配的宿主。S31 动态链路和 [Freedom 静态模式](freedom.md) 已实现。新板级后端与后续阶段 API 仍属规划。
 
 | 边界 | 负责 | 不应承担 |
 | --- | --- | --- |
@@ -160,6 +161,15 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 3. **两个参考宿主**：先在桌面无界面宿主运行真实产物，再在可用的非 S31 板上跑独立固件。以日志、定时、逻辑按键、输出、异步等待、启停及释放为验证集。
 4. **移植证明**：同一 TS 业务源码分别构建 dangoOS 动态版和独立固件静态版，比较外部行为。再选另一种 CPU 架构验证跨架构能力。同一厂商的第二块板不能证明跨厂商适配；不预设必须迁移 RTOS。
 
+### Freedom 验收项
+
+- [x] GEN-013：共用 AOT、Runtime、Cargo 探测与离线构建，新增静态交付、能力清单、资源报告；保留 ABI 4 动态路径。
+- [x] GEN-014：C ABI v1 和普通 C 宿主，验证版本、回调、时钟、异步等待、按键、可选输出、失败、取消、重启、堆回收。
+- [x] GEN-015：独立 Rust 工程消费生成的 `no_std` 应用，不引入 C 分配器或 panic 策略；验证脱离仓库与动态构建回归。
+- [x] GEN-016：AArch64 桌面与 RV32IMAC 无 OS 固件跨架构链接与执行；模拟结果与板测分列。
+- [x] GEN-017：同源 dangoOS 动态运行与静态行为对照，核查停止、资源和原有数据。
+- [ ] GEN-018：非 S31 物理板的独立固件实测，记录板卡、驱动与测量边界；不以模拟器代替。
+
 ## Phase 3 · Bloom — 0.8.0 现代前端体验
 
 - 在 Phase 1/2 的应用生命周期上实现页面与组件挂载、卸载和资源作用域。正常卸载发通知，取消、异常和强停由宿主收尾。
@@ -200,3 +210,10 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-14 | GEN-011-修复 | dangoOS 49f7de2：每次 BMM150 轮询只额外读一次失败寄存器；数据重读无新转换、溢出或再次失败仍走失效路径。Ticker 跨周期重置，BMI270 以读长度时总深度而非批长回推。注入测试覆盖数据和状态失败、无 DRDY、溢出及 55 条积压分批恢复。新增同一 uptime 下限频的 tick、mag、dequeue 诊断，未改 ABI、队列容量或应用载荷。详见 target/gen011.NzmyM1/{os1,drivers}.log。 | 重新验证提交后的固件、预算与封装；只写主镜像，按原条件实机复验。旧异常仍无逐笔证据。 |
 | 2026-12-14 | GEN-011-复测 | dangoOS 49f7de2，主镜像 5,442,320 B、静态内部 449,836 B、主栈 62,072 B；两仓全检、资源预算、封装校验和 Recovery 读回通过。OTA 后台检查曾抢占只读查询，确认未安装后等待空闲再部署；已给 CLI 增加有期限的只读重试，PTY 验证拒绝重放写入。脱离 checkout 验证通过，8+5 载荷及清单不变，记录见 target/gen011.NzmyM1/。 | 旧日志复跑仍非零。等严格长稳和清理回执；自动操作独立跟踪。 |
 | 2026-12-15 | GEN-011-通过 | EmbedTS 13b4c87 / dangoOS 49f7de2。两仓全检及独立分发通过。S31 同载荷长稳 45,250 帧、90,934 条三类有效快照、miss=1、STOP live=0；另有操作延误插桩。独立归档 gen011-s31-20261215-49f7de2 的 47 个文件校验通过，4 份日志复跑一致；旧归档 33 个文件未变，原失败仍返回 1。 | Exodus 12/12，未发布。Freedom 尚未开工；新版 Photo 实机、EEG 公开决策及发行专项保持独立。 |
+| 2026-12-15 | Freedom 开工 | 复核 0ad2d5f / 49f7de2，桌面 arm64、RV32 目标和 Spike 已安装，串口仅见 S31。对照入口为 `typescript/examples/headless/scripts/main.ts`。新证据另存 `target/freedom.2HBzDQ/`。 | GEN-013/014 |
+| 2026-12-15 | GEN-013/014 | `target/freedom.2HBzDQ/`：离线 `c2`、`rs2`、`app1` 三种产物，动态头 ABI 4，`input.button` 必需、`output.feedback` 可选。`host2.log`：arm64 C11 实链，按键真/假、缺输出、非法回执、早轮询、重入和 100 次取消通过，峰值 328 B、存活 0。`rust2.log` 独立 Rust 宿主运行通过。 | GEN-015/016 |
+| 2026-12-15 | GEN-015 | 独立 `--emit rust` 工程执行、必需服务预检、取消再启动通过。直接改能力查询曾导致工厂 2048 二进制漂移，现按静态宿主启用 `local-capabilities`，保留动态代码路径。`./scripts/check.sh`、两种 feature 下 builder Clippy、离线包脱离仓库、8 个示例和 5 个工厂应用 `--offline --check` 与 Exodus 逐字节比对通过。冷构建需要宿主链接器；预热后仅 Rust PATH 复编相同归档。见 `target/freedom.2HBzDQ/{check-final.log,finish.log,final/detached-cold.json,final/rebuild.json}`。 | GEN-016 |
+| 2026-12-15 | GEN-016 | `tests/integration/static/rv32/run.sh` 无 libc/OS 链接，同源 TS 的 RV32IMAC 固件在 Spike 跑过取消及两种键态，text 22,970 B、data 0、BSS 10,288 B（含栈及测试堆），栈填充水位 544 B，应用堆峰值 240 B、停止 0。最终 arm64 C 含服务回退的峰值 368 B（早期样本为 328 B），100 次取消无残留。RV32IMC 与 Linux x86_64 只构建了静态库。见 `final/{rv32.log,host.log,rust.log}`。 | GEN-017 |
+| 2026-12-15 | GEN-017 | dangoOS 49f7de2 / S31 ABI 4，代次 12。原 `visible:false` 的临时包只收到 run ACK，未计通过；按注册表要求仅改临时清单的可见性和隔离 ID，应用映像与最终复编相同（50,032 B，SHA256 d616c53a…）。3 次均为 `elapsed=26 pressed=false`，与逻辑时钟 25 ms 未按下分支一致，峰值 220 B，STOP ok=true、live=0。未实测物理按下分支。临时包已移除，原 ID 集合一致、Photo 在位、Ready、串口释放；未刷机。见 `target/freedom.2HBzDQ/{s31.log,visible.log}`。 | GEN-018 |
+| 2026-12-15 | GEN-018 待验 | 当前仅识别到 Mosaico S31 R1。RV32 的启动、HTIF、测试分配区和时钟属于 Spike 样例，不能当成其他板的 BSP 或实测。 | 非 S31 实板接入后先核对串口、芯片、内存图、供电与刷写授权；用同一 TS 验收物理键、反馈、真实时钟、重启和释放。 |
+| 2026-12-15 | Freedom 归档 | EmbedTS 3608e6b / dangoOS 49f7de2。新建空构建缓存，离线复核两类产物首次构建用 Rust + 宿主链接器，后续仅 Rust PATH；禁 USB 构建器与默认构建器的 arm64 `.a` 相同。独立本地归档 `freedom-20261215-3608e6b` 共 44 项校验通过。无发布操作。 | GEN-018 仍待真板 |

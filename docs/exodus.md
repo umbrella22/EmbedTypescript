@@ -46,7 +46,7 @@ printf '%s\n' '{"id":"example","entry":"main.ts","optional":{"output.feedback":1
 (cd tests/integration/headless && cargo run --locked --offline && cargo test --locked --offline)
 ```
 
-[build.rs](../tests/integration/headless/build.rs) 在构建时调用 `embedts_builder::check` 生成真实 Rust；[宿主](../tests/integration/headless/src/main.rs) 提供时钟、逻辑键和定时器，输出 `elapsed=25 pressed=true`。Host 使用自己的分配器，不依赖 S31、dangoOS、LVGL 或 USB。资源归属见 [Runtime](../rust/runtime/README.md)。尚无通用静态 `.a/.h`、多芯片后端或浏览器模拟器。
+[build.rs](../tests/integration/headless/build.rs) 在构建时调用 `embedts_builder::check` 生成真实 Rust；[宿主](../tests/integration/headless/src/main.rs) 提供时钟、逻辑键和定时器，输出 `elapsed=25 pressed=true`。Host 使用自己的分配器，不依赖 S31、dangoOS、LVGL 或 USB。资源归属见 [Runtime](../rust/runtime/README.md)。这是 Exodus 的开发宿主；后续 [Freedom](freedom.md) 提供独立静态 `.a/.h` 和 Rust 集成。
 
 ## 新增一个类型化服务
 

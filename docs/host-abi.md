@@ -1,5 +1,7 @@
 # S31 宿主 ABI
 
+本文只描述动态加载。链接 `.a` 或引入 Rust 源码包时使用 [Freedom 静态宿主契约](freedom.md)，不使用此函数表。
+
 S31 ABI 4 使用 32 位小端 RISC-V ILP32F。[`rust/device/src/abi.rs`](../rust/device/src/abi.rs) 定义可执行应用与固件共用的 C ABI。加载器在 `dangoOS/firmware/os/src/apps/ts/`。
 
 ## 映像

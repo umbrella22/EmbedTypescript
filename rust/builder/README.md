@@ -2,6 +2,10 @@
 
 `embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/host-abi.md)。
 
+## 独立静态应用
+
+`embedts build src/main.ts --mode static --target TRIPLE --emit staticlib --out NEW_DIR` 生成 C 归档、头文件、能力与内存报告。换成 `--emit rust` 生成独立 Cargo 源码包。可传 `--launcher PATH` 复用同一入口的服务策略。`--no-default-features` 也可编译 CLI（无串口传输）。[完整示例和 ABI](../../docs/freedom.md)。
+
 ## S31 原生应用
 
 ```sh
@@ -20,7 +24,7 @@ embedts push dist/APP_ID --port PORT --run
 
 ### Rust 目标检测
 
-`doctor`、`app` 和 `build` 检查实际 Cargo 工具链中的 `riscv32imafc-unknown-none-elf` 库。交互终端可选择安装。非交互场景使用 `--install-target` 或预装目标。生成的 Rust 项目与锁定的交叉编译依赖按 ABI 缓存在 Cargo 用户目录。编译使用 Rust 工具和 Cargo 依赖缓存或仓库，原生命令无需 Node.js 或 Python。
+`doctor`、`app` 和动态 `build` 检查实际 Cargo 工具链中的 `riscv32imafc-unknown-none-elf` 库。交互终端可选择安装。非交互场景使用 `--install-target` 或预装目标。生成的 Rust 项目与锁定的交叉编译依赖按 ABI 缓存在 Cargo 用户目录。编译使用 Rust 工具和 Cargo 依赖缓存或仓库，原生命令无需 Node.js 或 Python。
 
 ### 源码和 SDK
 
