@@ -143,6 +143,31 @@ impl Console {
         Err(format!("no device reply for {expected}"))
     }
 
+    // Boot can be Ready while the background updater still owns the console.
+    // Retry only an explicitly rejected, read-only query, never an ambiguous
+    // timeout or a command that could have opened an upload transaction.
+    fn capability(&mut self, id: &str, name: &str, deadline: Instant) -> Result<String> {
+        const BACKOFF: Duration = Duration::from_millis(500);
+        let query = format!("{PREFIX}ts-capabilities {id} {name}\n");
+        self.write(query.as_bytes())?;
+        while let Some(line) = self.line_until(Some(deadline))? {
+            if self.follow {
+                println!("{line}");
+            }
+            if line == "@err update busy" {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                std::thread::sleep(BACKOFF.min(remaining));
+                if Instant::now() >= deadline {
+                    return Err("device update busy; retry after the update finishes".into());
+                }
+                self.write(query.as_bytes())?;
+            } else if line.starts_with("@ok ") || line.starts_with("@err ") {
+                return Ok(line);
+            }
+        }
+        Err("no capability reply".into())
+    }
+
     fn command(&mut self, command: &str, expected: &str) -> Result<()> {
         self.write(format!("{PREFIX}{command}\n").as_bytes())?;
         self.expect(expected)
@@ -208,20 +233,8 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
         .map_err(|e| e.to_string())?;
     console.command("hello", "hello mosaico-push 1")?;
     for name in services.probes() {
-        console.write(format!("{PREFIX}ts-capabilities {id} {name}\n").as_bytes())?;
-        let deadline = Instant::now() + REPLY_TIMEOUT;
-        loop {
-            let line = console
-                .line_until(Some(deadline))?
-                .ok_or("no capability reply")?;
-            if follow {
-                println!("{line}")
-            }
-            if line.starts_with("@ok ") || line.starts_with("@err ") {
-                services.negotiate(name, &line)?;
-                break;
-            }
-        }
+        let reply = console.capability(id, name, Instant::now() + REPLY_TIMEOUT)?;
+        services.negotiate(name, &reply)?;
     }
     let begin = format!("begin {id}");
     console.command(&begin, &begin)?;
@@ -298,6 +311,51 @@ impl Services {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(unix)]
+    #[test]
+    fn update_busy_retries_only_the_read_only_probe() {
+        let (mut peer, port) = serialport::TTYPort::pair().unwrap();
+        peer.set_timeout(Duration::from_secs(2)).unwrap();
+        let mut console = Console {
+            port: Box::new(port),
+            input: Vec::new(),
+            follow: false,
+        };
+        let probe = "@mosaico ts-capabilities demo display\n";
+        peer.write_all(b"[INFO] boot\r\n@err update busy\r\n@ok ts-capabilities 4 display=1\r\n")
+            .unwrap();
+        let reply = console
+            .capability("demo", "display", Instant::now() + Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(reply, "@ok ts-capabilities 4 display=1");
+        let mut bytes = vec![0; probe.len() * 2];
+        peer.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, probe.repeat(2).as_bytes());
+
+        // A busy response near expiry cannot renew the deadline. Other errors
+        // and a rejected begin must propagate without a second request.
+        peer.write_all(b"@err update busy\n@err unknown\n@err update busy\n")
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_millis(300);
+        assert!(console
+            .capability("demo", "display", deadline)
+            .unwrap_err()
+            .contains("update busy"));
+        let reply = console
+            .capability("demo", "display", Instant::now() + REPLY_TIMEOUT)
+            .unwrap();
+        assert_eq!(reply, "@err unknown");
+        assert!(console
+            .command("begin demo", "begin demo")
+            .unwrap_err()
+            .contains("update busy"));
+        let expected = format!("{probe}{probe}@mosaico begin demo\n");
+        bytes.resize(expected.len(), 0);
+        peer.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(peer.bytes_to_read().unwrap(), 0);
+    }
+
     #[test]
     fn required_and_optional_before_upload() {
         for bad in [

@@ -46,7 +46,7 @@ View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并�
 
 ## 服务版本与二进制设备调用
 
-装载 ABI 和设备服务分开协商。`launcher.json` 的 `requires`、`optional` 为服务名到最低版本的对象；名字为 1–64 个 ASCII 字母、数字、`.`、`_` 或 `-`，版本为 1–65535 的整数，同一名字不能同时出现。`push` 在 `hello` 后、`begin` 前发 `@mosaico ts-capabilities <id> <name>`，期待 `@ok ts-capabilities 4 <name>=<version>`。0 表示不提供；单项查询避免 158 字节控制台文本上限。未声明服务时查询 `display` 以核对 ABI。协议错误、未识别的命令和 ABI 不匹配都会中止安装。宿主登记应用时也验证要求，相册服务仅向 `photo` 提供。`supports(name, version)` 用 JSON `system.supports` 做运行时查询，不支持时返回 false，通信错误抛出异常。服务存在不保证传感器当前有效。
+装载 ABI 和设备服务分开协商。`launcher.json` 的 `requires`、`optional` 为服务名到最低版本的对象；名字为 1–64 个 ASCII 字母、数字、`.`、`_` 或 `-`，版本为 1–65535 的整数，同一名字不能同时出现。`push` 在 `hello` 后、`begin` 前发 `@mosaico ts-capabilities <id> <name>`，期待 `@ok ts-capabilities 4 <name>=<version>`。0 表示不提供；单项查询避免 158 字节控制台文本上限。未声明服务时查询 `display` 以核对 ABI。刚启动时后台更新可能占用控制台。只有只读能力查询明确返回 `@err update busy` 时，CLI 才会在该项原有的 30 秒期限内每隔 500 ms 重试；超时、协议错误、未识别的命令和 ABI 不匹配都会中止安装。不会自动重放 `begin`、文件写入或 `commit`。宿主登记应用时也验证要求，相册服务仅向 `photo` 提供。`supports(name, version)` 用 JSON `system.supports` 做运行时查询，不支持时返回 false，通信错误抛出异常。服务存在不保证传感器当前有效。
 
 `Api` 为 76 字节。偏移 68 是 `request_device(context, op: u32, arg: u32)`，偏移 72 是 `reply_service`。保留二字调用约定，服务按名字独立协商。以下操作不经过 JSON、View 或 LVGL，成功回执均为小端定长字。操作码和参数由 [`Command`](../rust/device/src/wire.rs) 编解码。
 
