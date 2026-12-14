@@ -10,6 +10,13 @@
 
 `tests/integration/ui-host` 在构建时用当前编译器和真实 SDK 生成 Rust，再在主机上执行。`semantics.ts` 同时由 Node 24+ 直接运行，测试逐行比较两边的输出；`screen.ts` 使用模拟显示服务，System Demo 使用内存 LVGL 显示器。可在该目录单独运行 `cargo test --locked --offline`（先 `cargo fetch --locked`）。Node 只用于开发测试，不是原生 CLI 的运行依赖；主机测试不代替 S31 实机验收。
 
+[Bloom](../docs/tsx.md) 的测试在同一个 `ui-host` 工程：
+
+- `cargo test --locked --offline --test signals -- --nocapture` 用主机专用计数器记录 TSX 节点的真实求值次数、发出的更新和 debug future 大小。`tests/protocol.rs` 测试二进制控件输入的边界。
+- `page.tsx` 覆盖嵌套作用域、正常退出、失败和强停；`leases.tsx` 在同一个应用中反复交替 View 和 Canvas，并故意尝试重叠租用。`dashboard/scripts/main.tsx` 走真实 LVGL，主机注入开关、滑动和电量事件。
+- S31 离线构建：在仓库根运行 `embedts app tests/integration/ui-host/dashboard --offline --out target/meter`。部署前确认板卡身份与服务版本，使用未占用的临时应用 ID；验收只移除该 ID。应用每次运行 100 个 tick，每 10 个 tick 请求一次电量。保持 Live、不触摸时，应报告 `meter release samples=10 ticks=100`、`live=0`、`ok=true`。在另一次运行里挂载后主动中断，预期没有 release 回调，但 STOP 仍成功。实际触摸须另外手验。
+- 全量对照：仅将 `runPage` 的首个参数从 `() => <view …>…</view>` 改为 `() => { return <view …>…</view>; }`，保留相同的 `signal` / `computed`、事件、设备请求。对比 `native stats` 的 `allocs`、`peak` 和 `live`，排除被中断的轮次；这些是应用分配回调统计，不含宿主与 LVGL 的堆。
+
 `tests/integration/test_workspaces.py` 使用独立项目和外部 SDK 检查类型与打包。`scripts/check_distribution.py` 安装分发包，在空 PATH 下运行 `check`，允许冷构建调用宿主链接器，再仅用 Rust 工具离线复编，对照静态归档和两个入口生成的动态应用。
 
 [Particle Radar](integration/benchmarks/README.md) 使用 S31 framebuffer 测试复杂绘图。

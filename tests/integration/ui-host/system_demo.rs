@@ -5,6 +5,16 @@ use embedts_device::abi;
 use embedts_runtime::sdk;
 mod motion;
 #[allow(
+    unused_parens,
+    unused_variables,
+    unused_imports,
+    non_snake_case,
+    while_true
+)]
+mod leases {
+    include!(concat!(env!("OUT_DIR"), "/leases.rs"));
+}
+#[allow(
     dead_code,
     unused_parens,
     unused_variables,
@@ -64,6 +74,7 @@ struct Host {
     adapter: RefCell<Adapter>,
     root: NonNull<lv::lv_obj_t>,
     store: RefCell<Option<String>>,
+    canvas: Cell<bool>,
     taps: Cell<u32>,
     elapsed: Cell<u64>,
     messages: RefCell<Vec<String>>,
@@ -78,22 +89,31 @@ impl sdk::Host for Host {
         self.elapsed.get()
     }
     fn open(&self) -> sdk::Result<sdk::Info> {
-        unreachable!()
+        if children(self) != 0 || self.canvas.replace(true) {
+            return Err("screen already leased".into());
+        }
+        Ok(sdk::Info {
+            f_width: 480.,
+            f_height: 480.,
+            f_bpp: 16.,
+            f_framebuffer_count: 1.,
+        })
     }
     fn close(&self) {
-        unreachable!()
+        assert!(self.canvas.replace(false));
     }
     fn begin(&self, _: u32) -> sdk::Result<()> {
-        unreachable!()
+        assert!(self.canvas.get());
+        Ok(())
     }
-    fn draw(&self, _: abi::Draw) -> sdk::Result<()> {
-        unreachable!()
-    }
-    fn text(&self, _: i32, _: i32, _: &str, _: i32, _: u32) -> sdk::Result<()> {
-        unreachable!()
+    fn draw(&self, draw: abi::Draw) -> sdk::Result<()> {
+        assert!(self.canvas.get());
+        assert_eq!(draw.operation, 0);
+        Ok(())
     }
     async fn present(&self) -> sdk::Result<bool> {
-        unreachable!()
+        assert!(self.canvas.get());
+        Ok(true)
     }
     async fn sleep(&self, millis: u32) -> sdk::Result<()> {
         self.elapsed.set(self.elapsed.get() + u64::from(millis));
@@ -136,6 +156,9 @@ impl sdk::Host for Host {
         sdk::device::Reply::decode(command, &reply)
     }
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
+        if self.canvas.get() {
+            return Err("framebuffer already owns screen".into());
+        }
         if self.fail_operation.get() == Some("poll") && request == [view_wire::POLL_ACTIONS] {
             return Err("injected poll failure".into());
         }
@@ -359,6 +382,7 @@ fn generated_system_demo_uses_native_views_and_storage() {
             adapter: RefCell::new(unsafe { Adapter::new(root) }),
             root,
             store: RefCell::new(None),
+            canvas: Cell::new(false),
             taps: Cell::new(0),
             elapsed: Cell::new(1024),
             messages: RefCell::new(Vec::new()),
@@ -371,6 +395,20 @@ fn generated_system_demo_uses_native_views_and_storage() {
         check_mount_rollback(&context);
         check_page(&context);
         check_dashboard(&context);
+        host.messages.borrow_mut().clear();
+        {
+            let mut app = pin!(leases::main(&context));
+            let mut cx = Context::from_waker(Waker::noop());
+            for step in 0..40 {
+                assert!(app.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(host.canvas.get(), step % 2 == 1);
+                assert_eq!(children(&host), 1 - step % 2);
+            }
+            assert_eq!(app.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+            assert!(!host.canvas.get());
+            assert_eq!(children(&host), 0);
+            assert_eq!(*host.messages.borrow(), ["leases blocked=40 frames=20"]);
+        }
         for mut app in [
             Box::pin(reactive::main(&context))
                 as std::pin::Pin<Box<dyn Future<Output = sdk::Result<()>> + '_>>,

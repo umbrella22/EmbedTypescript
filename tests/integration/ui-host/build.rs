@@ -28,6 +28,7 @@ fn main() {
         ("dashboard", PathBuf::from("dashboard/scripts/main.tsx")),
         ("signals", PathBuf::from("signals.tsx")),
         ("page", PathBuf::from("page.tsx")),
+        ("leases", PathBuf::from("leases.tsx")),
         ("canvas", PathBuf::from("canvas.ts")),
         ("motion", motion.join("main.tsx")),
         ("device", PathBuf::from("device.ts")),

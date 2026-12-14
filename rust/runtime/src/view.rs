@@ -214,38 +214,47 @@ fn updates<'a>(
 /// (including function components) retain full ordered-key validation.
 pub enum Frame {
     Full(Array<Node>),
-    Patch(Vec<(usize, Node)>),
+    // In ascending bit order. A complete patch is already the owned mount
+    // buffer: keep it, rather than allocating a second copy of every node.
+    Patch(u32, Vec<Node>),
 }
 impl Frame {
     fn initial(self) -> Result<Vec<Node>> {
         match self {
             Self::Full(nodes) => Ok(nodes.into_vec()),
-            Self::Patch(edits) => edits
-                .into_iter()
-                .enumerate()
-                .map(|(expected, (index, node))| {
-                    if index == expected {
-                        Ok(node)
-                    } else {
-                        Err("incomplete initial page".into())
-                    }
-                })
-                .collect(),
+            Self::Patch(mask, nodes)
+                if mask.trailing_ones() as usize == nodes.len()
+                    && mask.count_ones() as usize == nodes.len() =>
+            {
+                Ok(nodes)
+            }
+            Self::Patch(..) => Err("incomplete initial page".into()),
         }
     }
     async fn submit<H: Host>(self, sdk: &Context<'_, H>, mounted: &Mounted) -> Result<()> {
         match self {
             Self::Full(view) => render(sdk, mounted.clone(), view).await,
-            Self::Patch(edits) => {
+            Self::Patch(mut mask, edits) => {
+                if mask.count_ones() as usize != edits.len() {
+                    return Err("invalid view patch".into());
+                }
                 if edits.is_empty() {
                     return Ok(());
                 }
-                let request = updates(&mounted.nodes()?, edits.iter().map(|(i, node)| (*i, node)))?;
+                let indices = core::iter::from_fn(move || {
+                    if mask == 0 {
+                        return None;
+                    }
+                    let index = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    Some(index)
+                });
+                let request = updates(&mounted.nodes()?, indices.clone().zip(&edits))?;
                 if let Some(request) = request {
                     apply(sdk.host, &request).await?;
                     let mut guard = mounted.0.borrow_mut();
                     let current = guard.as_mut().ok_or("unmounted page")?;
-                    for (index, node) in edits {
+                    for (index, node) in indices.zip(edits) {
                         current[index] = node;
                     }
                 }
@@ -298,7 +307,9 @@ pub async fn run_page<H: Host>(
     action: impl Fn(String, f64) -> Result<()>,
     wake: impl AsyncFn() -> Result<bool>,
 ) -> Result<()> {
-    let nodes = view(0)?.initial()?;
+    // Initial invalidation visits every slot, including constant nodes. Later
+    // masks contain only native value changes, independent of signal versions.
+    let nodes = view(u32::MAX)?.initial()?;
     let values = nodes.iter().any(|n| n.appearance().kind.interactive());
     let mut hooks = Vec::new();
     for node in &nodes {

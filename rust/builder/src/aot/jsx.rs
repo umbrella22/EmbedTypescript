@@ -298,7 +298,10 @@ impl Lower<'_> {
 
     fn page_renderer(tree: &mut Tree, hooks: &str) -> String {
         let setup = &mut tree.setup;
-        let mut body = String::from("|changed:u32| { let mut edits = alloc::vec::Vec::new(); ");
+        let mut body = format!(
+            "|changed:u32| {{ let mut mask=0u32; let mut edits = alloc::vec::Vec::with_capacity(if changed == u32::MAX {{ {} }} else {{ 0 }}); ",
+            tree.widgets.len()
+        );
         // Store only version words across wakes. Evaluate guards in source
         // order, since an untracked expression can itself write a signal.
         for (i, widget) in tree.widgets.drain(..).enumerate() {
@@ -307,10 +310,7 @@ impl Lower<'_> {
             };
             if let Some(sources) = &deps {
                 if sources.is_empty() {
-                    setup.push_str(&format!("let mut seen_{i}=false; "));
-                    body.push_str(&format!(
-                        "if !seen_{i} || changed & (1u32 << {i}) != 0 {{ seen_{i}=true; "
-                    ));
+                    body.push_str(&format!("if changed & (1u32 << {i}) != 0 {{ "));
                 } else {
                     setup.push_str(&format!("let mut seen_{i}=None; "));
                     body.push_str(&format!(
@@ -319,12 +319,13 @@ impl Lower<'_> {
                     ));
                 }
             }
+            body.push_str(&format!("mask |= 1u32 << {i}; "));
             if i == 0 && !hooks.is_empty() {
                 body.push_str(&format!(
-                    "let mut nodes=[{value}]; {hooks} let [first]=nodes; edits.push((0,first)); "
+                    "let mut nodes=[{value}]; {hooks} let [first]=nodes; edits.push(first); "
                 ));
             } else {
-                body.push_str(&format!("edits.push(({i},{value})); "));
+                body.push_str(&format!("edits.push({value}); "));
             }
             if deps.is_some() {
                 body.push_str("} ");
@@ -332,7 +333,7 @@ impl Lower<'_> {
         }
         // Put the mutable locals in the enclosing async block. The closure
         // borrows app locals as well, so it cannot be a move closure.
-        body + "Ok(sdk::view::Frame::Patch(edits)) }"
+        body + "Ok(sdk::view::Frame::Patch(mask,edits)) }"
     }
 
     // A function component is an ordinary checked function with a value-record
