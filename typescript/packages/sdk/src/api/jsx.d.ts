@@ -6,6 +6,15 @@ import type { Bounds, View } from "./view";
 type Box = Partial<Bounds>;
 type Layout = Box & { gap?: number; padding?: number };
 type Widget = Box & { key: string; text: string };
+type Control = Box & { key: string };
+type Theme = {
+  color?: string;
+  accent?: string;
+  font?: "body" | "title" | "heading";
+  radius?: number;
+  gap?: number;
+  padding?: number;
+};
 type Ink = { color?: Color; fontSize?: number };
 type Tile = Box & { fill: Color; radius?: number };
 
@@ -13,7 +22,13 @@ declare global {
   namespace JSX {
     type Element = View<string>;
     interface IntrinsicElements {
-      view: { onMount?: string; onUnmount?: string };
+      view: { onMount?: string; onUnmount?: string; theme?: Theme };
+      switch: Control & { checked: boolean; onChange: string };
+      slider: Control & { value: number; onChange: string };
+      progress: Control & { value: number };
+      icon: Control & { glyph: string };
+      /** Space-separated #rgb or #rrggbb pixels; semicolon-separated rows. */
+      image: Control & { src: string };
       label: Widget;
       button: Widget & { onClick: string | (() => void) };
       row: Layout;

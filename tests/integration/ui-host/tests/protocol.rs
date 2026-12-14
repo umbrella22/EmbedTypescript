@@ -1,0 +1,67 @@
+use embedts_device::view_wire::{
+    self as wire, Appearance, Change, Kind, Request, Style, WidgetSpec,
+};
+
+#[test]
+fn legacy_bytes_are_stable_and_extended_mount_rejects_partial_data() {
+    let node = |kind, image| WidgetSpec {
+        appearance: Appearance {
+            kind,
+            image,
+            ..Default::default()
+        },
+        value: 0,
+        position: [0, 0],
+        size: [1, 2],
+        text: "",
+    };
+    let plain = wire::encode_mount([node(Kind::Button, &[])].into_iter()).unwrap();
+    assert_eq!(
+        plain,
+        [
+            1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0
+        ]
+    );
+    let mut control = node(Kind::Switch, &[]);
+    control.appearance.style = Style {
+        color: 0xff112233,
+        accent: 0xffaabbcc,
+        font: 2,
+        radius: 10,
+    };
+    control.value = 1;
+    let image = node(Kind::Image, &[2, 1, 0, 0, 255, 255]);
+    let mount = wire::encode_mount([control, image].into_iter()).unwrap();
+    for n in 0..mount.len() {
+        assert!(Request::decode(&mount[..n]).is_err());
+    }
+    let Request::Mount(specs) = Request::decode(&mount).unwrap() else {
+        panic!()
+    };
+    assert_eq!(specs[0].appearance.style.accent, 0xffaabbcc);
+    assert_eq!(specs[0].value, 1);
+    assert_eq!(specs[1].appearance.image, &[2, 1, 0, 0, 255, 255]);
+    for (offset, v) in [(2, 127), (6, 1), (11, 4), (13, 2), (33, 0), (34, 33)] {
+        let mut bad = mount.clone();
+        bad[offset] = v;
+        assert!(Request::decode(&bad).is_err(), "offset {offset}");
+    }
+    let data = [32u8; 2050];
+    assert!(wire::encode_mount((0..8).map(|_| node(Kind::Image, &data))).is_err());
+    assert!(Request::decode(&[wire::POLL_VALUES, 0]).is_err());
+}
+
+#[test]
+fn upper_half_indices_are_unique_and_bounded() {
+    let change = |index| Change {
+        index,
+        value: Some(71),
+        text: None,
+        position: None,
+        size: None,
+    };
+    for (ids, ok) in [([0, 31], true), ([31, 31], false), ([0, 32], false)] {
+        let bytes = wire::encode_render(ids.map(change)).unwrap().unwrap();
+        assert_eq!(Request::decode(&bytes).is_ok(), ok);
+    }
+}

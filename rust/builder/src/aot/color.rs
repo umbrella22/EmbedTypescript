@@ -2,7 +2,7 @@
 use super::{unparenthesized, Ast, Kind, Lower, ValueKind};
 use crate::Result;
 
-fn parse(value: &str) -> Option<u32> {
+pub(super) fn parse(value: &str) -> Option<u32> {
     let value = value.trim();
     let rgb = if let Some(digits) = value.strip_prefix('#') {
         if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "ts-bloom-meter",
+  "entry": "scripts/main.tsx",
+  "display_name": "Bloom · Meter",
+  "visible": true
+}

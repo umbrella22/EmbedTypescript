@@ -176,3 +176,42 @@ fn state_is_lexical_and_dependencies_follow_checked_symbols() {
         assert!(main(source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn theme_pixels_and_widget_budgets_are_compile_time_inputs() {
+    let tree = |theme: &str, child: &str| {
+        tsx(&format!(
+            r#"const v=<view {theme}><column x={{0}} y={{0}} width={{100}} height={{200}}>{child}</column></view>;"#
+        ))
+    };
+    let theme = r##"theme={{color:"#123",accent:"rgb(20, 30, 40)",font:"title",radius:7,gap:8,padding:2}}"##;
+    let child = r##"<image key="a" src="#f00 #0f0; #00f #fff"/><progress key="b" value={88}/>"##;
+    let generated = tree(theme, child).unwrap();
+    assert!(generated.contains("image:&[2, 2, 0, 248, 224, 7, 31, 0, 255, 255]"));
+    assert!(generated.contains("font:2,radius:7"));
+    assert!(generated.contains("p_height=94_f64"));
+    assert!(!generated.contains("#f00") && !generated.contains("rgb("));
+    for bad in [
+        "theme={{radius:255}}",
+        "theme={{font:'unknown'}}",
+        "theme={{color:'not-a-color'}}",
+        "theme={{gap:1+2}}",
+    ] {
+        assert!(tree(bad, child).is_err(), "{bad}");
+    }
+    for bad in [
+        r##"<image key="a" src="#f00; #123 #fff"/>"##,
+        r#"<progress key="a" value={101}/>"#,
+        r#"<slider key="a" value={0} onChange=""/>"#,
+        r#"<icon key="a" glyph="ab"/>"#,
+    ] {
+        assert!(tree("", bad).is_err(), "{bad}");
+    }
+    let labels = |n| {
+        (0..n)
+            .map(|i| format!(r#"<label key="x{i}" text="x"/>"#))
+            .collect::<String>()
+    };
+    assert!(tree("", &labels(32)).is_ok());
+    assert!(tree("", &labels(33)).unwrap_err().contains("32 widgets"));
+}

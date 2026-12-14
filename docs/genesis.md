@@ -9,8 +9,8 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 2/4。尚未发布 |
-| 下一项 | GEN-021：编译期主题、基础控件及宿主预算。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 3/4。尚未发布 |
+| 下一项 | GEN-022：两仓回归与 S31 真板验证。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
 | Bloom 证据 | GEN-019 5e9bb93 / 5e392e0；`target/bloom.RpEvI7/ui-20.log` 局部求值 11/20，3 条单控件更新。S31 仍为代次 12。 |
 | 最近证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
@@ -183,7 +183,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 
 - [x] GEN-019：显式卸载及页面/组件挂载与卸载事件；重复挂载、失败、强停、旧句柄和残留事件检查。
 - [x] GEN-020：轻量 signal/computed 与局部求值；验证无变化、批量事件、时钟/设备唤醒，记录回退边界。
-- [ ] GEN-021：编译期主题、基础控件与宿主预算；不把样式字面量解析下放到设备。
+- [x] GEN-021：编译期主题、基础控件与宿主预算；不把样式字面量解析下放到设备。
 - [ ] GEN-022：两仓回归、计数器与异步设备仪表验收；主机和 S31 的证据分开记录。
 
 ## Phase 4 · Pulse — 0.9.0 图形与资源优化
@@ -233,3 +233,4 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | Bloom 开工 | 起点 e34d9b7 / 49f7de2；S31 R1 串口空闲、代次 12 Ready、Photo 在位。`target/bloom.RpEvI7/health-before.log`。当前 View 仅 mount / render / poll，宿主 STOP 才释放，不存在可重复卸载协议。 | GEN-019，新操作按服务能力独立协商。 |
 | 2026-12-15 | GEN-019 | ABI 4 新增独立 `view.unmount` v1，`runPage` 静态作用域与显式释放。`target/bloom.RpEvI7/`：`ui-19.log` 真实生成代码 + LVGL 连续 100 轮嵌套进出、旧别名、失败回滚、拒绝重试和取消释放；`lvgl-19.log` 残留事件清除，`workspace-19.log`、`os-19.log`、`os-fw.log` 主机回归和 TS 固件交叉构建通过。未更新 S31。 | GEN-020 |
 | 2026-12-15 | GEN-020 | `target/bloom.RpEvI7/{ui-20,workspace-20}.log`：编译后直接在 arm64 测试宿主运行，双击合批、相同电量两次异步回执、时钟与未知副作用。5 次视图计算共 11 次节点求值（全量需 20），3 条单控件更新；debug future 1,096 B，Node 96 B，非设备堆。主机测试、Clippy、TS 类型检查通过。[回退边界](tsx.md#局部求值)。 | GEN-021 |
+| 2026-12-15 | GEN-021 | `ff0708d` 之后 / dangoOS `281dac4`。类型化 `view.controls` v1、`view.widgets32` v1。[仪表](../tests/integration/ui-host/dashboard/scripts/main.tsx) 真实 LVGL 10 轮、每轮 100 tick，开关与两次滑动合批，图像像素、进度、事件、预算与截断检查通过。`target/bloom.RpEvI7/refine.log` 最终 debug future 1,104 B，Node 112 B，求值仍为 11/20。`os-all.log` 及 `resource-budget.json`：主镜像 5,446,496 B，比代次 12 多 4,176 B，内部静态 +32 B，ROM 无冲突。 | GEN-022 |

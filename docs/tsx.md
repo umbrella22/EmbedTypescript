@@ -25,7 +25,7 @@ export async function main(): Promise<void> {
 
 - 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
 - 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../tests/integration/ui-host/Counter.tsx) 和 [调用](../tests/integration/ui-host/reactive.tsx)。
-- 控件使用非空字面量 `key`。同一屏展开后最多 16 个控件，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
+- 控件使用非空字面量 `key`。基础宿主每屏 16 个控件，支持 `view.widgets32` v1 可到 32 个，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
 
 ## 有边界的页面
 
@@ -55,6 +55,26 @@ export async function main(): Promise<void> {
 
 - 状态限数字、字符串与布尔值。句柄只在词法作用域内使用，不支持赋给别名或作为 props 传递。`.set` 不触发同步渲染，连续修改在下一次唤醒合并；同值不置脏，数字区分正负零、合并 NaN。
 - 编译器追踪字面量、`.get()`、模板、算术、比较、布尔运算、条件的两条分支。纯 `computed` 按源版本缓存，静态节点只求值一次。未知调用、普通 `let`、块体等无法证明安全的表达式每次求值；组件组合或非直接返回的页面仍做全量求值和字段差分。`runView` 的轮询语义不变。
+
+## 主题与原生控件
+
+[完整电量仪表](../tests/integration/ui-host/dashboard/scripts/main.tsx) 可以直接通过 `embedts app tests/integration/ui-host/dashboard --out target/bloom-meter` 编译。声明 `const level = signal(50)` 之后，把下面的 JSX 放在 `runPage` 的第一个回调中：
+
+```tsx
+<view theme={{ color: "#fff", accent: "#45d1b6", font: "title", radius: 10, gap: 12 }}>
+  <column x={40} y={60} width={400} height={160}>
+    <label key="caption" text={`Target ${level.get()}%`} />
+    <progress key="bar" value={level.get()} />
+    <slider key="target" value={level.get()} onChange="level" />
+  </column>
+</view>
+```
+
+第二个回调用 `(action, value) => { if (action === "level") level.set(value); }`。`slider` / `progress` 是 0..100 整数；`switch` 用 `checked={enabled.get()}` 与 `onChange="enable"`，回调收到 0 或 1。交互控件要求 `runPage`，在宿主先响应手势，下一次刷新对齐应用状态。即使回调忽略变化也会还原。普通按钮和生命周期的值为 0。事件排队期间不触发同步渲染。
+
+- `theme` 是当前 `<view>` 的字面量配置，不穿透其他函数组件。`color` 指文字、`accent` 指按钮或指示条；`font` 为宿主字体槽 `body` / `title` / `heading`（S31 为 20/24/30）。`radius` 为 0..254，`gap`、`padding` 作为布局默认值，显式属性优先。没有运行时样式表。
+- `<icon key="plus" glyph="+" />` 使用宿主字体的单个字符；`<image key="tile" src="#fff #123; #123 #fff" />` 支持最大 32×32 的内联像素图，分号换行、空白分隔，编译成 RGB565，按控件大小拉伸。二者需处在布局内或显式指定矩形。大图或照片仍用 Canvas / 宿主扩展，不解析 URL 或用户文件。
+- 新控件及原生样式需要 `view.controls` v1。直接列表超过 16 项会自动声明 `view.widgets32`，超过 32 项拒绝编译。跨组件展开和手工拼接的最终数量、16 KiB 请求预算由宿主协议再次检查；若动态构造超过 16 项，应在 `launcher.json` 的 `requires` 中主动声明 `"view.widgets32": 1`。预算不保证剩余堆足够。
 
 ## 布局和画布
 

@@ -4,6 +4,16 @@ use embedts_device::wire as device_wire;
 use embedts_device::abi;
 use embedts_runtime::sdk;
 mod motion;
+#[allow(
+    dead_code,
+    unused_parens,
+    unused_variables,
+    unused_imports,
+    non_snake_case
+)]
+mod dashboard {
+    include!(concat!(env!("OUT_DIR"), "/dashboard.rs"));
+}
 mod semantics;
 
 #[allow(
@@ -117,9 +127,13 @@ impl sdk::Host for Host {
 
     async fn request_device(
         &self,
-        _: crate::device_wire::Command,
+        command: crate::device_wire::Command,
     ) -> sdk::Result<sdk::device::Reply> {
-        panic!("unexpected input request")
+        assert_eq!(command, crate::device_wire::Command::Battery);
+        let mut reply = [0; 20];
+        reply[0] = 1;
+        reply[4] = 78;
+        sdk::device::Reply::decode(command, &reply)
     }
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
         if self.fail_operation.get() == Some("poll") && request == [view_wire::POLL_ACTIONS] {
@@ -273,6 +287,64 @@ fn check_page(context: &sdk::Context<'_, Host>) {
     assert_eq!(*host.messages.borrow(), ["page+:0", "counter+:0"]);
 }
 
+fn check_dashboard(context: &sdk::Context<'_, Host>) {
+    let host = context.host;
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..10 {
+        host.messages.borrow_mut().clear();
+        let mut app = pin!(dashboard::main(context));
+        assert!(app.as_mut().poll(&mut cx).is_pending());
+        // SAFETY: same owner thread, the page stays mounted across the first four sleeps.
+        unsafe {
+            let root = lv::lv_obj_get_child(host.root.as_ptr(), 0);
+            assert_eq!(lv::lv_obj_get_child_count(root), 9);
+            let child = |i| lv::lv_obj_get_child(root, i);
+            let text = |i| {
+                CStr::from_ptr(lv::lv_label_get_text(child(i)))
+                    .to_str()
+                    .unwrap()
+            };
+            let send = |i| {
+                lv::lv_obj_send_event(
+                    child(i),
+                    lv::lv_event_code_t_LV_EVENT_VALUE_CHANGED,
+                    ptr::null_mut(),
+                )
+            };
+            assert_eq!(text(1), "Bloom");
+            assert_eq!(text(2), "+");
+            let image = lv::lv_image_get_src(child(0)).cast::<lv::lv_image_dsc_t>();
+            assert_eq!((*image).data_size, 18);
+            assert_eq!(*(*image).data.cast::<u16>().add(4), 0xffff);
+            assert_eq!(lv::lv_slider_get_value(child(8)), 50);
+            lv::lv_obj_set_state(child(6), lv::lv_state_t_LV_STATE_CHECKED, false);
+            send(6);
+            for value in [73, 81] {
+                lv::lv_slider_set_value(child(8), value, false);
+                send(8);
+            }
+            assert!(app.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(text(3), "Battery  78%");
+            assert_eq!(lv::lv_bar_get_value(child(4)), 78);
+            assert!(app.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(text(5), "Hold");
+            assert_eq!(text(7), "Target  81%");
+        }
+        for _ in 3..100 {
+            assert!(app.as_mut().poll(&mut cx).is_pending());
+        }
+        assert_eq!(app.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+        assert_eq!(children(host), 0);
+        assert_eq!(
+            *host.messages.borrow(),
+            [
+                "meter mount samples=0 ticks=0",
+                "meter release samples=1 ticks=100"
+            ]
+        );
+    }
+}
+
 #[test]
 fn generated_system_demo_uses_native_views_and_storage() {
     // The test owns LVGL and its display on this thread.
@@ -298,6 +370,7 @@ fn generated_system_demo_uses_native_views_and_storage() {
         };
         check_mount_rollback(&context);
         check_page(&context);
+        check_dashboard(&context);
         for mut app in [
             Box::pin(reactive::main(&context))
                 as std::pin::Pin<Box<dyn Future<Output = sdk::Result<()>> + '_>>,

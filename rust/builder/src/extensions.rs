@@ -65,6 +65,8 @@ pub(crate) fn register(
                         | "display.waveform"
                         | "view"
                         | "view.unmount"
+                        | "view.controls"
+                        | "view.widgets32"
                         | "storage"
                         | "system.supports"
                         | "app.string_arg"

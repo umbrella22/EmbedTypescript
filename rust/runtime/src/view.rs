@@ -1,5 +1,6 @@
 //! Lower keyed views to the binary foreground View service.
 use super::{Array, Context, Host, Result};
+pub use crate::view_wire::{Appearance, Kind, Style};
 use crate::{
     number::i32_value,
     view_wire::{self as wire, Change, WidgetSpec},
@@ -24,6 +25,8 @@ pub struct Node {
     size: [i32; 2],
     click: Option<String>,
     scope: Option<Rc<Scope>>,
+    appearance: Option<&'static Appearance<'static>>,
+    value: u8,
 }
 
 impl Node {
@@ -40,6 +43,29 @@ impl Node {
             size,
             click,
             scope: None,
+            appearance: None,
+            value: 0,
+        })
+    }
+    // Literal style and pixel tables reside in the application image, not in
+    // every frame's heap allocations. Plain labels/buttons need no table.
+    pub fn styled(mut self, appearance: &'static Appearance<'static>, value: f64) -> Result<Self> {
+        if !(0.0..=100.0).contains(&value) || (value as u8) as f64 != value {
+            return Err("expected an integer control value in 0..100".into());
+        }
+        self.value = value as u8;
+        appearance.kind.validate(self.value)?;
+        self.appearance = Some(appearance);
+        Ok(self)
+    }
+    fn appearance(&self) -> Appearance<'static> {
+        self.appearance.copied().unwrap_or_else(|| Appearance {
+            kind: if self.click.is_some() {
+                Kind::Button
+            } else {
+                Kind::Label
+            },
+            ..Default::default()
         })
     }
 }
@@ -80,12 +106,16 @@ pub async fn mount<H: Host>(sdk: &Context<'_, H>, view: Array<Node>) -> Result<M
     if nodes.iter().any(|node| node.scope.is_some()) {
         return Err("view lifecycle actions require runPage".into());
     }
+    if nodes.iter().any(|n| n.appearance().kind.interactive()) {
+        return Err("value controls require runPage".into());
+    }
     mount_nodes(sdk, nodes).await
 }
 
 async fn mount_nodes<H: Host>(sdk: &Context<'_, H>, nodes: Vec<Node>) -> Result<Mounted> {
     let request = wire::encode_mount(nodes.iter().map(|node| WidgetSpec {
-        button: node.click.is_some(),
+        appearance: node.appearance(),
+        value: node.value,
         position: node.position,
         size: node.size,
         text: &node.text,
@@ -160,7 +190,11 @@ fn updates<'a>(
 ) -> Result<Option<Vec<u8>>> {
     for (index, new) in edits.clone() {
         let old = current.get(index).ok_or("unknown view node")?;
-        if old.key != new.key || old.click != new.click || old.scope != new.scope {
+        if old.key != new.key
+            || old.click != new.click
+            || old.scope != new.scope
+            || old.appearance != new.appearance
+        {
             return Err("render requires the mounted view's ordered keys and actions".into());
         }
     }
@@ -168,6 +202,7 @@ fn updates<'a>(
         let old = &current[index];
         Change {
             index: index as u8,
+            value: (old.value != new.value).then_some(new.value),
             position: (old.position != new.position).then_some(new.position),
             size: (old.size != new.size).then_some(new.size),
             text: (old.text != new.text).then_some(new.text.as_str()),
@@ -220,15 +255,51 @@ impl Frame {
     }
 }
 
+// Poll in pairs only for pages with value-bearing controls. Track the actual
+// host value, so a handler can reject a change by leaving its signal alone.
+async fn dispatch_values<H: Host>(
+    sdk: &Context<'_, H>,
+    mounted: &Mounted,
+    action: &impl Fn(String, f64) -> Result<()>,
+) -> Result<u32> {
+    let events = sdk.host.request_view(&[wire::POLL_VALUES]).await?;
+    let (pairs, remainder) = events.as_chunks::<2>();
+    if !remainder.is_empty() || pairs.len() > wire::EVENTS_MAX {
+        return Err("invalid view event batch".into());
+    }
+    let mut guard = mounted.0.borrow_mut();
+    let nodes = guard.as_mut().ok_or("unmounted page")?;
+    for &[index, value] in pairs {
+        let node = nodes
+            .get(index as usize)
+            .ok_or("invalid view action index")?;
+        if node.click.is_none() {
+            return Err("inert widget event".into());
+        }
+        node.appearance().kind.validate(value)?;
+    }
+    let mut changed = 0u32;
+    for &[index, value] in pairs {
+        let node = &mut nodes[index as usize];
+        if node.value != value {
+            changed |= 1u32 << index;
+        }
+        node.value = value;
+        action(node.click.clone().unwrap(), value.into())?;
+    }
+    Ok(changed)
+}
+
 /// A bounded page lifetime. `wake` is the app's async event/timer/device
 /// boundary. No callback or pending future escapes the owner task.
 pub async fn run_page<H: Host>(
     sdk: &Context<'_, H>,
-    mut view: impl FnMut() -> Result<Frame>,
-    action: impl Fn(String) -> Result<()>,
+    mut view: impl FnMut(u32) -> Result<Frame>,
+    action: impl Fn(String, f64) -> Result<()>,
     wake: impl AsyncFn() -> Result<bool>,
 ) -> Result<()> {
-    let nodes = view()?.initial()?;
+    let nodes = view(0)?.initial()?;
+    let values = nodes.iter().any(|n| n.appearance().kind.interactive());
     let mut hooks = Vec::new();
     for node in &nodes {
         let mut scope = node.scope.as_deref();
@@ -240,16 +311,21 @@ pub async fn run_page<H: Host>(
     let mounted = mount_nodes(sdk, nodes).await?;
     let result: Result<()> = async {
         for enter in hooks.iter().filter_map(|hook| hook.0) {
-            action(enter.into())?;
+            action(enter.into(), 0.)?;
         }
         loop {
-            for event in drain(sdk, &mounted).await? {
-                action(event)?;
-            }
+            let changed = if values {
+                dispatch_values(sdk, &mounted, &action).await?
+            } else {
+                for event in drain(sdk, &mounted).await? {
+                    action(event, 0.)?;
+                }
+                0
+            };
             if !wake().await? {
                 break Ok(());
             }
-            view()?.submit(sdk, &mounted).await?;
+            view(changed)?.submit(sdk, &mounted).await?;
         }
     }
     .await;
@@ -259,7 +335,7 @@ pub async fn run_page<H: Host>(
     result.and(released)?;
     for (_, exit) in hooks.into_iter().rev() {
         if let Some(exit) = exit {
-            action(exit.into())?;
+            action(exit.into(), 0.)?;
         }
     }
     Ok(())

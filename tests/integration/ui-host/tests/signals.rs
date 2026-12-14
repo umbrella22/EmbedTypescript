@@ -87,6 +87,7 @@ impl sdk::Host for Host {
                     return Ok(vec![2, 2]);
                 }
             }
+            Request::PollValues => unreachable!(),
             Request::Unmount => assert_eq!(self.polls.get(), 5),
         }
         Ok(Vec::new())

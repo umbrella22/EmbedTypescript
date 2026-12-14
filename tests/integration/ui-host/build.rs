@@ -25,6 +25,7 @@ fn main() {
         ),
         ("inline", PathBuf::from("inline.tsx")),
         ("reactive", PathBuf::from("reactive.tsx")),
+        ("dashboard", PathBuf::from("dashboard/scripts/main.tsx")),
         ("signals", PathBuf::from("signals.tsx")),
         ("page", PathBuf::from("page.tsx")),
         ("canvas", PathBuf::from("canvas.ts")),

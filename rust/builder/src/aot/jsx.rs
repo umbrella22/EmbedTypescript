@@ -67,6 +67,7 @@ struct Tree {
     interactive: bool,
     clicks: Option<Vec<String>>,
     page: bool,
+    theme: super::theme::Theme,
     setup: String,
 }
 
@@ -135,7 +136,12 @@ impl Lower<'_> {
         let [view, action, wake] = *args else {
             return Err(self.error(node, "runPage requires view, action and wake callbacks"));
         };
-        for (cb, arity, asynchronous) in [(view, 0, false), (action, 1, false), (wake, 0, true)] {
+        let with_value = action.kind() == Kind::ArrowFunction && action.parameters().len() == 2;
+        for (cb, arity, asynchronous) in [
+            (view, 0, false),
+            (action, if with_value { 2 } else { 1 }, false),
+            (wake, 0, true),
+        ] {
             if cb.kind() != Kind::ArrowFunction
                 || cb.parameters().len() != arity
                 || cb.modifier_flags().intersects(ModifierFlags::Async) != asynchronous
@@ -161,9 +167,14 @@ impl Lower<'_> {
             self.view_body(body, &mut tree)?
         } else {
             let view = self.closure(view, false, None)?;
-            format!("|| ({view})().map(sdk::view::Frame::Full)")
+            format!("|_| ({view})().map(sdk::view::Frame::Full)")
         };
         let action = self.closure(action, false, None)?;
+        let action = if with_value {
+            action
+        } else {
+            format!("|a,_| ({action})(a)")
+        };
         let wake = self.closure(wake, false, None)?;
         Ok(format!(
             "{{ {} sdk::view::run_page(sdk, {view}, {action}, {wake}).await? }}",
@@ -228,15 +239,24 @@ impl Lower<'_> {
                 "expected <view> or a function component; <canvas> must be a standalone statement",
             ));
         }
-        root.allow(self, &["onMount", "onUnmount"])?;
+        root.allow(self, &["onMount", "onUnmount", "theme"])?;
+        if let Some(theme) = root.get("theme") {
+            tree.theme = self.theme(theme)?;
+        }
         for &child in &root.children {
             self.widget(child, None, tree)?;
         }
         if tree.widgets.is_empty() {
             return Err(self.error(node, "empty view"));
         }
+        if tree.widgets.len() > embedts_device::view_wire::WIDGETS_MAX {
+            return Err(self.error(node, "native views support at most 32 widgets"));
+        }
+        if tree.widgets.len() > embedts_device::view_wire::BASE_WIDGETS {
+            self.services.standard.insert("view.widgets32".into());
+        }
         let mut hooks = String::new();
-        if !root.props.is_empty() {
+        if root.get("onMount").is_some() || root.get("onUnmount").is_some() {
             let hook = |name| match root.get(name) {
                 None => Ok(String::from("None")),
                 Some(n) if n.kind() == Kind::StringLiteral && !n.text().is_empty() => {
@@ -270,7 +290,7 @@ impl Lower<'_> {
         out.push_str(&hooks);
         out.push_str("sdk::Array::from_vec(nodes) }");
         if tree.page {
-            Ok(format!("|| Ok(sdk::view::Frame::Full({out}))"))
+            Ok(format!("|_| Ok(sdk::view::Frame::Full({out}))"))
         } else {
             Ok(out)
         }
@@ -278,7 +298,7 @@ impl Lower<'_> {
 
     fn page_renderer(tree: &mut Tree, hooks: &str) -> String {
         let setup = &mut tree.setup;
-        let mut body = String::from("|| { let mut edits = alloc::vec::Vec::new(); ");
+        let mut body = String::from("|changed:u32| { let mut edits = alloc::vec::Vec::new(); ");
         // Store only version words across wakes. Evaluate guards in source
         // order, since an untracked expression can itself write a signal.
         for (i, widget) in tree.widgets.drain(..).enumerate() {
@@ -288,11 +308,13 @@ impl Lower<'_> {
             if let Some(sources) = &deps {
                 if sources.is_empty() {
                     setup.push_str(&format!("let mut seen_{i}=false; "));
-                    body.push_str(&format!("if !seen_{i} {{ seen_{i}=true; "));
+                    body.push_str(&format!(
+                        "if !seen_{i} || changed & (1u32 << {i}) != 0 {{ seen_{i}=true; "
+                    ));
                 } else {
                     setup.push_str(&format!("let mut seen_{i}=None; "));
                     body.push_str(&format!(
-                        "let v={}; if seen_{i}!=Some(v) {{ seen_{i}=Some(v); ",
+                        "let v={}; if seen_{i}!=Some(v) || changed & (1u32 << {i}) != 0 {{ seen_{i}=Some(v); ",
                         versions(sources)
                     ));
                 }
@@ -442,6 +464,11 @@ impl Lower<'_> {
         let allowed: &[&str] = match (tree.canvas, tag) {
             (false, "label") => &["key", "text"],
             (false, "button") => &["key", "text", "onClick"],
+            (false, "switch") => &["key", "checked", "onChange"],
+            (false, "slider") => &["key", "value", "onChange"],
+            (false, "progress") => &["key", "value"],
+            (false, "image") => &["key", "src"],
+            (false, "icon") => &["key", "glyph"],
             (true, "rect") => &["fill", "radius"],
             (true, "pad") => &[
                 "fill", "radius", "text", "fontSize", "color", "insetX", "insetY", "onTap",
@@ -477,6 +504,19 @@ impl Lower<'_> {
             }
             let value = match name {
                 "color" | "fill" => self.color(expr, false)?,
+                "src" => continue,
+                "glyph" => {
+                    if expr.kind() != Kind::StringLiteral || expr.text().chars().count() != 1 {
+                        return Err(self.error(expr, "icon requires one literal glyph"));
+                    }
+                    format!("String::from({:?})", expr.text())
+                }
+                "value"
+                    if expr.kind() == Kind::NumericLiteral
+                        && !expr.text().parse::<u8>().is_ok_and(|v| v <= 100) =>
+                {
+                    return Err(self.error(expr, "expected a value in 0..100"))
+                }
                 "onTap" => continue,
                 "onClick" if tree.clicks.is_some() => {
                     let key = e.require(self, "key")?;
@@ -496,7 +536,7 @@ impl Lower<'_> {
                         "inline onClick requires runView(() => <view>...</view>)",
                     ))
                 }
-                "key" | "onClick" => {
+                "key" | "onClick" | "onChange" => {
                     if expr.kind() != Kind::StringLiteral || expr.text().is_empty() {
                         return Err(
                             self.error(expr, "keys and actions must be nonempty string literals")
@@ -515,20 +555,48 @@ impl Lower<'_> {
             out.push_str(&format!("let p_{name}={value}; "));
         }
         if !tree.canvas {
-            if tree.widgets.len() >= 16 {
-                return Err(self.error(node, "native views support at most 16 widgets"));
+            for &prop in allowed {
+                e.require(self, prop)?;
             }
-            let click = if tag == "button" {
-                e.require(self, "onClick")?;
-                "Some(p_onClick)"
-            } else {
-                "None"
+            let (kind, text, click, value) = match tag {
+                "label" => ("Label", "p_text", "None", "0."),
+                "button" => ("Button", "p_text", "Some(p_onClick)", "0."),
+                "switch" => (
+                    "Switch",
+                    "String::new()",
+                    "Some(p_onChange)",
+                    "if p_checked {1.}else{0.}",
+                ),
+                "slider" => ("Slider", "String::new()", "Some(p_onChange)", "p_value"),
+                "progress" => ("Progress", "String::new()", "None", "p_value"),
+                "icon" => ("Icon", "p_glyph", "None", "0."),
+                "image" => ("Image", "String::new()", "None", "0."),
+                _ => unreachable!(),
             };
-            e.require(self, "key")?;
-            e.require(self, "text")?;
             out.push_str(&format!(
-                "sdk::view::Node::new(p_key,p_text,[p_x,p_y,p_width,p_height],{click})? }}"
+                "sdk::view::Node::new(p_key,{text},[p_x,p_y,p_width,p_height],{click})?"
             ));
+            let style = tree.theme.style;
+            if style != Default::default() || !matches!(tag, "label" | "button") {
+                self.services.standard.insert("view.controls".into());
+                let image = if tag == "image" {
+                    self.pixels(e.require(self, "src")?)?
+                } else {
+                    Vec::new()
+                };
+                let embedts_device::view_wire::Style {
+                    color,
+                    accent,
+                    font,
+                    radius,
+                } = style;
+                out.push_str(&format!(
+                    ".styled(&sdk::view::Appearance{{kind:sdk::view::Kind::{kind},\
+                     style:sdk::view::Style{{color:{color},accent:{accent},font:{font},radius:{radius}}},\
+                     image:&{image:?}}},{value})?"
+                ));
+            }
+            out.push_str(" }");
             let mut sources = Sources::new();
             let deps = (tree.page
                 && e.props
@@ -626,9 +694,9 @@ impl Lower<'_> {
                 "expected 1..65535 children and 1..childCount columns",
             ));
         }
-        let gap = e.number(self, "gap", Some(0))?;
+        let gap = e.number(self, "gap", Some(tree.theme.gap))?;
         let row_gap = e.number(self, "rowGap", Some(gap))?;
-        let padding = e.number(self, "padding", Some(0))?;
+        let padding = e.number(self, "padding", Some(tree.theme.padding))?;
         let rows = (count + cols - 1) / cols;
         let axis = |len: i32, n: i32, gap: i32| -> Result<(i32, i32)> {
             let space = i64::from(len - 2 * padding) - i64::from(n - 1) * i64::from(gap);

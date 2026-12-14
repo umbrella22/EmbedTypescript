@@ -36,7 +36,7 @@ export function unmount<Action extends string>(mounted: MountedView<Action>): Pr
  * returns true to refresh or false to unmount. Wait for a timer or device in wake. */
 export function runPage(
   view: () => View<string>,
-  onAction: (action: string) => void,
+  onAction: (action: string, value: number) => void,
   wake: () => Promise<boolean>,
 ): Promise<void>;
 

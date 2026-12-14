@@ -14,6 +14,7 @@ mod modules;
 mod numeric;
 mod reactive;
 mod rust;
+mod theme;
 mod values;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
