@@ -80,6 +80,7 @@ impl Lower<'_> {
                         | "writeText"
                         | "mount"
                         | "render"
+                        | "runView"
                         | "pollActions"
                         | "supports"
                         | "readTouch"
@@ -203,6 +204,36 @@ impl Lower<'_> {
             ));
             return Ok(out);
         }
+        if external == Some("rgb") && args.len() == 1 {
+            return self.color(args[0], true);
+        }
+        if external == Some("runView") {
+            if let [view] = args {
+                return self.inline_view(*view);
+            }
+            if args.len() != 2
+                || args.iter().any(|arg| {
+                    arg.kind() != Kind::ArrowFunction
+                        || arg
+                            .modifier_flags()
+                            .intersects(tsrs_ast::ModifierFlags::Async)
+                })
+                || !args[0].parameters().is_empty()
+                || args[1].parameters().len() != 1
+                || {
+                    let result = self.function_result(args[1]);
+                    self.kind(result)
+                } != ValueKind::Void
+            {
+                return Err(self.error(
+                    node,
+                    "runView requires synchronous () => view and (action) => void arrow functions",
+                ));
+            }
+            let view = self.closure(args[0], false, None)?;
+            let update = self.closure(args[1], false, None)?;
+            return Ok(format!("sdk::view::run(sdk, {view}, {update}).await?"));
+        }
         let mut values = self.arguments(args)?;
         let arity = values.len();
         let target = match external {
@@ -213,7 +244,6 @@ impl Lower<'_> {
                 values.insert(0, "sdk".into());
                 ("sdk::device::supports", ".await?")
             }
-            Some("rgb") if arity == 1 => ("sdk::rgb", ""),
             Some("open") if arity == 0 => ("sdk.open", "?"),
             Some("nowMs") if arity == 0 => ("sdk.now_ms", ""),
             Some("print") if arity == 1 => ("sdk.print", ""),
@@ -408,6 +438,10 @@ impl Lower<'_> {
             "fillRect" => ("fill_rect", 5, "?"),
             "rect" => ("rect", 5, "?"),
             "line" => ("line", 5, "?"),
+            "waveform" => {
+                self.services.insert("display.waveform".into());
+                ("waveform", 8, "?")
+            }
             "fillCircle" => ("fill_circle", 4, "?"),
             "circle" => ("circle", 4, "?"),
             "fillRoundRect" => ("fill_round_rect", 6, "?"),
@@ -447,9 +481,13 @@ impl Lower<'_> {
             values
         } else if name == "fillTriangle" {
             let points = self.arguments(&args[..6])?.join(", ");
-            vec![format!("[{points}]"), self.expression(args[6])?]
+            vec![format!("[{points}]"), self.color(args[6], false)?]
+        } else if let Some((&color, coords)) = args.split_last() {
+            let mut values = self.arguments(coords)?;
+            values.push(self.color(color, false)?);
+            values
         } else {
-            self.arguments(args)?
+            Vec::new()
         };
         Ok(format!(
             "({target}).{method}({}){suffix}",
@@ -473,7 +511,12 @@ impl Lower<'_> {
                         );
                     }
                 };
-                let value = self.expression(item.as_property_assignment().initializer())?;
+                let expr = item.as_property_assignment().initializer();
+                let value = if field == "color" {
+                    self.color(expr, false)?
+                } else {
+                    self.expression(expr)?
+                };
                 fields.push(format!("{field}: {value}"));
             }
         }

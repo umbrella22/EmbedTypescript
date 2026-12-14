@@ -7,8 +7,8 @@ use std::{
 
 const USAGE: &str = "\
 usage:
-  embedts check INPUT.ts [--target s31] [source options]
-  embedts build INPUT.ts --out OUTPUT.etapp [--target s31] [source options]
+  embedts check INPUT.ts[x] [--target s31] [source options]
+  embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
   embedts app SOURCE [--target s31] [--out NEW_DIRECTORY] [source options]
                      [--port PORT [--run] [--follow]] [--install-target] [--locked] [--offline]

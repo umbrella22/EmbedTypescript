@@ -75,6 +75,8 @@ class Workspaces(unittest.TestCase):
                     return pin ? m.ax : m.ay;
                 }
             ''')
+            for extra in ['Orphan.tsx', 'helper.mts', 'old.cts', 'private.TSX', 'helper.d.ts']:
+                (root / extra).write_text('export const privateAsset = 123;')
             (root / 'main.ts').write_text('''
                 import {read as sample} from "./sensor";
                 import {cell} from "@dango/sdk/canvas";
@@ -111,7 +113,8 @@ class Workspaces(unittest.TestCase):
             self.assertEqual(launcher['optional'], {'output.feedback': 1})
             for field in ('requires', 'optional'):
                 self.assertEqual(launcher[field], report['applications'][0][field])
-            self.assertFalse((output / 'detached/sensor.ts').exists())
+            self.assertFalse([path for path in (output / 'detached').rglob('*')
+                              if path.suffix.lower() in ('.ts', '.tsx', '.mts', '.cts')])
             self.assertFalse((output / 'detached/embedts.workspace.json').exists())
 
 

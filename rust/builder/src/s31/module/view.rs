@@ -44,7 +44,7 @@ async fn apply(host: &impl Host, request: &[u8]) -> Result<()> {
 }
 
 pub async fn mount<H: Host>(sdk: &Context<'_, H>, view: Array<Node>) -> Result<Mounted> {
-    let nodes = view.borrow_slice().to_vec();
+    let nodes = view.into_vec();
     let request = wire::encode_mount(nodes.iter().map(|node| WidgetSpec {
         button: node.click.is_some(),
         position: node.position,
@@ -65,7 +65,7 @@ pub async fn render<H: Host>(
     mounted: Mounted,
     view: Array<Node>,
 ) -> Result<()> {
-    let next = view.borrow_slice().to_vec();
+    let next = view.into_vec();
     let request =
         {
             let current = mounted.0.borrow();
@@ -97,6 +97,10 @@ pub async fn poll_actions<H: Host>(
     sdk: &Context<'_, H>,
     mounted: Mounted,
 ) -> Result<Array<String>> {
+    Ok(Array::from_vec(drain(sdk, &mounted).await?))
+}
+
+async fn drain<H: Host>(sdk: &Context<'_, H>, mounted: &Mounted) -> Result<Vec<String>> {
     let events = sdk.host.request_view(&[wire::POLL_ACTIONS]).await?;
     if events.len() > wire::EVENTS_MAX {
         return Err("view reply exceeds its event limit".into());
@@ -111,5 +115,23 @@ pub async fn poll_actions<H: Host>(
                 .ok_or_else(|| "invalid view action index".into())
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Array::from_vec(actions))
+    Ok(actions)
+}
+
+pub async fn run<H: Host>(
+    sdk: &Context<'_, H>,
+    view: impl Fn() -> Result<Array<Node>>,
+    on_action: impl Fn(String) -> Result<()>,
+) -> Result<()> {
+    let mounted = mount(sdk, view()?).await?;
+    loop {
+        let actions = drain(sdk, &mounted).await?;
+        if !actions.is_empty() {
+            for action in actions {
+                on_action(action)?;
+            }
+            render(sdk, mounted.clone(), view()?).await?;
+        }
+        sdk.sleep(20.0).await?;
+    }
 }

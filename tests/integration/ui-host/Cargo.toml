@@ -14,6 +14,8 @@ path = "system_demo.rs"
 embedts-builder = { path = "../../../rust/builder" }
 
 [dev-dependencies]
+embedts-builder = { path = "../../../rust/builder" }
+tempfile = "3"
 embedts-device = { path = "../../../rust/device" }
 dragonbox_ecma = "0.1.12"
 embedts-ui-rslvgl = { path = "../../../rust/ui-rslvgl" }

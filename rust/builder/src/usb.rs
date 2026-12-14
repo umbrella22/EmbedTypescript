@@ -50,6 +50,11 @@ fn collect_files(root: &Path, relative: &str, files: &mut Vec<UploadFile>) -> Re
         if metadata.is_dir() {
             collect_files(root, &wire, files)?;
         } else if metadata.is_file() && metadata.len() <= MAX_FILE {
+            if app::is_source(&path) {
+                return Err(format!(
+                    "{wire}: source or retired format in USB package; rebuild with embedts app"
+                ));
+            }
             file_command(&wire, metadata.len(), 0)?;
             files.push(UploadFile { name: wire, path });
         } else {

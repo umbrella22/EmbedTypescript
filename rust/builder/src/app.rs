@@ -53,6 +53,15 @@ fn is_app_output(path: &Path) -> bool {
         })
 }
 
+/// Apply the same exclusion to source trees and prebuilt USB payloads.
+pub(crate) fn is_source(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ["ts", "tsx", "mts", "cts", "etb", "lua", "s31app"]
+            .iter()
+            .any(|&suffix| ext.eq_ignore_ascii_case(suffix))
+    })
+}
+
 fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathBuf]) -> Result<()> {
     for item in std::fs::read_dir(source.join(relative)).map_err(|e| e.to_string())? {
         let item = item.map_err(|e| e.to_string())?;
@@ -86,11 +95,11 @@ fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathB
                 | "tsconfig.json"
                 | "embedts.workspace.json"
                 | "embedts-toolchain.json"
-        ) || item.path().extension().is_some_and(|ext| {
-            ["ts", "etb", "lua", NATIVE_APP_EXTENSION, "s31app"]
-                .iter()
-                .any(|&extension| ext == extension)
-        }) {
+        ) || is_source(&child)
+            || child
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(NATIVE_APP_EXTENSION))
+        {
             continue;
         }
         let target = destination.join(child);
@@ -149,13 +158,14 @@ pub fn build_app_for_target_with_install(
             .ok_or("launcher requires an entry")?,
     )
     .to_path_buf();
-    if entry.extension().is_none_or(|ext| ext != "ts")
+    if !crate::typescript(&entry)
+        || crate::declaration(&entry)
         || entry
             .components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
         || entry.as_os_str().is_empty()
     {
-        return Err("entry must name a relative .ts source".into());
+        return Err("entry must name a relative .ts or .tsx source".into());
     }
     let parent = output.parent().ok_or("output must name a directory")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

@@ -1,0 +1,136 @@
+use embedts_builder::{BuildOptions, check_with_options};
+use std::{fs, path::Path};
+
+fn check(files: &[(&str, &str)]) -> Result<String, String> {
+    let root = tempfile::tempdir().unwrap();
+    for (name, source) in files {
+        fs::write(root.path().join(name), source).unwrap();
+    }
+    check_with_options(
+        root.path().join(files[0].0),
+        &BuildOptions {
+            sdk: Some(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../typescript/packages/sdk"),
+            ),
+            ..Default::default()
+        },
+    )
+}
+fn tsx(body: &str) -> Result<String, String> {
+    check(&[(
+        "main.tsx",
+        &format!(
+            r#"import {{ open, rgb }} from "@dango/sdk/display";
+    export function main(): void {{ const s=open(); {body} }}"#
+        ),
+    )])
+}
+
+#[test]
+fn folds_literal_colors_at_all_surface_boundaries() {
+    let lowered = tsx(
+        r##"const ink=rgb("#abc"); s.begin("#aabbcc"); s.line(1,2,3,4,"rgb(170, 187, 204)");
+         s.text(1,2,"Title",{color:"#ABC"}); <canvas screen={s}>
+         <rect x={1} y={2} width={3} height={4} fill={true ? "#abc" : ink} />
+         </canvas>;"##,
+    )
+    .unwrap();
+    assert_eq!(lowered.matches("4289379276_f64").count(), 5);
+    for raw in ["#abc", "#ABC", "rgb(", "jsx-runtime"] {
+        assert!(!lowered.contains(raw));
+    }
+    for bad in [
+        r##"rgb("#ffaabbcc");"##,
+        r##"s.begin("#12xyz3");"##,
+        r#"s.rect(1,2,3,4,"rgb(256,2,3)");"#,
+        r##"const c = "#abc"; s.begin(c);"##,
+    ] {
+        let e = tsx(bad).unwrap_err();
+        assert!(e.contains("main.tsx:") && !e.contains("panicked"), "{e}");
+    }
+}
+
+#[test]
+fn layout_is_static_and_nested_and_expressions_keep_source_order() {
+    let src=tsx(r##"function order(x:number):number{return x;}
+        <canvas screen={s}>
+        <row x={1} y={2} width={24} height={16} padding={1} gap={1}>
+          <rect fill="#123" />
+          <column gap={2}><rect fill="#123" /><rect fill="#456" /></column>
+        </row>
+        <pad width={order(31)} y={order(32)} x={order(33)} height={order(34)} fill="#fff" text="go" />
+        </canvas>;"##).unwrap();
+    assert!(src.contains("p_width=11_f64"));
+    assert!(src.contains("p_height=6_f64"));
+    let mut last = 0;
+    for n in 31..=34 {
+        let term = format!("_order({n}.0_f64)");
+        assert_eq!(src.matches(&term).count(), 1);
+        let i = src.find(&term).unwrap();
+        assert!(i > last);
+        last = i;
+    }
+}
+
+#[test]
+fn fail_closed_on_invalid_layout_mixed_backends_and_unstable_keys() {
+    for (body, expected) in [
+        (
+            r#"const a=<view><row x={1} y={1} width={2} height={2} gap={3}><label key="a" text="1"/><label key="b" text="2"/></row></view>;"#,
+            "no space",
+        ),
+        (
+            r#"const a=<view><row x={1} y={1} width={9} height={2}><label key="a" text="1"/><label key="a" text="2"/></row></view>;"#,
+            "duplicate view key",
+        ),
+        (r#"const a=<canvas screen={s} />;"#, "standalone"),
+        (
+            r#"<canvas screen={s}><label key="x" text="X"/></canvas>;"#,
+            "backend",
+        ),
+        (
+            r#"const a=<view><label key="x" text="X"/></view>;"#,
+            "requires x",
+        ),
+        (
+            r#"const a=<view><label key="x" text="X" x={0} y={0} width={5} height={6} data-foo="typo"/></view>;"#,
+            "named TSX",
+        ),
+        (r#"const a=<view>ignored</view>;"#, "expected a TSX element"),
+        (
+            r#"const attrs={key:"x",text:"X"}; const a=<view><label {...attrs}/></view>;"#,
+            "spread",
+        ),
+    ] {
+        let e = tsx(body).unwrap_err();
+        assert!(e.contains(expected), "{body}: {e}");
+    }
+}
+
+#[test]
+fn declarations_never_become_entry_points() {
+    for file in ["entry.d.ts", "entry.d.tsx"] {
+        let e = check(&[(file, "export function main():void {}")]).unwrap_err();
+        assert!(e.contains("not a declaration"), "{e}");
+    }
+}
+
+#[test]
+fn inline_callbacks_must_have_a_stable_dispatch_site() {
+    for (handler, expected) in [
+        ("async () => {}", "synchronous"),
+        ("() => 42", "must return void"),
+        ("\"refresh\"", "synchronous"),
+    ] {
+        let source = format!(
+            r#"import {{runView}} from "@dango/sdk/view";
+            export async function main():Promise<void>{{
+                await runView(()=><view><button key="k" onClick={{{handler}}} text="Test" x={{0}} y={{0}} width={{20}} height={{10}}/></view>);
+            }}"#
+        );
+        let error = check(&[("main.tsx", &source)]).unwrap_err();
+        assert!(error.contains(expected), "{handler}: {error}");
+    }
+    let err=tsx(r#"const a=<view><button key="k" text="ok" onClick={()=>{}} x={1} y={1} width={4} height={5}/></view>;"#).unwrap_err();
+    assert!(err.contains("inline onClick requires runView"));
+}

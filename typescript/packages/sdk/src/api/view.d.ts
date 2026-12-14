@@ -1,3 +1,4 @@
+/// <reference path="./jsx.d.ts" />
 /** A pixel rectangle relative to the native screen. */
 export interface Bounds {
   x: number;
@@ -36,3 +37,8 @@ export function render<Action extends string>(
 
 /** Drain native click events in arrival order as application actions. */
 export function pollActions<Action extends string>(mounted: MountedView<Action>): Promise<Action[]>;
+
+/** Mount once. Handle actions in order, then diff one new view per non-empty batch. */
+export function runView(view: () => View<string>): Promise<void>;
+/** Named actions for views assembled from reusable function components. */
+export function runView(view: () => View<string>, onAction: (action: string) => void): Promise<void>;

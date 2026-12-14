@@ -5,7 +5,9 @@ use crate::{
     Result,
 };
 mod calls;
+mod color;
 mod device;
+mod jsx;
 mod modules;
 mod numeric;
 mod rust;
@@ -196,7 +198,7 @@ impl Lower<'_> {
         self.indent -= 1;
         self.line("}");
 
-        let mut source = String::from("// Generated from checked TypeScript. Edit the .ts source.\nuse super::sdk;\nuse alloc::string::String;\n");
+        let mut source = String::from("// Generated from checked TypeScript. Edit the TypeScript source.\nuse super::sdk;\nuse alloc::string::String;\n");
         for (index, record) in self.records.iter().enumerate() {
             use std::fmt::Write;
             writeln!(source, "#[derive(Clone)]\nstruct Record{index} {{").unwrap();
@@ -623,6 +625,7 @@ impl Lower<'_> {
             return Err(self.error(node, "any-valued expressions require a checked type"));
         }
         Ok(match node.kind() {
+            JsxElement | JsxSelfClosingElement => self.jsx_view(node)?,
             ParenthesizedExpression => format!(
                 "({})",
                 self.expression(node.as_parenthesized_expression().expression())?
@@ -903,7 +906,12 @@ impl Lower<'_> {
             }
             ExpressionStatement => {
                 let expr = node.as_expression_statement().expression();
-                let value = self.expression(expr)?;
+                let root = unparenthesized(expr);
+                let value = if matches!(root.kind(), JsxElement | JsxSelfClosingElement) {
+                    self.jsx_canvas(root)?
+                } else {
+                    self.expression(expr)?
+                };
                 self.line(format!("let _ = {value};"));
             }
             Block => {
@@ -1178,7 +1186,7 @@ impl SdkCapability {
     fn imports(self) -> &'static [&'static str] {
         match self {
             Self::Runtime => &["nowMs", "print", "sleep", "parseJsonNumber"],
-            Self::Surface => &["open", "rgb", "Screen", "TextOptions", "Info"],
+            Self::Surface => &["open", "rgb", "Color", "Screen", "TextOptions", "Info"],
             Self::Game => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
             Self::Numeric => &[
                 "f32",
@@ -1205,6 +1213,7 @@ impl SdkCapability {
                 "mount",
                 "render",
                 "pollActions",
+                "runView",
                 "Bounds",
                 "View",
                 "ViewNode",

@@ -1,6 +1,6 @@
 import { at } from "@dango/sdk/game";
 import { readText, writeText } from "@dango/sdk/storage";
-import { print, sleep } from "@dango/sdk/system";
+import { print } from "@dango/sdk/system";
 
 // Fixed-width rows: host time ms, acceleration mg, gyro deg/s, magnetic field
 // in tenths of µT and validity flags (1 accel, 2 gyro, 4 magnetic snapshot).
@@ -31,13 +31,17 @@ export async function load(): Promise<number[]> {
   return empty;
 }
 
-export async function exportCsv(data: number[]): Promise<void> {
-  print("motion.csv ms,ax,ay,az,gx,gy,gz,mx10,my10,mz10,valid");
-  for (let i = 0; i < data.length; i += width) {
+// Emit at most five rows between input polls. The caller keeps an immutable
+// snapshot, so replay and recording can continue while the USB stream drains.
+export function exportChunk(data: number[], offset: number): number {
+  if (offset === 0) print("motion.csv ms,ax,ay,az,gx,gy,gz,mx10,my10,mz10,valid");
+  const end = Math.min(data.length, offset + 5 * width);
+  for (let i = offset; i < end; i += width) {
     let line = `motion.csv ${at(data, i)}`;
     for (let j = 1; j < width; j++) line = `${line},${at(data, i + j)}`;
     print(line);
-    if (i % (width * 5) === 0) await sleep(2);
   }
+  if (end < data.length) return end;
   print("motion.csv end");
+  return -1;
 }

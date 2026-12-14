@@ -1,0 +1,546 @@
+//! Lower checked TSX directly. Layout exists only here; the target sees a flat
+//! native view, or ordered draw calls in a frame owned by the application.
+use super::{field_name, Ast, Kind, Lower, ModifierFlags, SdkCapability, ValueKind};
+use crate::Result;
+use std::collections::HashSet;
+
+struct Element {
+    node: Ast,
+    name: Ast,
+    props: Vec<(&'static str, Ast)>,
+    children: Vec<Ast>,
+}
+
+impl Element {
+    fn get(&self, name: &str) -> Option<Ast> {
+        self.props.iter().find(|p| p.0 == name).map(|p| p.1)
+    }
+    fn require(&self, lower: &Lower, name: &str) -> Result<Ast> {
+        self.get(name).ok_or_else(|| {
+            lower.error(self.node, format!("<{}> requires {name}", self.name.text()))
+        })
+    }
+    fn allow(&self, lower: &Lower, allowed: &[&str]) -> Result<()> {
+        for &(name, value) in &self.props {
+            if !allowed.contains(&name) {
+                return Err(lower.error(
+                    value,
+                    format!("unexpected {name} on <{}>", self.name.text()),
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn number(&self, lower: &Lower, name: &str, default: Option<i32>) -> Result<i32> {
+        if let (None, Some(v)) = (self.get(name), default) {
+            return Ok(v);
+        }
+        let n = self.require(lower, name)?;
+        if n.kind() == Kind::NumericLiteral {
+            if let Ok(value) = n.text().parse::<u16>() {
+                return Ok(value.into());
+            }
+        }
+        Err(lower.error(
+            n,
+            format!("layout {name} must be a nonnegative integer literal <= 65535"),
+        ))
+    }
+}
+
+const BOX: [&str; 4] = ["x", "y", "width", "height"];
+type Bounds = [i32; 4];
+
+enum Widget {
+    Node(String),
+    Component(String),
+}
+
+#[derive(Default)]
+struct Tree {
+    widgets: Vec<Widget>,
+    keys: HashSet<String>,
+    paint: Vec<String>,
+    taps: Vec<String>,
+    canvas: bool,
+    interactive: bool,
+    clicks: Option<Vec<String>>,
+}
+
+impl Lower<'_> {
+    fn element(&self, node: Ast) -> Result<Element> {
+        let (name, attrs, children) = match node.kind() {
+            Kind::JsxElement => {
+                let e = node.as_jsx_element();
+                let o = e.opening_element().as_jsx_opening_element();
+                (o.tag_name(), o.attributes(), e.children().nodes())
+            }
+            Kind::JsxSelfClosingElement => {
+                let e = node.as_jsx_self_closing_element();
+                (e.tag_name(), e.attributes(), &[][..])
+            }
+            _ => return Err(self.error(node, "expected a TSX element; use text={...} for content")),
+        };
+        if name.kind() != Kind::Identifier {
+            return Err(self.error(name, "expected a simple TSX tag"));
+        }
+        let mut props = Vec::new();
+        for &item in attrs.as_jsx_attributes().properties().nodes() {
+            if item.kind() != Kind::JsxAttribute {
+                return Err(self.error(item, "TSX spread attributes are unsupported"));
+            }
+            let a = item.as_jsx_attribute();
+            if a.name().kind() != Kind::Identifier || !field_name(a.name().text()) {
+                return Err(self.error(item, "expected a named TSX attribute"));
+            }
+            let key = a.name().text();
+            if props.iter().any(|&(k, _)| k == key) {
+                return Err(self.error(item, "duplicate TSX attribute"));
+            }
+            let value = a
+                .initializer()
+                .and_then(|v| match v.kind() {
+                    Kind::StringLiteral => Some(v),
+                    Kind::JsxExpression => v.as_jsx_expression().expression(),
+                    _ => None,
+                })
+                .ok_or_else(|| self.error(item, "TSX attributes require explicit values"))?;
+            props.push((key, value));
+        }
+        let children = children
+            .iter()
+            .copied()
+            .filter(|c| match c.kind() {
+                Kind::JsxText => !c.as_jsx_text().text().trim().is_empty(),
+                Kind::JsxExpression => c.as_jsx_expression().expression().is_some(),
+                _ => true,
+            })
+            .collect();
+        Ok(Element {
+            node,
+            name,
+            props,
+            children,
+        })
+    }
+
+    pub(super) fn jsx_view(&mut self, node: Ast) -> Result<String> {
+        self.view_body(node, &mut Tree::default())
+    }
+
+    // Inline events are compiled beside their render function, not stored in
+    // nodes. A direct expression body guarantees both have identical captures.
+    pub(super) fn inline_view(&mut self, view: Ast) -> Result<String> {
+        if view.kind() != Kind::ArrowFunction
+            || !view.parameters().is_empty()
+            || view.modifier_flags().intersects(ModifierFlags::Async)
+        {
+            return Err(self.error(view, "expected runView(() => <view>...</view>)"));
+        }
+        let node = super::unparenthesized(view.body().unwrap());
+        let mut tree = Tree {
+            clicks: Some(Vec::new()),
+            ..Default::default()
+        };
+        let render = self.view_body(node, &mut tree)?;
+        let handlers = tree.clicks.unwrap();
+        if handlers.is_empty() {
+            return Err(self.error(
+                node,
+                "inline runView needs an onClick callback; for components pass an action handler",
+            ));
+        }
+        Ok(format!("sdk::view::run(sdk, || Ok({render}), |action| match action.as_str() {{ {} _ => Err(String::from(\"unknown view action\")) }}).await?", handlers.join("")))
+    }
+
+    fn handler(&mut self, cb: Ast) -> Result<String> {
+        if cb.kind() != Kind::ArrowFunction
+            || !cb.parameters().is_empty()
+            || cb.modifier_flags().intersects(ModifierFlags::Async)
+        {
+            return Err(self.error(cb, "expected a synchronous () => void arrow handler"));
+        }
+        let result = self.function_result(cb);
+        if self.kind(result) != ValueKind::Void {
+            return Err(self.error(cb, "event handler must return void; use a block body"));
+        }
+        self.closure(cb, false, None)
+    }
+
+    fn view_body(&mut self, node: Ast, tree: &mut Tree) -> Result<String> {
+        let root = self.element(node)?;
+        if !self
+            .workspace
+            .sdk_capabilities
+            .contains_key(&SdkCapability::View)
+        {
+            return Err(self.error(node, "TSX views require the SDK view capability"));
+        }
+        if root.name.text().starts_with(char::is_uppercase) {
+            return self.component(&root);
+        }
+        if root.name.text() != "view" {
+            return Err(self.error(
+                node,
+                "expected <view> or a function component; <canvas> must be a standalone statement",
+            ));
+        }
+        root.allow(self, &[])?;
+        for &child in &root.children {
+            self.widget(child, None, tree)?;
+        }
+        if tree.widgets.is_empty() {
+            return Err(self.error(node, "empty view"));
+        }
+        // Preserve the single allocation for a static list; consume unique
+        // component output rather than cloning labels into the parent tree.
+        let mut out = format!(
+            "{{ let mut nodes=alloc::vec::Vec::with_capacity({}); ",
+            tree.widgets.len()
+        );
+        for child in tree.widgets.drain(..) {
+            match child {
+                Widget::Node(value) => out.push_str(&format!("nodes.push({value}); ")),
+                Widget::Component(value) => {
+                    out.push_str(&format!("nodes.extend(({value}).into_vec()); "))
+                }
+            }
+        }
+        Ok(out + "sdk::Array::from_vec(nodes) }")
+    }
+
+    // A function component is an ordinary checked function with a value-record
+    // parameter. Resolve its symbol (including imported aliases), never its spelling.
+    fn component(&mut self, root: &Element) -> Result<String> {
+        let symbol = self.symbol(root.name)?;
+        let &decl = self
+            .functions
+            .get(&symbol)
+            .ok_or_else(|| self.error(root.name, "expected a declared function component"))?;
+        if !root.children.is_empty() || decl.modifier_flags().intersects(ModifierFlags::Async) {
+            return Err(self.error(root.node, "components must be synchronous and self-closing"));
+        }
+        let result = self.function_result(decl);
+        if self.kind(result) != ValueKind::Array || {
+            let item = self.array_item(result, root.node)?;
+            self.kind(item) != ValueKind::ViewNode
+        } {
+            return Err(self.error(root.name, "component must return a native view"));
+        }
+        let props = match decl.parameters() {
+            [] if root.props.is_empty() => String::new(),
+            [param] => {
+                let ty = self.checker.get_type_at_location(param.name().unwrap());
+                if self.kind(ty) != ValueKind::Record {
+                    return Err(self.error(root.name, "component props must be a record"));
+                }
+                let id = self.record(ty, root.node)?;
+                let mut fields = Vec::new();
+                for &(name, expr) in &root.props {
+                    let target = self.field_type(ty, name, expr)?;
+                    let value = if expr.kind() == Kind::StringLiteral {
+                        format!("String::from({:?})", expr.text())
+                    } else {
+                        self.expression_as(expr, target)?
+                    };
+                    fields.push(format!("f_{name}: {value}"));
+                }
+                if fields.len() != self.records[id].fields.len() {
+                    return Err(self.error(root.name, "expected all component props"));
+                }
+                format!("Record{id} {{ {} }}", fields.join(","))
+            }
+            _ => return Err(self.error(root.node, "component requires zero or one props record")),
+        };
+        Ok(format!("{}({props})?", self.bindings[&symbol].name))
+    }
+
+    pub(super) fn jsx_canvas(&mut self, node: Ast) -> Result<String> {
+        let root = self.element(node)?;
+        if root.name.text() != "canvas" {
+            return Err(self.error(
+                node,
+                "use the result of a view; only <canvas> is a drawing statement",
+            ));
+        }
+        root.allow(self, &["screen", "touch", "hitTest"])?;
+        let mut tree = Tree {
+            canvas: true,
+            interactive: root.get("touch").is_some(),
+            ..Default::default()
+        };
+        if tree.interactive != root.get("hitTest").is_some() {
+            return Err(self.error(node, "touch and hitTest must be supplied together"));
+        }
+        let mut code = String::from("{ ");
+        for &(name, expr) in &root.props {
+            let value = match name {
+                "screen" if self.kind_at(expr) == ValueKind::Screen => {
+                    if let Some(local) = self.immutable_local(expr) {
+                        format!("&{local}")
+                    } else {
+                        format!("&({})", self.expression(expr)?)
+                    }
+                }
+                "touch" if self.kind_at(expr) == ValueKind::Record => self.expression(expr)?,
+                "hitTest" if self.kind_at(expr) == ValueKind::Bool => self.expression(expr)?,
+                _ => {
+                    return Err(
+                        self.error(expr, "expected SDK screen, touch record or hitTest flag")
+                    )
+                }
+            };
+            code.push_str(&format!("let jsx_{name}={value}; "));
+        }
+        for &child in &root.children {
+            self.widget(child, None, &mut tree)?;
+        }
+        if tree.paint.is_empty() {
+            return Err(self.error(node, "empty canvas"));
+        }
+        if tree.interactive {
+            if tree.taps.is_empty() {
+                return Err(self.error(node, "hitTest requires at least one pad with onTap"));
+            }
+            code.push_str(&format!(
+                "if jsx_hitTest {{ {} }} else {{ {} }}",
+                tree.taps.join(" else "),
+                tree.paint.join("\n")
+            ));
+        } else {
+            code.push_str(&tree.paint.join("\n"));
+        }
+        Ok(code + " }")
+    }
+
+    fn widget(&mut self, node: Ast, slot: Option<Bounds>, tree: &mut Tree) -> Result<()> {
+        let e = self.element(node)?;
+        let tag = e.name.text();
+        if !tree.canvas && slot.is_none() && tag.starts_with(char::is_uppercase) {
+            if tree.clicks.is_some() {
+                return Err(self.error(
+                    node,
+                    "for function components pass a named action handler to runView",
+                ));
+            }
+            tree.widgets.push(Widget::Component(self.component(&e)?));
+            return Ok(());
+        }
+        if slot.is_some() && BOX.iter().any(|k| e.get(k).is_some()) {
+            return Err(self.error(node, "layout children inherit their bounds"));
+        }
+        if matches!(tag, "grid" | "column" | "row") {
+            return self.layout(&e, slot, tree);
+        }
+        if !e.children.is_empty() {
+            return Err(self.error(node, "leaf widgets take text as an attribute, not children"));
+        }
+        let allowed: &[&str] = match (tree.canvas, tag) {
+            (false, "label") => &["key", "text"],
+            (false, "button") => &["key", "text", "onClick"],
+            (true, "rect") => &["fill", "radius"],
+            (true, "pad") => &[
+                "fill", "radius", "text", "fontSize", "color", "insetX", "insetY", "onTap",
+            ],
+            (true, "text") if slot.is_none() => &["text", "fontSize", "color"],
+            _ => {
+                return Err(self.error(
+                    node,
+                    format!("unsupported <{tag}> in this layout or backend"),
+                ))
+            }
+        };
+        let bounds = if tag == "text" { &BOX[..2] } else { &BOX[..] };
+        e.allow(self, &[allowed, bounds].concat())?;
+        if slot.is_none() {
+            for key in bounds {
+                e.require(self, key)?;
+            }
+        }
+        // Bind in source order, once, even for properties used by both pad primitives.
+        let mut out = String::from("{ ");
+        if let Some(rect) = slot {
+            for (name, v) in BOX.iter().zip(rect) {
+                out.push_str(&format!("let p_{name}={v}_f64; "));
+            }
+        }
+        for &(name, expr) in &e.props {
+            if matches!(name, "width" | "height")
+                && expr.kind() == Kind::NumericLiteral
+                && expr.text() == "0"
+            {
+                return Err(self.error(expr, "width and height must be positive"));
+            }
+            let value = match name {
+                "color" | "fill" => self.color(expr, false)?,
+                "onTap" => continue,
+                "onClick" if tree.clicks.is_some() => {
+                    let key = e.require(self, "key")?;
+                    if key.kind() != Kind::StringLiteral {
+                        return Err(self.error(key, "expected a literal view key"));
+                    }
+                    let handler = self.handler(expr)?;
+                    tree.clicks
+                        .as_mut()
+                        .unwrap()
+                        .push(format!("{:?} => ({handler})(),", key.text()));
+                    format!("String::from({:?})", key.text())
+                }
+                "onClick" if expr.kind() == Kind::ArrowFunction => {
+                    return Err(self.error(
+                        expr,
+                        "inline onClick requires runView(() => <view>...</view>)",
+                    ))
+                }
+                "key" | "onClick" => {
+                    if expr.kind() != Kind::StringLiteral || expr.text().is_empty() {
+                        return Err(
+                            self.error(expr, "keys and actions must be nonempty string literals")
+                        );
+                    }
+                    if name == "key" && !tree.keys.insert(expr.text().to_owned()) {
+                        return Err(self.error(expr, "duplicate view key"));
+                    }
+                    format!("String::from({:?})", expr.text())
+                }
+                "text" if expr.kind() == Kind::StringLiteral => {
+                    format!("String::from({:?})", expr.text())
+                }
+                _ => self.expression(expr)?,
+            };
+            out.push_str(&format!("let p_{name}={value}; "));
+        }
+        if !tree.canvas {
+            if tree.widgets.len() >= 16 {
+                return Err(self.error(node, "native views support at most 16 widgets"));
+            }
+            let click = if tag == "button" {
+                e.require(self, "onClick")?;
+                "Some(p_onClick)"
+            } else {
+                "None"
+            };
+            e.require(self, "key")?;
+            e.require(self, "text")?;
+            out.push_str(&format!(
+                "sdk::view::Node::new(p_key,p_text,[p_x,p_y,p_width,p_height],{click})? }}"
+            ));
+            tree.widgets.push(Widget::Node(out));
+            return Ok(());
+        }
+        if tag != "text" {
+            e.require(self, "fill")?;
+            if e.get("radius").is_some() {
+                out.push_str(
+                    "jsx_screen.fill_round_rect(p_x,p_y,p_width,p_height,p_radius,p_fill)?; ",
+                );
+            } else {
+                out.push_str("jsx_screen.fill_rect(p_x,p_y,p_width,p_height,p_fill)?; ");
+            }
+        }
+        if tag != "rect" {
+            e.require(self, "text")?;
+            let mut options = String::new();
+            if e.get("fontSize").is_some() {
+                options.push_str("size:p_fontSize,");
+            }
+            if e.get("color").is_some() {
+                options.push_str("color:p_color,");
+            }
+            let x = if e.get("insetX").is_some() {
+                "p_x+p_insetX"
+            } else {
+                "p_x"
+            };
+            let y = if e.get("insetY").is_some() {
+                "p_y+p_insetY"
+            } else {
+                "p_y"
+            };
+            out.push_str(&format!("jsx_screen.text({x},{y},p_text,sdk::TextOptions{{{options}..sdk::TextOptions::default()}})?; "));
+        }
+        tree.paint.push(out + "}");
+        if let Some(cb) = e.get("onTap") {
+            if !tree.interactive {
+                return Err(self.error(cb, "onTap requires touch and hitTest"));
+            }
+            let callback = self.handler(cb)?;
+            let [x, y, w, h] = match slot {
+                Some(rect) => rect,
+                None => self.fixed_bounds(&e)?,
+            };
+            let inside = |edge: &str| {
+                format!("jsx_touch.f_{edge}X >= {x}_f64 && jsx_touch.f_{edge}X < {}_f64 && jsx_touch.f_{edge}Y >= {y}_f64 && jsx_touch.f_{edge}Y < {}_f64",x+w,y+h)
+            };
+            tree.taps.push(format!(
+                "if {} && {} {{ ({callback})()?; }}",
+                inside("start"),
+                inside("end")
+            ));
+        }
+        Ok(())
+    }
+
+    fn fixed_bounds(&self, e: &Element) -> Result<Bounds> {
+        let mut b = [0; 4];
+        for (n, k) in b.iter_mut().zip(BOX) {
+            *n = e.number(self, k, None)?;
+        }
+        if b[2] == 0 || b[3] == 0 {
+            return Err(self.error(e.node, "layout requires positive dimensions"));
+        }
+        Ok(b)
+    }
+
+    fn layout(&mut self, e: &Element, slot: Option<Bounds>, tree: &mut Tree) -> Result<()> {
+        let tag = e.name.text();
+        let mut allowed = BOX.to_vec();
+        allowed.extend(["gap", "padding"]);
+        if tag == "grid" {
+            allowed.extend(["columns", "rowGap"]);
+        }
+        e.allow(self, &allowed)?;
+        let [x, y, w, h] = match slot {
+            Some(b) => b,
+            None => self.fixed_bounds(e)?,
+        };
+        let count = e.children.len() as i32;
+        let cols = match tag {
+            "row" => count,
+            "grid" => e.number(self, "columns", None)?,
+            _ => 1,
+        };
+        if count == 0 || count > 65535 || cols < 1 || cols > count {
+            return Err(self.error(
+                e.node,
+                "expected 1..65535 children and 1..childCount columns",
+            ));
+        }
+        let gap = e.number(self, "gap", Some(0))?;
+        let row_gap = e.number(self, "rowGap", Some(gap))?;
+        let padding = e.number(self, "padding", Some(0))?;
+        let rows = (count + cols - 1) / cols;
+        let axis = |len: i32, n: i32, gap: i32| -> Result<(i32, i32)> {
+            let space = i64::from(len - 2 * padding) - i64::from(n - 1) * i64::from(gap);
+            if space < i64::from(n) {
+                return Err(self.error(e.node, "padding and gaps leave no space for layout"));
+            }
+            Ok((space as i32 / n, space as i32 % n))
+        };
+        let (cw, rx) = axis(w, cols, gap)?;
+        let (ch, ry) = axis(h, rows, row_gap)?;
+        for (index, &child) in e.children.iter().enumerate() {
+            let c = index as i32 % cols;
+            let r = index as i32 / cols;
+            // Assign leftover pixels to the first rows/columns. No rounding drift.
+            let rect = [
+                x + padding + c * (cw + gap) + c.min(rx),
+                y + padding + r * (ch + row_gap) + r.min(ry),
+                cw + i32::from(c < rx),
+                ch + i32::from(r < ry),
+            ];
+            self.widget(child, Some(rect), tree)?;
+        }
+        Ok(())
+    }
+}

@@ -1,17 +1,16 @@
 import { open, rgb, Screen } from "@dango/sdk/display";
 import { at, boolArg, setAt } from "@dango/sdk/game";
 import { nowMs, print } from "@dango/sdk/system";
-import { readMotion, readTouch, supports, feedback, Motion } from "@dango/sdk/device";
-import { button, hit, trace } from "./canvas";
-import { save, load, exportCsv, width, rows } from "./recording";
+import { readMotion, readTouch, supports, feedback, Motion, Touch } from "@dango/sdk/device";
+import { save, load, exportChunk, width, rows } from "./recording";
 
-const bg = rgb(0x07121d);
-const panel = rgb(0x0e2230);
-const grid = rgb(0x214153);
-const cyan = rgb(0x65d7fa);
-const mint = rgb(0x7ce8c0);
-const amber = rgb(0xffbf71);
-const white = rgb(0xeaf3fa);
+const bg = rgb("#07121d");
+const panel = rgb("#0e2230");
+const grid = rgb("#214153");
+const cyan = rgb("#65d7fa");
+const mint = rgb("#7ce8c0");
+const amber = rgb("#ffbf71");
+const white = rgb("#eaf3fa");
 const period = 40;
 
 function percentile(hist: number[], total: number, p: number): number {
@@ -37,19 +36,36 @@ function pushSample(data: number[], pos: number, m: Motion): void {
   setAt(data, pos + 10, (m.accelValid ? 1 : 0) + (m.gyroValid ? 2 : 0) + (m.magValid ? 4 : 0));
 }
 
-function controls(s: Screen, page: number, gain: number, held: boolean, recording: boolean, playing: boolean, note: string): void {
-  s.fillRect(70, 60, 340, 46, bg);
-  s.text(83, 72, "MOTION LAB", { fontSize: 18, color: white });
-  const unit = page === 0 ? "ACC  mg" : page === 1 ? "GYRO  dps" : "MAG  uT";
-  s.text(275, 72, unit, { fontSize: 18, color: mint });
-  button(s, 0, held ? "Live" : "Hold", held);
-  button(s, 1, recording ? "Cancel" : "Rec", recording);
-  button(s, 2, playing ? "Stop" : "Replay", playing);
-  button(s, 3, "Source", false);
-  button(s, 4, `Gain ${gain}`, gain > 1);
-  button(s, 5, "Export", false);
-  s.fillRect(85, 420, 310, 24, bg);
-  s.text(113, 422, note, { fontSize: 12, color: cyan });
+const ink = rgb("#dceef5");
+const muted = rgb("#1a3342");
+
+// The same six slots draw the pads and handle a fresh release. A hit-only
+// pass never paints or formats labels, and both ends must be in the same pad.
+function controls(s: Screen, touch: Touch, hitTest: boolean, page: number, gain: number,
+                  held: boolean, recording: boolean, playing: boolean, note: string): number {
+  let action = -1;
+  <canvas screen={s} touch={touch} hitTest={hitTest}>
+    <rect x={70} y={60} width={340} height={46} fill={bg} />
+    <text x={83} y={72} text="MOTION LAB" fontSize={18} color={white} />
+    <text x={275} y={72} text={page === 0 ? "ACC  mg" : page === 1 ? "GYRO  dps" : "MAG  uT"} fontSize={18} color={mint} />
+    <grid x={72} y={316} width={330} height={96} columns={3} gap={6} rowGap={4}>
+      <pad text={held ? "Live" : "Hold"} onTap={() => { action = 0; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={held ? mint : muted} color={held ? muted : ink} />
+      <pad text={recording ? "Cancel" : "Rec"} onTap={() => { action = 1; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={recording ? mint : muted} color={recording ? muted : ink} />
+      <pad text={playing ? "Stop" : "Replay"} onTap={() => { action = 2; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={playing ? mint : muted} color={playing ? muted : ink} />
+      <pad text="Source" onTap={() => { action = 3; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={muted} color={ink} />
+      <pad text={`Gain ${gain}`} onTap={() => { action = 4; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={gain > 1 ? mint : muted} color={gain > 1 ? muted : ink} />
+      <pad text="Export" onTap={() => { action = 5; }} radius={9} insetX={16} insetY={13}
+        fontSize={18} fill={muted} color={ink} />
+    </grid>
+    <rect x={85} y={420} width={310} height={24} fill={bg} />
+    <text x={113} y={422} text={note} fontSize={12} color={cyan} />
+  </canvas>;
+  return action;
 }
 
 export async function main(): Promise<void> {
@@ -63,6 +79,8 @@ export async function main(): Promise<void> {
   const hist: number[] = Array.from({ length: 501 }, (_, i) => 0);
   const clip: number[] = Array.from({ length: rows * width }, (_, i) => 0);
   let saved: number[] = [];
+  let exporting: number[] = [];
+  let offset = -1;
   let cursor = 0, page = 0, gain = 1, record = -1, play = -1;
   let held = false, dirty = true, note = "LIVE   /   3 AXES";
   let frames = 0, missed = 0, samples = 0, worst = 0, last = 0;
@@ -87,8 +105,7 @@ export async function main(): Promise<void> {
       let action = -1;
       if (releases !== m.releases) {
         releases = m.releases;
-        const key = hit(m.endX, m.endY);
-        if (key === hit(m.startX, m.startY)) action = key;
+        action = controls(screen, m, true, page, gain, held, record >= 0, play >= 0, note);
         print(`motion.tap action=${action} edge=${m.edgeMs} now=${nowMs()}`);
         if (action >= 0 && haptic) {
           try { await feedback(); } catch { print("motion.feedback unavailable"); }
@@ -108,20 +125,21 @@ export async function main(): Promise<void> {
           record = record >= 0 ? -1 : 0;
           note = record >= 0 ? "RECORDING   /   100 SAMPLES" : "CANCELLED";
         }
-        if ((action === 2 || action === 5) && record < 0) {
+        if ((action === 2 || (action === 5 && offset < 0)) && record < 0) {
           if (play >= 0 && action === 2) {
             play = -1;
             note = "LIVE";
           } else {
-            saved = await load();
+            if (saved.length === 0) saved = await load();
             if (saved.length === 0) note = "NO RECORDING";
             else if (action === 2) {
               play = 0;
               held = false;
               note = "REPLAY   /   100 SAMPLES";
             } else {
-              await exportCsv(saved);
-              note = "EXPORTED   /   USB CSV";
+              exporting = saved;
+              offset = 0;
+              note = "EXPORTING   /   USB CSV";
             }
           }
         }
@@ -138,6 +156,8 @@ export async function main(): Promise<void> {
         pushSample(clip, record * width, m);
         record++;
         if (record === rows) {
+          // Invalidate only on a write, not on a cancelled recording.
+          saved = [];
           const ok = await save(clip);
           print(`motion.saved verified=${ok} rows=${rows}`);
           note = ok ? "SAVED   /   100 SAMPLES" : "STORAGE ERROR";
@@ -169,17 +189,27 @@ export async function main(): Promise<void> {
           }
         }
       }
+      if (offset >= 0) {
+        offset = exportChunk(exporting, offset);
+        if (offset < 0) {
+          exporting = [];
+          if (note === "EXPORTING   /   USB CSV") {
+            note = "EXPORTED   /   USB CSV";
+            dirty = true;
+          }
+        }
+      }
       if (nowMs() >= deadline) {
         if (!held || dirty) {
           screen.begin();
           if (frames === 0) screen.fillRect(0, 0, 480, 480, bg);
-          if (dirty) controls(screen, page, gain, held, record >= 0, play >= 0, note);
+          if (dirty) controls(screen, m, false, page, gain, held, record >= 0, play >= 0, note);
           screen.fillRect(72, 106, 336, 200, panel);
           for (let i = 0; i < 5; i++) screen.line(82, 133 + 34 * i, 397, 133 + 34 * i, grid);
           const k = gain * (page === 0 ? 0.06 : page === 1 ? 0.8 : 0.12);
-          trace(screen, xs, cursor, k, cyan);
-          trace(screen, ys, cursor, k, mint);
-          trace(screen, zs, cursor, k, amber);
+          screen.waveform(82, 201, 5, 68, xs, cursor, k, cyan);
+          screen.waveform(82, 201, 5, 68, ys, cursor, k, mint);
+          screen.waveform(82, 201, 5, 68, zs, cursor, k, amber);
           const end = (cursor + 63) % 64;
           screen.text(84, 110, `X ${Math.floor(at(xs, end))}`, { fontSize: 12, color: cyan });
           screen.text(188, 110, `Y ${Math.floor(at(ys, end))}`, { fontSize: 12, color: mint });

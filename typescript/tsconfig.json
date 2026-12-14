@@ -4,7 +4,7 @@
     "noEmit": true,
     "paths": {
       "@dango-apps/2048": [
-        "./examples/games/2048/scripts/main.ts"
+        "./examples/games/2048/scripts/main.tsx"
       ],
       "@dango-apps/dino": [
         "./examples/games/dino/scripts/main.ts"
@@ -16,7 +16,7 @@
         "./examples/games/snake/scripts/main.ts"
       ],
       "@dango-apps/photo": [
-        "./examples/tools/photo/scripts/main.ts"
+        "./examples/tools/photo/scripts/main.tsx"
       ],
       "@dango/sdk/system": [
         "./packages/sdk/src/api/system.d.ts"
@@ -50,6 +50,7 @@
   "include": [
     "packages/sdk/src/**/*.ts",
     "examples/**/*.ts",
+    "examples/**/*.tsx",
     "../tests/integration/benchmarks/particle-display/**/*.ts"
   ]
 }

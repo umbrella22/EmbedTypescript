@@ -208,6 +208,62 @@ impl<H: Host> Screen<'_, H> {
     pub fn line(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: f64) -> Result<()> {
         self.draw(2, [x0, y0, x1, y1, 0.0, 0.0], color)
     }
+    #[allow(clippy::too_many_arguments)]
+    pub fn waveform(
+        &self,
+        x: f64,
+        center: f64,
+        step: f64,
+        limit: f64,
+        samples: Array<f64>,
+        cursor: f64,
+        scale: f64,
+        color: f64,
+    ) -> Result<()> {
+        use super::abi::WAVE_POINTS;
+        self.live()?;
+        let x = i32_value(x)?;
+        let step = i32_value(step)?;
+        let center = i32_value(center)?;
+        let limit = i32_value(limit)?;
+        let color = u32_value(color)?;
+        let cursor = u32_value(cursor)? as usize;
+        let samples = samples.borrow_slice();
+        let n = samples.len();
+        if !(2..=4096).contains(&n)
+            || cursor >= n
+            || !scale.is_finite()
+            || limit < 0
+            || i16::try_from(step).is_err()
+            || i16::try_from(x).is_err()
+            || i16::try_from(x + (n as i32 - 1) * step).is_err()
+            || i16::try_from(i64::from(center) - i64::from(limit)).is_err()
+            || i16::try_from(i64::from(center) + i64::from(limit)).is_err()
+            || samples.iter().any(|v| !v.is_finite())
+        {
+            return Err("invalid waveform geometry or samples".into());
+        }
+        let mut ys = [0i16; WAVE_POINTS];
+        let mut len = 0;
+        let mut start = x;
+        for &sample in samples[cursor..].iter().chain(&samples[..cursor]) {
+            let scaled = (sample * scale).clamp(-f64::from(limit), f64::from(limit));
+            ys[len] = (center - floor(scaled) as i32) as i16;
+            len += 1;
+            if len == WAVE_POINTS {
+                self.host
+                    .draw(Draw::waveform(start as i16, step as i16, &ys, color).unwrap())?;
+                start += step * (WAVE_POINTS as i32 - 1);
+                ys[0] = ys[len - 1];
+                len = 1;
+            }
+        }
+        if len > 1 {
+            self.host
+                .draw(Draw::waveform(start as i16, step as i16, &ys[..len], color).unwrap())?;
+        }
+        Ok(())
+    }
     pub fn fill_circle(&self, x: f64, y: f64, r: f64, color: f64) -> Result<()> {
         self.draw(3, [x, y, r, 0.0, 0.0, 0.0], color)
     }
@@ -363,6 +419,14 @@ impl<T: Clone> Array<T> {
     }
     pub(crate) fn from_vec(values: Vec<T>) -> Self {
         Self(Rc::new(RefCell::new(values)))
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<T> {
+        // Fresh JSX trees are unique. Snapshot only when TS still holds an alias.
+        match Rc::try_unwrap(self.0) {
+            Ok(values) => values.into_inner(),
+            Err(shared) => shared.borrow().clone(),
+        }
     }
 
     pub(crate) fn borrow_slice(&self) -> Ref<'_, [T]> {

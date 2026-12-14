@@ -18,6 +18,12 @@ S31 ABI 4 使用 32 位小端 RISC-V ILP32F。[`rust/device/src/abi.rs`](../rust
 - 宿主在请求回调返回前复制输入。应用在 `POLL` 调用 `reply_service` 读取状态码和借用的字节区间，并在下次服务请求或 `STOP` 前读完。非零状态码的字节为 UTF-8 错误文本。
 - 原生代码与固件权限相同。应用来源与固件采用同等信任。
 
+## display.waveform v1
+
+服务复用 ABI 4 的 `surface.draw`，无需扩大调用表。`operation = 0x100 + n`，`2 ≤ n ≤ 10`。`coordinates[0]` 的低、高 16 位依次为起点 x 和等间距 step，随后五个字按低位在前的顺序各携带两个 y；所有分量均为有符号 16 位数。相邻批共享一个端点。宿主使用 `Draw::waveform_lines()` 还原同色线段，走原有裁剪和损坏区逻辑。没有跨边界指针。
+
+`screen.waveform(x, center, step, limit, samples, cursor, scale, color)` 从 `cursor` 开始环读 2..4096 个有限数值，纵坐标为 `center - floor(clamp(sample * scale, -limit, limit))`，不修改数组。未声明可选降级的应用由打包器自动要求 `display.waveform: 1`。要兼容不提供该服务的宿主，必须显式声明为 `optional` 并自行用 `supports` 分支。
+
 ## 声明式 View
 
 View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并成每个控件一条更新，将点击索引映射为类型化 action。协议定义在 `rust/ui-rslvgl/src/wire.rs`。

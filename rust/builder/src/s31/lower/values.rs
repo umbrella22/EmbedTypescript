@@ -34,7 +34,7 @@ impl Lower<'_> {
         }
     }
 
-    fn field_type(&mut self, ty: P<Type>, name: &str, node: Ast) -> Result<P<Type>> {
+    pub(super) fn field_type(&mut self, ty: P<Type>, name: &str, node: Ast) -> Result<P<Type>> {
         self.checker
             .get_type_of_property_of_type_exported(ty, name)
             .ok_or_else(|| self.error(node, format!("cannot resolve field {name}")))

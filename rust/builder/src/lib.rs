@@ -39,14 +39,26 @@ pub fn toolchain_identity() -> serde_json::Value {
     })
 }
 
+fn typescript(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("ts" | "tsx")
+    )
+}
+
+fn declaration(path: &Path) -> bool {
+    path.file_stem()
+        .is_some_and(|s| s.to_string_lossy().ends_with(".d"))
+}
+
 fn with_workspace<T: Send + 'static>(
     input: &Path,
     options: &BuildOptions,
     compile: impl FnOnce(&workspace::Workspace, &Path, &Path) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let input = input.canonicalize().map_err(|e| e.to_string())?;
-    if input.extension().is_none_or(|ext| ext != "ts") {
-        return Err("input must be a .ts source file".into());
+    if !typescript(&input) || declaration(&input) {
+        return Err("input must be a .ts or .tsx source file (not a declaration)".into());
     }
     let options = options.clone();
     // Match the upstream tsrs CLI's stack allowance for recursive type checking.

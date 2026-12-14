@@ -24,7 +24,7 @@ embedts push dist/APP_ID --port PORT --run
 
 ### 源码和 SDK
 
-入口导出零参数 `main()`，返回 `void`、`number` 或对应的 `Promise`。可用具名相对导入拆分 `.ts` 文件（包括 `as` 别名）。依赖按顺序初始化一次，显式 `import type` 擦除。运行时循环、默认导出、星号导入和越过应用根目录的相对路径不支持。边界为入口上方最近 `launcher.json` 所在目录，找不到时为入口目录。函数须在使用前定义。系统、framebuffer、游戏辅助及 JSON 请求支持范围见 [SDK](../../typescript/packages/sdk/README.md) 和[源码示例](../../typescript/examples/README.md)。`check` 会定位未支持的导入与表达式。
+入口导出零参数 `main()`，返回 `void`、`number` 或对应的 `Promise`。可用具名相对导入拆分 `.ts` 与 [`.tsx`](../../docs/tsx.md) 文件（包括 `as` 别名）。依赖按顺序初始化一次，显式 `import type` 擦除。运行时循环、默认导出、星号导入和越过应用根目录的相对路径不支持。边界为入口上方最近 `launcher.json` 所在目录，找不到时为入口目录。函数须在使用前定义。系统、framebuffer、游戏辅助及 JSON 请求支持范围见 [SDK](../../typescript/packages/sdk/README.md) 和[源码示例](../../typescript/examples/README.md)。`check` 会定位未支持的导入与表达式。
 
 `embedts.workspace.json` 的 `sdk` 相对于配置文件解析。`--sdk SDK_DIR` 相对于当前目录解析并覆盖配置。SDK 包声明的 `embedts.s31.abi` 必须匹配构建器。编译器按所选包的 `name`、`exports` 和 `embedts.s31.capabilities` 识别原生接口。应用报告记录 `.etapp` 摘要、工具链身份和 SDK 清单。
 

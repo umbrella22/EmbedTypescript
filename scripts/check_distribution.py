@@ -48,7 +48,7 @@ def main():
         launcher = project / 'node_modules/@embedts/builder/bin/embedts.mjs'
         run([node, toolchain, 'install', manifests[0]], project, env)
         (project / 'embedts.workspace.json').write_text('{"sdk":"node_modules/@dango/sdk"}')
-        (project / 'launcher.json').write_text('{"id":"distribution-check","entry":"main.ts"}')
+        (project / 'launcher.json').write_text('{"id":"distribution-check","entry":"main.tsx"}')
         (project / 'touch.ts').write_text('''
             import {readTouch} from "@dango/sdk/device";
             export async function taps():Promise<number> {
@@ -56,18 +56,25 @@ def main():
                 return touch.releases;
             }
         ''')
-        (project / 'main.ts').write_text('''
+        (project / 'Panel.tsx').write_text('''
+            export function Panel(p: { title: string }) {
+                return <view><label key="title" text={p.title} x={0} y={1} width={60} height={20}/></view>;
+            }
+        ''')
+        (project / 'main.tsx').write_text('''
             import {nowMs} from "@dango/sdk/system";
             import {Random} from "@dango/sdk/game";
+            import {Panel} from "./Panel";
             import {taps} from "./touch";
             export async function main():Promise<number> {
-                return nowMs() + new Random(1).int(0, 42) + await taps();
+                const ui = <Panel title="Hello" />;
+                return ui.length + nowMs() + new Random(1).int(0, 42) + await taps();
             }
         ''')
         native = run([node, toolchain, 'path'], project, env).strip()
         empty_path = {**env, 'PATH': ''}
-        run([node, launcher, 'check', 'main.ts'], project, empty_path)
-        run([native, 'check', 'main.ts'], project, empty_path)
+        run([node, launcher, 'check', 'main.tsx'], project, empty_path)
+        run([native, 'check', 'main.tsx'], project, empty_path)
         rust_bin = root / 'rust-bin'
         rust_bin.mkdir()
         for tool in ('cargo', 'rustc', 'rustup'):
@@ -95,7 +102,7 @@ def main():
         assert 0 <= text_start <= entry < text_end <= initialized <= memory
         assert len(data) == 36 + initialized + relocations * 4
         assert report['applications'][0]['sha256'] == hashlib.sha256(data).hexdigest()
-        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.ts', 'touch.ts'):
+        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.tsx', 'Panel.tsx', 'touch.ts'):
             assert not (native_output / 'distribution-check' / excluded).exists(), excluded
         receipt = {'status': 'passed', 'toolchain': identity, 'sdk': report['sdk'],
                    'platform': json.loads(manifests[0].read_text())['platform'],

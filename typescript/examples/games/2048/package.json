@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./scripts/main.ts"
+    ".": "./scripts/main.tsx"
   },
   "dependencies": {
     "@dango/sdk": "workspace:*"
@@ -13,7 +13,7 @@
     "@embedts/builder": "workspace:*"
   },
   "scripts": {
-    "check": "embedts check scripts/main.ts",
+    "check": "embedts check scripts/main.tsx",
     "build": "node ../../build.mjs"
   }
 }

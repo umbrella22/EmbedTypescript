@@ -120,7 +120,7 @@ fn program_in_region<T>(
         &config,
         serde_json::to_vec(&json!({
             "extends": workspace.root.join("tsconfig.base.json"),
-            "compilerOptions": {"noEmit": true, "paths": paths},
+            "compilerOptions": {"noEmit": true, "jsx": "preserve", "paths": paths},
             "files": files
         }))
         .map_err(|e| e.to_string())?,

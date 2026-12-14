@@ -173,10 +173,7 @@ fn exports(
                 )
                 .canonicalize()
                 .map_err(|e| format!("{name}/{subpath}: {e}"))?;
-            if !file.starts_with(directory)
-                || file.extension().is_none_or(|ext| ext != "ts")
-                || !file.is_file()
-            {
+            if !file.starts_with(directory) || !crate::typescript(&file) || !file.is_file() {
                 return Err(format!(
                     "invalid TypeScript source export: {name}/{subpath}"
                 ));
@@ -228,7 +225,7 @@ fn sdk_source_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
             sdk_source_files(&entry.path(), files)?;
-        } else if entry.path().extension().is_some_and(|ext| ext == "ts") {
+        } else if crate::typescript(&entry.path()) {
             files.push(entry.path().canonicalize().map_err(|e| e.to_string())?);
         }
     }
@@ -321,7 +318,7 @@ impl Workspace {
                         .and_then(|path| export_specifier(name, path))
                         .and_then(|specifier| modules.get_key_value(&specifier))
                         .ok_or("SDK library must name a package export")?;
-                    if file.to_string_lossy().ends_with(".d.ts")
+                    if crate::declaration(file)
                         || capabilities.values().any(|s| s == specifier)
                         || sdk_libraries
                             .insert(specifier.clone(), directory.clone())

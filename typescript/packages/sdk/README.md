@@ -7,18 +7,20 @@
 | 入口 | 支持的原生接口 |
 | --- | --- |
 | `@dango/sdk/system` | `nowMs`、`print`、`sleep`、`parseJsonNumber` |
-| `@dango/sdk/display` | `open`、`rgb`、RGB565 framebuffer 绘制、内置字体、`present` 与 `close` |
+| `@dango/sdk/display` | `open`、`rgb`、RGB565 framebuffer 绘制、内置字体、批量 `Screen.waveform`、`present` 与 `close` |
 | `@dango/sdk/game` | 参数、数组读取 `at`、更新已有元素 `setAt` 和随机数帮助函数 |
 | `@dango/sdk/storage` | `exists`、`readText`、`writeText` |
-| `@dango/sdk/view` | `label`、`button`、`mount`、`render` 与 `pollActions` |
+| `@dango/sdk/view` | `runView`、`label`、`button`、`mount`、`render` 与 `pollActions` |
 | `@dango/sdk/numeric` | `f32`、`u32`、`f32Buffer` 和预留容量的 `numberArray` |
 | `@dango/sdk/device` | 服务版本查询、二进制 `readTouch` / `readMotion` / `readBattery`、逻辑按键、反馈、音调、启动参数及受限相册操作 |
 | `@dango/sdk/canvas` | `cell` 网格、`contains` / `tapped` 命中、`meter` 与 `waveform`，使用已有 `Screen` |
 | `@dango/sdk/native` | `emit`、JSON `request` / `requestVoid`、时钟与延时 |
 
+`.tsx` 入口支持原生 `<view>`、组件、编译期行列/网格布局和画布绘图语句；`runView` 会在一批动作后刷新变化的控件。`Screen` 的颜色可写 `"#abc"`、`"#abcdef"` 或 `"rgb(12, 34, 56)"`，可复用的色板使用 `const ink = rgb("#abc")`。详见 [TSX 指南](../../../docs/tsx.md)。
+
 `@dango/sdk/view` 根据状态生成带键的控件，`pollActions` 返回按钮绑定的字符串 action。应用处理 action 后用同一组控件键和事件绑定调用 `render`，在原生控件上更新文字与位置。宿主停止应用时清理其控件。完整用法见 [System Demo](../../examples/system-demo)。
 
-`canvas` 是纯 TS 组件库，不额外打开屏幕。调用者管理 `begin()` / `present()`，绘制波形前自行清除背景。`waveform` 接受按时间排序的数组；环形数组与触摸控件的专用实现见 [Motion Lab](../../../docs/motion-lab.md)。
+`canvas` 是纯 TS 组件库，不额外打开屏幕。调用者管理 `begin()` / `present()`，绘制波形前自行清除背景。`waveform` 接受按时间排序的数组；等间隔环形数组可用 `Screen.waveform`（`display.waveform` v1）批量绘制，示例见 [Motion Lab](../../../docs/motion-lab.md)。
 
 文本存储使用异步 JSON，原生 LVGL 和设备读写使用二进制请求。直接使用 `@dango/sdk/native` 请求时，结果应解码到显式类型。布局和生命周期契约见[宿主 ABI](../../../docs/host-abi.md)。像素绘制见 [Snake](../../examples/games/snake) 和 [Particle Radar](../../../tests/integration/benchmarks/particle-display)。
 

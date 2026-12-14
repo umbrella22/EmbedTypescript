@@ -1,6 +1,6 @@
 # Motion Lab：S31 三轴分析仪
 
-[入口](../typescript/examples/motion-lab/scripts/main.ts)使用 EmbedTS 0.5.0 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
+[入口](../typescript/examples/motion-lab/scripts/main.tsx)使用 EmbedTS 0.5.0 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion`、`display.waveform` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
 
 在仓库根目录构建和上传；输出目录必须不存在。不要让另一个串口监视器占用同一设备。
 
@@ -13,7 +13,7 @@ $cli push artifacts/motion/ts-motion-lab --port PORT --run --follow
 
 ## 屏幕与数据
 
-屏幕为 480 × 480。三条曲线分别显示最近 64 个样本的 X、Y、Z，绘图区之外的数值按上下界截断。首帧全屏，此后主要更新 336 × 200 的绘图区。俯仰和横滚由加速度向量估算，移动中会受线性加速度影响。磁力计是最近一次有效性快照，不是和 IMU 同步采样，也没有做航向校准。
+屏幕为 480 × 480。[TSX 网格](tsx.md) 共用控件绘制和点击区域。`screen.waveform` 每批最多处理 9 段，三轴每次重绘需要 21 次绘图回调，原逐线实现需要 189 次（不计背景、网格与文字）。三条曲线分别显示最近 64 个样本的 X、Y、Z，绘图区之外的数值按上下界截断。首帧全屏，此后主要更新 336 × 200 的绘图区。俯仰和横滚由加速度向量估算，移动中会受线性加速度影响。磁力计是最近一次有效性快照，不是和 IMU 同步采样，也没有做航向校准。
 
 | 操作 | 行为 |
 | --- | --- |
@@ -22,9 +22,9 @@ $cli push artifacts/motion/ts-motion-lab --port PORT --run --follow
 | Replay / Stop | 在每个新 IMU 样本到来时回放一行，最后自动回到实时曲线。不是按原始时间戳精确重放。 |
 | Source | 在加速度（mg）、角速度（°/s）、磁场（µT）之间切换；切源时清空曲线，不混用单位。 |
 | Gain | 显示增益 1、2、4 倍轮换，不改变记录值。 |
-| Export | 经 USB 控制台发送保存的 100 行 `motion.csv`。没有文件或读取失败时提示 `NO RECORDING`。 |
+| Export | 经 USB 控制台发送上次录制的 100 行 `motion.csv`，每轮最多五行。导出中再次点击不会重复启动。没有文件或读取失败时提示 `NO RECORDING`。 |
 
-记录位于 `/data/appdata/ts-motion-lab/motion-v1.json`。每行 11 个数，包在一个平铺的数值数组中：`ms,ax,ay,az,gx,gy,gz,mx10,my10,mz10,valid`。`ms` 为固件样本时间，磁场为 `floor(µT × 10)`。`valid` 的位 0、1、2 分别表示加速度、陀螺仪、磁场有效。绘图中的数值不能替代有效位。按下和抬起必须位于同一按钮；多个触点不是独立事件流。触觉反馈可选。
+同一次运行中，回放和导出共享已读取的录制数据，下一次写入时缓存失效。正在导出的快照不受后续录制影响。记录位于 `/data/appdata/ts-motion-lab/motion-v1.json`。每行 11 个数，包在一个平铺的数值数组中：`ms,ax,ay,az,gx,gy,gz,mx10,my10,mz10,valid`。`ms` 为固件样本时间，磁场为 `floor(µT × 10)`。`valid` 的位 0、1、2 分别表示加速度、陀螺仪、磁场有效。绘图中的数值不能替代有效位。按下和抬起必须位于同一按钮；多个触点不是独立事件流。触觉反馈可选。
 
 ## 重现实机测量
 

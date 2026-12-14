@@ -12,9 +12,25 @@ mod sdk;
 mod motion;
 mod semantics;
 
-#[allow(unused_parens, unused_variables, unused_imports, while_true)]
+#[allow(
+    unused_parens,
+    unused_variables,
+    unused_imports,
+    non_snake_case,
+    while_true
+)]
 mod app {
     include!(concat!(env!("OUT_DIR"), "/system_demo.rs"));
+}
+
+#[allow(unused_parens, unused_variables, unused_imports, non_snake_case)]
+mod reactive {
+    include!(concat!(env!("OUT_DIR"), "/reactive.rs"));
+}
+
+#[allow(unused_parens, unused_variables, unused_imports, non_snake_case)]
+mod inline {
+    include!(concat!(env!("OUT_DIR"), "/inline.rs"));
 }
 
 use embedts_ui_rslvgl::{Adapter, wire as view_wire};
@@ -208,6 +224,36 @@ fn generated_system_demo_uses_native_views_and_storage() {
             host: &host,
         };
         check_mount_rollback(&context);
+        for mut app in [
+            Box::pin(reactive::main(&context))
+                as std::pin::Pin<Box<dyn Future<Output = sdk::Result<()>> + '_>>,
+            Box::pin(inline::main(&context)),
+        ] {
+            host.taps.set(2);
+            {
+                for count in [1, 2, 2] {
+                    assert!(
+                        app.as_mut()
+                            .poll(&mut Context::from_waker(Waker::noop()))
+                            .is_pending()
+                    );
+                    // SAFETY: same owner thread and live LVGL display as check_launch.
+                    unsafe {
+                        let screen = lv::lv_obj_get_child(host.root.as_ptr(), 0);
+                        assert!(!screen.is_null());
+                        let value = lv::lv_obj_get_child(screen, 1);
+                        assert!(!value.is_null());
+                        assert_eq!(
+                            CStr::from_ptr(lv::lv_label_get_text(value))
+                                .to_str()
+                                .unwrap(),
+                            format!("Count {count}")
+                        );
+                    }
+                }
+            }
+            host.adapter.borrow_mut().release();
+        }
         check_launch(&context, "1");
         check_launch(&context, "2");
         for invalid in ["null", "bad JSON", "-1", "1.5", "1e999", "9007199254740991"] {

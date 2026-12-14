@@ -44,6 +44,8 @@ mod canvas {
 struct Host {
     app: bool,
     frame: Cell<bool>,
+    waves: Cell<usize>,
+    segments: RefCell<Vec<[i32; 6]>>,
     draws: RefCell<Vec<[i32; 6]>>,
     closed: Cell<bool>,
     messages: RefCell<Vec<String>>,
@@ -184,6 +186,10 @@ impl sdk::Host for Host {
         if !self.app {
             self.draws.borrow_mut().push(d.coordinates);
         }
+        if let Some(lines) = d.waveform_lines() {
+            self.waves.set(self.waves.get() + 1);
+            self.segments.borrow_mut().extend(lines);
+        }
         if d.operation == 2 {
             assert!(d.coordinates[..4].iter().all(|v| (0..480).contains(v)));
         }
@@ -276,6 +282,9 @@ fn scripted_touch_runs_actual_motion_lab_and_closes_screen_on_error() {
     assert_eq!(ready(lab::main(&h.context())).unwrap_err(), "stop test");
     assert!(h.closed.get() && !h.frame.get());
     assert_eq!(h.feedback.get(), 8);
+    assert!(h.waves.get() > 0);
+    assert_eq!(h.waves.get() % 21, 0);
+    assert_eq!(h.segments.borrow().len(), h.waves.get() * 9);
     let logs = h.messages.borrow();
     for event in [
         "state=NO RECORDING",
@@ -335,4 +344,44 @@ fn invalid_output_arguments_never_reach_hardware_and_invalid_replies_fail() {
     battery[4] = 0;
     battery[16] = 2;
     assert!(Reply::decode(Command::Battery, &battery).is_err());
+}
+
+#[test]
+fn waveform_matches_each_scalar_line_including_wrap_clipping_and_tail() {
+    let h = Host::default();
+    let sdk = h.context();
+    let s = sdk.open().unwrap();
+    s.begin(0.).unwrap();
+    for n in [2, 9, 10, 11, 18, 19, 20, 64, 65] {
+        let points: Vec<f64> = (0..n).map(|i| (i as f64 - 3.25) * 11.3).collect();
+        let cursor = n - 2;
+        let ys: Vec<i32> = (0..n)
+            .map(|i| 3 - (points[(i + cursor) % n] * 1.7).clamp(-68., 68.).floor() as i32)
+            .collect();
+        let mut expected = vec![];
+        for i in 1..n {
+            let x = 25 - 5 * i as i32;
+            expected.push([x + 5, ys[i - 1], x, ys[i], 0, 0]);
+        }
+        s.waveform(
+            25.,
+            3.,
+            -5.,
+            68.,
+            sdk::Array::from_vec(points),
+            cursor as f64,
+            1.7,
+            0.,
+        )
+        .unwrap();
+        assert_eq!(h.segments.take(), expected);
+        assert_eq!(h.waves.take(), (n - 1).div_ceil(9));
+    }
+    for samples in [vec![], vec![1.], vec![0., f64::NAN], vec![0.; 4097]] {
+        assert!(
+            s.waveform(0., 0., 1., 10., sdk::Array::from_vec(samples), 0., 1., 0.)
+                .is_err()
+        );
+    }
+    assert_eq!(h.waves.get(), 0);
 }

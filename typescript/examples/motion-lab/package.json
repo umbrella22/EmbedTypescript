@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "check": "embedts check scripts/main.ts",
+    "check": "embedts check scripts/main.tsx",
     "build": "node ../build.mjs"
   },
   "dependencies": {

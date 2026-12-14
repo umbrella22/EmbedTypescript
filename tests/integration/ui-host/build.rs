@@ -17,13 +17,16 @@ fn main() {
     let motion = root.join("typescript/examples/motion-lab/scripts");
     println!("cargo:rerun-if-changed={}", motion.display());
     println!("cargo:rerun-if-changed=recovery.ts");
+    println!("cargo:rerun-if-changed=Counter.tsx");
     for (name, entry) in [
         (
             "system_demo",
-            root.join("typescript/examples/system-demo/scripts/main.ts"),
+            root.join("typescript/examples/system-demo/scripts/main.tsx"),
         ),
+        ("inline", PathBuf::from("inline.tsx")),
+        ("reactive", PathBuf::from("reactive.tsx")),
         ("canvas", PathBuf::from("canvas.ts")),
-        ("motion", motion.join("main.ts")),
+        ("motion", motion.join("main.tsx")),
         ("device", PathBuf::from("device.ts")),
         ("semantics", PathBuf::from("semantics.ts")),
         ("screen", PathBuf::from("screen.ts")),

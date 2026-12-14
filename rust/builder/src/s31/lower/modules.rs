@@ -69,7 +69,7 @@ impl Lower<'_> {
                 .ok_or_else(|| self.error(node, "cannot resolve local module"))?;
             let path = Path::new(dependency.file_name());
             let boundary = library.map_or(root, |dir| dir.as_path());
-            if path.extension().is_none_or(|e| e != "ts")
+            if !crate::typescript(path)
                 || !path.canonicalize().is_ok_and(|p| {
                     p.starts_with(boundary)
                         && (library.is_none() || p == self.workspace.modules[specifier.text()])
@@ -97,7 +97,7 @@ impl Lower<'_> {
             {
                 continue;
             }
-            if dependency.file_name().ends_with(".d.ts") {
+            if crate::declaration(path) {
                 return Err(self.error(
                     node,
                     "a runtime import requires TypeScript source, not a declaration file",

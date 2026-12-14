@@ -1,0 +1,56 @@
+# 用 TSX 写 S31 界面
+
+将入口改为 `scripts/main.tsx`，同步 `launcher.json` 的 `entry`，编辑器使用 `"jsx": "preserve"`。运行 `embedts check scripts/main.tsx` 和 `embedts app . --out ../build` 即可。具名相对导入可以混用 `.ts` 和 `.tsx`，无需 JSX 插件。SDK 提供 JSX 类型，Rust 构建器从检查过的语法树直接生成代码。设备不加载 JS、React、Vue、虚拟 DOM 或样式表。
+
+## 一屏原生控件
+
+```tsx
+import { runView } from "@dango/sdk/view";
+
+export async function main(): Promise<void> {
+  let count = 0;
+  await runView(() => (
+    <view>
+      <column x={60} y={90} width={360} height={240} gap={12}>
+        <label key="title" text="Counter" />
+        <label key="value" text={`Count ${count}`} />
+        <button key="inc" text="+1" onClick={() => { count++; }} />
+      </column>
+    </view>
+  ));
+}
+```
+
+`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。它不是通用响应式追踪：计时器、传感器或异步操作需要主动刷新时，使用 [System Demo](../typescript/examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
+
+- 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
+- 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../tests/integration/ui-host/Counter.tsx) 和 [调用](../tests/integration/ui-host/reactive.tsx)。
+- 控件使用非空字面量 `key`。同一屏展开后最多 16 个控件，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
+
+## 布局和画布
+
+`row`、`column` 和 `grid` 在构建时计算矩形，不占用设备控件。最外层写 `x/y/width/height`，子项继承单元格，不再写坐标。支持嵌套、`padding`、`gap`，网格另有 `columns` 和 `rowGap`。布局参数用非负整数字面量，宽高及列数为正；余下的像素从第一行或列起依次分配。布局外的控件可以使用动态坐标。
+
+```tsx
+import { open, rgb } from "@dango/sdk/display";
+
+export async function main(): Promise<void> {
+  const s = open();
+  const accent = rgb("#65d7fa");
+  try {
+    s.begin("#07121d");
+    <canvas screen={s}>
+      <rect x={80} y={90} width={320} height={220} radius={12} fill="#123" />
+      <text x={100} y={110} text="Motion" fontSize={18} color={accent} />
+    </canvas>;
+    s.line(100, 230, 370, 180, "rgb(124, 232, 192)");
+    await s.present();
+  } finally { s.close(); }
+}
+```
+
+`<canvas>` 是一条绘图语句，不会自动开屏、清屏或提交。可与手写绘图循环交替，不能将它作为 `View` 或在同一屏同时租用 LVGL View 和 Screen。`rect`、`pad` 可以排进布局；`text` 使用绝对坐标。`pad` 的 `insetX/Y` 为文字偏移。色值支持 `#rgb`、`#rrggbb`、`rgb(r, g, b)` 三种不透明字面量（十进制整数通道 0..255），编译时转换；条件表达式可选色。动态调色板先用 `rgb(...)` 得到数值，不在板上解析字符串。原数字颜色语义不变，`begin()` 不传色保留上一帧。
+
+[Motion Lab](../typescript/examples/motion-lab/scripts/main.tsx) 的 `controls` 同时定义绘制和点击。仅在 `releases` 变化时传入 `touch` 并令 `hitTest={true}`，此时不绘制、不执行文字表达式，按下和抬起都在同一 `pad` 才运行第一个命中的 `onTap`。命中区域是左闭右开的静态矩形，不包括网格间隙。正常绘制传 `hitTest={false}`，此时不触发动作。
+
+[2048](../typescript/examples/games/2048/scripts/main.tsx) 用 TSX 画标题、背景和结果层，方块动画仍用命令式绘制。[相册](../typescript/examples/tools/photo/scripts/main.tsx) 同样保留图片解码与翻页逻辑。纯 `.ts` 游戏不必迁移。

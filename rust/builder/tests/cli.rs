@@ -350,3 +350,19 @@ fn invalid_services_are_rejected_before_build_or_usb_access() {
     }
     assert!(!out.exists());
 }
+
+#[test]
+fn push_rejects_nested_source_before_opening_the_port() {
+    let app = tempfile::tempdir().unwrap();
+    fs::create_dir(app.path().join("assets")).unwrap();
+    fs::write(app.path().join("assets/Panel.TSX"), "private").unwrap();
+    let result = cli()
+        .arg("push")
+        .arg(app.path())
+        .args(["--port", "missing-test-port"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("assets/Panel.TSX: source or retired format"));
+}

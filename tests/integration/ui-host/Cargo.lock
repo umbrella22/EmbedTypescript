@@ -243,6 +243,7 @@ dependencies = [
  "libm",
  "rs_lvgl_sys",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
