@@ -9,10 +9,11 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 5/6，GEN-013 至 GEN-017 通过，非 S31 真板待验。尚未发布 |
-| 下一项 | GEN-018：确认一块非 S31 板的型号、接线和刷写范围，再移植独立宿主。上板前不宣称跨厂商支持 |
+| 当前任务 | Exodus 12/12；Freedom 6/6，GEN-018 独立固件已在立创实战派 ESP32-C3 上运行。尚未发布 |
+| 下一项 | Phase 3 · Bloom：页面与组件生命周期、资源作用域。C3 手按 BOOT 和屏幕观感另待人工确认；本次非跨厂商验证 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
-| 最近证据 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。见 [Freedom 接入](freedom.md)。 |
+| 最近证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
+| Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
 | Exodus 证据 | EmbedTS 13b4c87 / dangoOS 49f7de2。S31 generation 12 / Ready；长稳 1,810.019 s、45,250 帧、90,934 条样本，三类有效数一致，drop/gaps=0/0，STOP live=0。首轮异常保留，见 GEN-011 两轮对照与本地归档 gen011-s31-20261215-49f7de2。 |
 
 接续时先核对两仓实际 HEAD、工作区和下方任务状态。基线提交用于对比，不是回退目标。每完成一项或遇到阻塞，更新上表、任务复选框与文末记录，保留验证命令、结果及证据位置。已完成项不重复开发；部分通过的项目保留未验收范围。硬件暂不可用时，设备项保持待验，继续不依赖设备的工作。
@@ -35,7 +36,7 @@ TypeScript / TSX 应用 ── @embedts/sdk + 可选的宿主扩展声明
           独立固件、桌面测试宿主、dangoOS 等平台适配
 ```
 
-CPU 与工具链、操作系统与宿主、板级驱动、交付形式分别建模。传输工具也独立选择：USB Mosaico 协议只服务于匹配的宿主。S31 动态链路和 [Freedom 静态模式](freedom.md) 已实现。新板级后端与后续阶段 API 仍属规划。
+CPU 与工具链、操作系统与宿主、板级驱动、交付形式分别建模。传输工具也独立选择：USB Mosaico 协议只服务于匹配的宿主。S31 动态链路和 [Freedom 静态模式](freedom.md) 已实现。实战派 C3 是独立固件测试宿主，不是新的动态加载器或通用 USB 传输后端。
 
 | 边界 | 负责 | 不应承担 |
 | --- | --- | --- |
@@ -168,7 +169,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - [x] GEN-015：独立 Rust 工程消费生成的 `no_std` 应用，不引入 C 分配器或 panic 策略；验证脱离仓库与动态构建回归。
 - [x] GEN-016：AArch64 桌面与 RV32IMAC 无 OS 固件跨架构链接与执行；模拟结果与板测分列。
 - [x] GEN-017：同源 dangoOS 动态运行与静态行为对照，核查停止、资源和原有数据。
-- [ ] GEN-018：非 S31 物理板的独立固件实测，记录板卡、驱动与测量边界；不以模拟器代替。
+- [x] GEN-018：非 S31 物理板的独立固件实测，记录板卡、驱动与测量边界；不以模拟器代替。
 
 ## Phase 3 · Bloom — 0.8.0 现代前端体验
 
@@ -217,3 +218,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | GEN-017 | dangoOS 49f7de2 / S31 ABI 4，代次 12。原 `visible:false` 的临时包只收到 run ACK，未计通过；按注册表要求仅改临时清单的可见性和隔离 ID，应用映像与最终复编相同（50,032 B，SHA256 d616c53a…）。3 次均为 `elapsed=26 pressed=false`，与逻辑时钟 25 ms 未按下分支一致，峰值 220 B，STOP ok=true、live=0。未实测物理按下分支。临时包已移除，原 ID 集合一致、Photo 在位、Ready、串口释放；未刷机。见 `target/freedom.2HBzDQ/{s31.log,visible.log}`。 | GEN-018 |
 | 2026-12-15 | GEN-018 待验 | 当前仅识别到 Mosaico S31 R1。RV32 的启动、HTIF、测试分配区和时钟属于 Spike 样例，不能当成其他板的 BSP 或实测。 | 非 S31 实板接入后先核对串口、芯片、内存图、供电与刷写授权；用同一 TS 验收物理键、反馈、真实时钟、重启和释放。 |
 | 2026-12-15 | Freedom 归档 | EmbedTS 3608e6b / dangoOS 49f7de2。新建空构建缓存，离线复核两类产物首次构建用 Rust + 宿主链接器，后续仅 Rust PATH；禁 USB 构建器与默认构建器的 arm64 `.a` 相同。独立本地归档 `freedom-20261215-3608e6b` 共 44 项校验通过。无发布操作。 | GEN-018 仍待真板 |
+| 2026-12-15 | GEN-018 探测 | `target/gen018.Bkn5LZ/`：USB 转串口、ESP32-C3 rev 0.4、8 MiB，ROM 读回分区表，factory 起始 0x10000、6 MiB。单独保留原始引导区、分区表与应用前 320 KiB，不入仓。原 headless 离线重编的 RV32IMC 静态交付与 Freedom 归档一致。 | ESP-IDF 独立 C 宿主；核对备份和写入范围后只写应用。 |
+| 2026-12-15 | GEN-018 写入 | `idf.py … app`，ESP-IDF v6.1.1、C ABI v1。应用 180,096 B（SHA256 ce3f632e…），用户脚本显式指定串口、偏移改为 0x10000，仅写 44 个扇区。ROM 无 stub、16 B/2 ms，写 33 s，逐字节回读 26.7 s；含填充的区间及外部两段另核 ROM 摘要，非目标区未变。由板上原 v5.1.5 引导启动。见 `trial.log`、`boot1.log`。 | 复位、GPIO 与重复执行 |
+| 2026-12-15 | GEN-018 通过 | `keys.log`：RTS 复位再启动，100 次等待中取消及 1,000 轮完成，计时 25–26 ms，分配请求峰值 240 B、每轮 STOP 0，主任务最少余栈 5,464 B。DTR 驱动真实 GPIO9 三次按下/松开，按下轮次反馈为 1、松开为 0，ST7789 状态条 SPI 传输完成。无软件键态注入；未手按、未目视屏幕、未验证跨芯片厂商。`archives.log`：最终 ELF 中应用归档贡献 Flash 17,930 B、BSS 16 B，非整机占用。 | Freedom 6/6，板上保留演示；Bloom 尚未开始。 |
+| 2026-12-15 | GEN-018 归档 | 20d1f13：`./scripts/check.sh`、独立静态交付 4 项检查通过，误传 RV32IMAC 归档按预期被 CMake 拒绝。`gen018-c3-20261215-20d1f13` 的 31 项文件校验通过；源码、固件回读 SHA256、两次启动的 ELF 摘要前缀与按键记录已交叉核对。原厂数据与设备专用脚本不入库、不随归档。串口已释放。 | Bloom；未推送或发布。 |
