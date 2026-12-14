@@ -114,25 +114,13 @@ pub async fn render<H: Host>(
     view: Array<Node>,
 ) -> Result<()> {
     let next = view.into_vec();
-    let request =
-        {
-            let current = mounted.nodes()?;
-            if current.len() != next.len()
-                || current.iter().zip(&next).any(|(old, new)| {
-                    old.key != new.key || old.click != new.click || old.scope != new.scope
-                })
-            {
-                return Err("render requires the mounted view's ordered keys and actions".into());
-            }
-            wire::encode_render(current.iter().zip(&next).enumerate().map(
-                |(index, (old, new))| Change {
-                    index: index as u8,
-                    position: (old.position != new.position).then_some(new.position),
-                    size: (old.size != new.size).then_some(new.size),
-                    text: (old.text != new.text).then_some(new.text.as_str()),
-                },
-            ))?
-        };
+    let request = {
+        let current = mounted.nodes()?;
+        if current.len() != next.len() {
+            return Err("render requires the mounted view's ordered keys and actions".into());
+        }
+        updates(&current, next.iter().enumerate())?
+    };
     if let Some(request) = request {
         apply(sdk.host, &request).await?;
         mounted.0.replace(Some(next));
@@ -166,15 +154,81 @@ async fn drain<H: Host>(sdk: &Context<'_, H>, mounted: &Mounted) -> Result<Vec<S
     Ok(actions)
 }
 
+fn updates<'a>(
+    current: &[Node],
+    edits: impl Iterator<Item = (usize, &'a Node)> + Clone,
+) -> Result<Option<Vec<u8>>> {
+    for (index, new) in edits.clone() {
+        let old = current.get(index).ok_or("unknown view node")?;
+        if old.key != new.key || old.click != new.click || old.scope != new.scope {
+            return Err("render requires the mounted view's ordered keys and actions".into());
+        }
+    }
+    Ok(wire::encode_render(edits.map(|(index, new)| {
+        let old = &current[index];
+        Change {
+            index: index as u8,
+            position: (old.position != new.position).then_some(new.position),
+            size: (old.size != new.size).then_some(new.size),
+            text: (old.text != new.text).then_some(new.text.as_str()),
+        }
+    }))?)
+}
+
+/// Flat, known-length pages submit only invalidated nodes. Unknown shapes
+/// (including function components) retain full ordered-key validation.
+pub enum Frame {
+    Full(Array<Node>),
+    Patch(Vec<(usize, Node)>),
+}
+impl Frame {
+    fn initial(self) -> Result<Vec<Node>> {
+        match self {
+            Self::Full(nodes) => Ok(nodes.into_vec()),
+            Self::Patch(edits) => edits
+                .into_iter()
+                .enumerate()
+                .map(|(expected, (index, node))| {
+                    if index == expected {
+                        Ok(node)
+                    } else {
+                        Err("incomplete initial page".into())
+                    }
+                })
+                .collect(),
+        }
+    }
+    async fn submit<H: Host>(self, sdk: &Context<'_, H>, mounted: &Mounted) -> Result<()> {
+        match self {
+            Self::Full(view) => render(sdk, mounted.clone(), view).await,
+            Self::Patch(edits) => {
+                if edits.is_empty() {
+                    return Ok(());
+                }
+                let request = updates(&mounted.nodes()?, edits.iter().map(|(i, node)| (*i, node)))?;
+                if let Some(request) = request {
+                    apply(sdk.host, &request).await?;
+                    let mut guard = mounted.0.borrow_mut();
+                    let current = guard.as_mut().ok_or("unmounted page")?;
+                    for (index, node) in edits {
+                        current[index] = node;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A bounded page lifetime. `wake` is the app's async event/timer/device
 /// boundary. No callback or pending future escapes the owner task.
 pub async fn run_page<H: Host>(
     sdk: &Context<'_, H>,
-    mut view: impl FnMut() -> Result<Array<Node>>,
+    mut view: impl FnMut() -> Result<Frame>,
     action: impl Fn(String) -> Result<()>,
     wake: impl AsyncFn() -> Result<bool>,
 ) -> Result<()> {
-    let nodes = view()?.into_vec();
+    let nodes = view()?.initial()?;
     let mut hooks = Vec::new();
     for node in &nodes {
         let mut scope = node.scope.as_deref();
@@ -195,7 +249,7 @@ pub async fn run_page<H: Host>(
             if !wake().await? {
                 break Ok(());
             }
-            render(sdk, mounted.clone(), view()?).await?;
+            view()?.submit(sdk, &mounted).await?;
         }
     }
     .await;

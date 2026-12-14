@@ -18,6 +18,8 @@ use serde_json::Value;
 
 #[path = "device.rs"]
 pub mod device;
+#[path = "reactive.rs"]
+pub mod reactive;
 #[path = "view.rs"]
 pub mod view;
 

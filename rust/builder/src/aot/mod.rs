@@ -12,6 +12,7 @@ mod device;
 mod jsx;
 mod modules;
 mod numeric;
+mod reactive;
 mod rust;
 mod values;
 
@@ -82,6 +83,7 @@ struct Lower<'a> {
     services: crate::services::Dependencies,
     bindings: HashMap<P<Symbol>, Binding>,
     functions: HashMap<P<Symbol>, Ast>,
+    reactive: HashMap<P<Symbol>, reactive::Reactive>,
     aliases: HashMap<P<Symbol>, P<Symbol>>,
     catching: bool,
     has_catch: bool,
@@ -133,6 +135,7 @@ pub(crate) fn lower(
         services: crate::services::Dependencies::default(),
         bindings: HashMap::new(),
         functions: HashMap::new(),
+        reactive: HashMap::new(),
         aliases: HashMap::new(),
         catching: false,
         has_catch: false,
@@ -466,6 +469,12 @@ impl Lower<'_> {
     }
 
     fn local(&mut self, node: Ast, symbol: P<Symbol>) -> Result<String> {
+        if self.reactive.contains_key(&symbol) {
+            return Err(self.error(
+                node,
+                "read a signal or computed with get(); handles cannot escape",
+            ));
+        }
         let kind = self.kind_at(node);
         let binding = self
             .bindings
@@ -847,6 +856,9 @@ impl Lower<'_> {
             let init = declaration
                 .initializer()
                 .ok_or_else(|| self.error(declaration, "locals require an initializer"))?;
+            if self.reactive_local(name, init, list.flags().contains(NodeFlags::Const))? {
+                continue;
+            }
             if init.kind() == Kind::ArrowFunction {
                 if !list.flags().contains(NodeFlags::Const) {
                     return Err(self.error(name, "function bindings must be const"));
@@ -1231,6 +1243,10 @@ impl SdkCapability {
                 "mount",
                 "unmount",
                 "runPage",
+                "computed",
+                "signal",
+                "Signal",
+                "Computed",
                 "render",
                 "pollActions",
                 "runView",

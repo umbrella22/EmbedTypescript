@@ -1,5 +1,6 @@
 //! Lower checked TSX directly. Layout exists only here; the target sees a flat
 //! native view, or ordered draw calls in a frame owned by the application.
+use super::reactive::{versions, Sources};
 use super::{field_name, Ast, Kind, Lower, ModifierFlags, SdkCapability, ValueKind};
 use crate::Result;
 use std::collections::HashSet;
@@ -52,7 +53,7 @@ const BOX: [&str; 4] = ["x", "y", "width", "height"];
 type Bounds = [i32; 4];
 
 enum Widget {
-    Node(String),
+    Node(String, Option<Sources>),
     Component(String),
 }
 
@@ -65,6 +66,8 @@ struct Tree {
     canvas: bool,
     interactive: bool,
     clicks: Option<Vec<String>>,
+    page: bool,
+    setup: String,
 }
 
 impl Lower<'_> {
@@ -147,11 +150,24 @@ impl Lower<'_> {
         if self.kind(result) != ValueKind::Void {
             return Err(self.error(action, "page action must return void"));
         }
-        let view = self.closure(view, false, None)?;
+        let body = super::unparenthesized(view.body().unwrap());
+        let mut tree = Tree {
+            page: true,
+            ..Default::default()
+        };
+        let view = if matches!(body.kind(), Kind::JsxElement | Kind::JsxSelfClosingElement)
+            && self.element(body)?.name.text() == "view"
+        {
+            self.view_body(body, &mut tree)?
+        } else {
+            let view = self.closure(view, false, None)?;
+            format!("|| ({view})().map(sdk::view::Frame::Full)")
+        };
         let action = self.closure(action, false, None)?;
         let wake = self.closure(wake, false, None)?;
         Ok(format!(
-            "sdk::view::run_page(sdk, {view}, {action}, {wake}).await?"
+            "{{ {} sdk::view::run_page(sdk, {view}, {action}, {wake}).await? }}",
+            tree.setup
         ))
     }
 
@@ -219,20 +235,7 @@ impl Lower<'_> {
         if tree.widgets.is_empty() {
             return Err(self.error(node, "empty view"));
         }
-        // Preserve the single allocation for a static list; consume unique
-        // component output rather than cloning labels into the parent tree.
-        let mut out = format!(
-            "{{ let mut nodes=alloc::vec::Vec::with_capacity({}); ",
-            tree.widgets.len()
-        );
-        for child in tree.widgets.drain(..) {
-            match child {
-                Widget::Node(value) => out.push_str(&format!("nodes.push({value}); ")),
-                Widget::Component(value) => {
-                    out.push_str(&format!("nodes.extend(({value}).into_vec()); "))
-                }
-            }
-        }
+        let mut hooks = String::new();
         if !root.props.is_empty() {
             let hook = |name| match root.get(name) {
                 None => Ok(String::from("None")),
@@ -241,13 +244,73 @@ impl Lower<'_> {
                 }
                 Some(n) => Err(self.error(n, "lifecycle actions must be nonempty string literals")),
             };
-            out.push_str(&format!(
+            hooks = format!(
                 "sdk::view::scope(&mut nodes,{}, {})?; ",
                 hook("onMount")?,
                 hook("onUnmount")?
-            ));
+            );
         }
-        Ok(out + "sdk::Array::from_vec(nodes) }")
+        if tree.page && tree.widgets.iter().all(|w| matches!(w, Widget::Node(..))) {
+            return Ok(Self::page_renderer(tree, &hooks));
+        }
+        // Preserve the single allocation for a static list; consume unique
+        // component output rather than cloning labels into the parent tree.
+        let mut out = format!(
+            "{{ let mut nodes=alloc::vec::Vec::with_capacity({}); ",
+            tree.widgets.len()
+        );
+        for child in tree.widgets.drain(..) {
+            match child {
+                Widget::Node(value, _) => out.push_str(&format!("nodes.push({value}); ")),
+                Widget::Component(value) => {
+                    out.push_str(&format!("nodes.extend(({value}).into_vec()); "))
+                }
+            }
+        }
+        out.push_str(&hooks);
+        out.push_str("sdk::Array::from_vec(nodes) }");
+        if tree.page {
+            Ok(format!("|| Ok(sdk::view::Frame::Full({out}))"))
+        } else {
+            Ok(out)
+        }
+    }
+
+    fn page_renderer(tree: &mut Tree, hooks: &str) -> String {
+        let setup = &mut tree.setup;
+        let mut body = String::from("|| { let mut edits = alloc::vec::Vec::new(); ");
+        // Store only version words across wakes. Evaluate guards in source
+        // order, since an untracked expression can itself write a signal.
+        for (i, widget) in tree.widgets.drain(..).enumerate() {
+            let Widget::Node(value, deps) = widget else {
+                unreachable!()
+            };
+            if let Some(sources) = &deps {
+                if sources.is_empty() {
+                    setup.push_str(&format!("let mut seen_{i}=false; "));
+                    body.push_str(&format!("if !seen_{i} {{ seen_{i}=true; "));
+                } else {
+                    setup.push_str(&format!("let mut seen_{i}=None; "));
+                    body.push_str(&format!(
+                        "let v={}; if seen_{i}!=Some(v) {{ seen_{i}=Some(v); ",
+                        versions(sources)
+                    ));
+                }
+            }
+            if i == 0 && !hooks.is_empty() {
+                body.push_str(&format!(
+                    "let mut nodes=[{value}]; {hooks} let [first]=nodes; edits.push((0,first)); "
+                ));
+            } else {
+                body.push_str(&format!("edits.push(({i},{value})); "));
+            }
+            if deps.is_some() {
+                body.push_str("} ");
+            }
+        }
+        // Put the mutable locals in the enclosing async block. The closure
+        // borrows app locals as well, so it cannot be a move closure.
+        body + "Ok(sdk::view::Frame::Patch(edits)) }"
     }
 
     // A function component is an ordinary checked function with a value-record
@@ -466,7 +529,13 @@ impl Lower<'_> {
             out.push_str(&format!(
                 "sdk::view::Node::new(p_key,p_text,[p_x,p_y,p_width,p_height],{click})? }}"
             ));
-            tree.widgets.push(Widget::Node(out));
+            let mut sources = Sources::new();
+            let deps = (tree.page
+                && e.props
+                    .iter()
+                    .all(|&(_, expr)| self.dependencies(expr, &mut sources).is_some()))
+            .then_some(sources);
+            tree.widgets.push(Widget::Node(out, deps));
             return Ok(());
         }
         if tag != "text" {

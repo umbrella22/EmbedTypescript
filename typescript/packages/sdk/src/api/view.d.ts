@@ -53,3 +53,12 @@ export function pollActions<Action extends string>(mounted: MountedView<Action>)
 export function runView(view: () => View<string>): Promise<void>;
 /** Named actions for views assembled from reusable function components. */
 export function runView(view: () => View<string>, onAction: (action: string) => void): Promise<void>;
+
+/** Owner-local scalar state. Declare each signal or computed with const. */
+export interface Computed<T> { get(): T }
+export interface Signal<T> extends Computed<T> { set(next: T): void }
+export function signal(initial: number): Signal<number>;
+export function signal(initial: string): Signal<string>;
+export function signal(initial: boolean): Signal<boolean>;
+/** A pure expression is memoized by its source signals. Unknown reads recompute. */
+export function computed<T extends number | string | boolean>(read: () => T): Computed<T>;

@@ -25,6 +25,7 @@ fn main() {
         ),
         ("inline", PathBuf::from("inline.tsx")),
         ("reactive", PathBuf::from("reactive.tsx")),
+        ("signals", PathBuf::from("signals.tsx")),
         ("page", PathBuf::from("page.tsx")),
         ("canvas", PathBuf::from("canvas.ts")),
         ("motion", motion.join("main.tsx")),
@@ -35,6 +36,13 @@ fn main() {
         println!("cargo:rerun-if-changed={}", entry.display());
         let generated = embedts_builder::check_with_options(&entry, &options)
             .unwrap_or_else(|err| panic!("lower {}: {err}", entry.display()));
-        fs::write(out_dir.join(format!("{name}.rs")), generated).unwrap();
+        if name == "signals" {
+            // Count actual evaluated nodes in this fixture, not the number of
+            // renderer calls. No counters or callbacks are linked on device.
+            let measured = generated.replace("sdk::view::Node::new(", "super::measured_node(");
+            fs::write(out_dir.join("signals.rs"), measured).unwrap();
+        } else {
+            fs::write(out_dir.join(format!("{name}.rs")), generated).unwrap();
+        }
     }
 }

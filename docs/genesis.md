@@ -9,9 +9,10 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 1/4。尚未发布 |
-| 下一项 | GEN-020：signal / computed 与局部求值。保持 Canvas 与 View 排他所有权。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 2/4。尚未发布 |
+| 下一项 | GEN-021：编译期主题、基础控件及宿主预算。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
+| Bloom 证据 | GEN-019 5e9bb93 / 5e392e0；`target/bloom.RpEvI7/ui-20.log` 局部求值 11/20，3 条单控件更新。S31 仍为代次 12。 |
 | 最近证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
 | Exodus 证据 | EmbedTS 13b4c87 / dangoOS 49f7de2。S31 generation 12 / Ready；长稳 1,810.019 s、45,250 帧、90,934 条样本，三类有效数一致，drop/gaps=0/0，STOP live=0。首轮异常保留，见 GEN-011 两轮对照与本地归档 gen011-s31-20261215-49f7de2。 |
@@ -181,7 +182,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 ### Bloom 验收项
 
 - [x] GEN-019：显式卸载及页面/组件挂载与卸载事件；重复挂载、失败、强停、旧句柄和残留事件检查。
-- [ ] GEN-020：轻量 signal/computed 与局部求值；验证无变化、批量事件、时钟/设备唤醒，记录回退边界。
+- [x] GEN-020：轻量 signal/computed 与局部求值；验证无变化、批量事件、时钟/设备唤醒，记录回退边界。
 - [ ] GEN-021：编译期主题、基础控件与宿主预算；不把样式字面量解析下放到设备。
 - [ ] GEN-022：两仓回归、计数器与异步设备仪表验收；主机和 S31 的证据分开记录。
 
@@ -231,3 +232,4 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | GEN-018 归档 | 20d1f13：`./scripts/check.sh`、独立静态交付 4 项检查通过，误传 RV32IMAC 归档按预期被 CMake 拒绝。`gen018-c3-20261215-20d1f13` 的 31 项文件校验通过；源码、固件回读 SHA256、两次启动的 ELF 摘要前缀与按键记录已交叉核对。原厂数据与设备专用脚本不入库、不随归档。串口已释放。 | Bloom；未推送或发布。 |
 | 2026-12-15 | Bloom 开工 | 起点 e34d9b7 / 49f7de2；S31 R1 串口空闲、代次 12 Ready、Photo 在位。`target/bloom.RpEvI7/health-before.log`。当前 View 仅 mount / render / poll，宿主 STOP 才释放，不存在可重复卸载协议。 | GEN-019，新操作按服务能力独立协商。 |
 | 2026-12-15 | GEN-019 | ABI 4 新增独立 `view.unmount` v1，`runPage` 静态作用域与显式释放。`target/bloom.RpEvI7/`：`ui-19.log` 真实生成代码 + LVGL 连续 100 轮嵌套进出、旧别名、失败回滚、拒绝重试和取消释放；`lvgl-19.log` 残留事件清除，`workspace-19.log`、`os-19.log`、`os-fw.log` 主机回归和 TS 固件交叉构建通过。未更新 S31。 | GEN-020 |
+| 2026-12-15 | GEN-020 | `target/bloom.RpEvI7/{ui-20,workspace-20}.log`：编译后直接在 arm64 测试宿主运行，双击合批、相同电量两次异步回执、时钟与未知副作用。5 次视图计算共 11 次节点求值（全量需 20），3 条单控件更新；debug future 1,096 B，Node 96 B，非设备堆。主机测试、Clippy、TS 类型检查通过。[回退边界](tsx.md#局部求值)。 | GEN-021 |

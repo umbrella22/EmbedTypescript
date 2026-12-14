@@ -358,6 +358,11 @@ impl Lower<'_> {
         }
         let base = member.expression();
         let name = member.name().text();
+        if !awaited && !json_cast {
+            if let Some(value) = self.reactive_call(base, name, args)? {
+                return Ok(value);
+            }
+        }
         if self.global(base, "JSON") {
             return match (name, args) {
                 ("stringify", [arg]) if !awaited && !json_cast => {

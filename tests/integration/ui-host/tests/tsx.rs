@@ -148,3 +148,31 @@ fn page_lifetimes_are_explicit_and_checked() {
         assert!(err.contains("lifecycle actions"), "{err}");
     }
 }
+
+#[test]
+fn state_is_lexical_and_dependencies_follow_checked_symbols() {
+    let main = |body: &str| {
+        check(&[(
+            "main.tsx",
+            &format!(
+                r#"import {{signal as state, computed}} from "@embedts/sdk/view";
+        export function main():void {{ {body} }}"#
+            ),
+        )])
+    };
+    let code=main("const x=state(1); const y=computed(()=>x.get()+1); const z=computed(()=>y.get()+x.get()); const n=z.get();").unwrap();
+    assert_eq!(code.matches("sdk::reactive::memo").count(), 2);
+    assert_eq!(code.matches(".version()").count(), 2);
+    let code =
+        main("let n=1; const x=state(1); const y=computed(()=>x.get()+n); n++; const r=y.get();")
+            .unwrap();
+    assert!(!code.contains("::memo("));
+    for source in [
+        "let x=state(0);",
+        "const x=state(1); const y=x;",
+        "const y=computed(async()=>1);",
+        "const y=state(0); y.set('bad');",
+    ] {
+        assert!(main(source).is_err(), "{source}");
+    }
+}

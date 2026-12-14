@@ -49,6 +49,13 @@ export async function main(): Promise<void> {
 
 手动 `mount` 时用 `await unmount(handle)` 归还前台，之后才能重新挂载或打开 Canvas。所有别名一起失效，拒绝卸载时可以重试。两种路径都要求宿主支持 `view.unmount` v1；只有正常完成的页面有退出通知。异常尽力卸载，取消和强停由宿主收尾，不依赖应用回调做硬件清理。
 
+## 局部求值
+
+`import { signal, computed } from "@embedts/sdk/view"`。用 `const count = signal(0)`、`const doubled = computed(() => count.get() * 2)` 声明；事件或异步回调中 `count.set(count.get() + 1)`。在 `runPage` 直接返回的 `<view>` 中使用 ``<label key="n" text={`总计 ${doubled.get()}`} />``（置于布局内）。[完整例子](../tests/integration/ui-host/signals.tsx)。
+
+- 状态限数字、字符串与布尔值。句柄只在词法作用域内使用，不支持赋给别名或作为 props 传递。`.set` 不触发同步渲染，连续修改在下一次唤醒合并；同值不置脏，数字区分正负零、合并 NaN。
+- 编译器追踪字面量、`.get()`、模板、算术、比较、布尔运算、条件的两条分支。纯 `computed` 按源版本缓存，静态节点只求值一次。未知调用、普通 `let`、块体等无法证明安全的表达式每次求值；组件组合或非直接返回的页面仍做全量求值和字段差分。`runView` 的轮询语义不变。
+
 ## 布局和画布
 
 `row`、`column` 和 `grid` 在构建时计算矩形，不占用设备控件。最外层写 `x/y/width/height`，子项继承单元格，不再写坐标。支持嵌套、`padding`、`gap`，网格另有 `columns` 和 `rowGap`。布局参数用非负整数字面量，宽高及列数为正；余下的像素从第一行或列起依次分配。布局外的控件可以使用动态坐标。

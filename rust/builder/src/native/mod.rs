@@ -29,6 +29,10 @@ const RUNTIME: &[(&str, &str)] = &[
         include_str!("../../../device/src/wire.rs"),
     ),
     ("src/sdk.rs", include_str!("../../../runtime/src/sdk.rs")),
+    (
+        "src/reactive.rs",
+        include_str!("../../../runtime/src/reactive.rs"),
+    ),
     ("src/view.rs", include_str!("../../../runtime/src/view.rs")),
     (
         "src/view_wire.rs",
