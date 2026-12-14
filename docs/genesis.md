@@ -9,11 +9,11 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 3/4。尚未发布 |
-| 下一项 | GEN-022：S31 首轮通过；收紧首屏分配后复测。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 4/4。尚未发布 |
+| 下一项 | Phase 4 · Pulse 尚未开始。先建立脏区重绘与完整重绘的逐像素对照，再考虑放开混合渲染。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
-| Bloom 证据 | GEN-019 5e9bb93 / 5e392e0；`target/bloom.RpEvI7/ui-20.log` 局部求值 11/20，3 条单控件更新。S31 已到代次 17 / Ready。 |
-| 最近证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
+| Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
+| C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
 | Exodus 证据 | EmbedTS 13b4c87 / dangoOS 49f7de2。S31 generation 12 / Ready；长稳 1,810.019 s、45,250 帧、90,934 条样本，三类有效数一致，drop/gaps=0/0，STOP live=0。首轮异常保留，见 GEN-011 两轮对照与本地归档 gen011-s31-20261215-49f7de2。 |
 
@@ -184,7 +184,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - [x] GEN-019：显式卸载及页面/组件挂载与卸载事件；重复挂载、失败、强停、旧句柄和残留事件检查。
 - [x] GEN-020：轻量 signal/computed 与局部求值；验证无变化、批量事件、时钟/设备唤醒，记录回退边界。
 - [x] GEN-021：编译期主题、基础控件与宿主预算；不把样式字面量解析下放到设备。
-- [ ] GEN-022：两仓回归、计数器与异步设备仪表验收；主机和 S31 的证据分开记录。
+- [x] GEN-022：两仓回归、计数器与异步设备仪表验收；主机和 S31 的证据分开记录。
 
 ## Phase 4 · Pulse — 0.9.0 图形与资源优化
 
@@ -233,5 +233,8 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | Bloom 开工 | 起点 e34d9b7 / 49f7de2；S31 R1 串口空闲、代次 12 Ready、Photo 在位。`target/bloom.RpEvI7/health-before.log`。当前 View 仅 mount / render / poll，宿主 STOP 才释放，不存在可重复卸载协议。 | GEN-019，新操作按服务能力独立协商。 |
 | 2026-12-15 | GEN-019 | ABI 4 新增独立 `view.unmount` v1，`runPage` 静态作用域与显式释放。`target/bloom.RpEvI7/`：`ui-19.log` 真实生成代码 + LVGL 连续 100 轮嵌套进出、旧别名、失败回滚、拒绝重试和取消释放；`lvgl-19.log` 残留事件清除，`workspace-19.log`、`os-19.log`、`os-fw.log` 主机回归和 TS 固件交叉构建通过。未更新 S31。 | GEN-020 |
 | 2026-12-15 | GEN-020 | `target/bloom.RpEvI7/{ui-20,workspace-20}.log`：编译后直接在 arm64 测试宿主运行，双击合批、相同电量两次异步回执、时钟与未知副作用。5 次视图计算共 11 次节点求值（全量需 20），3 条单控件更新；debug future 1,096 B，Node 96 B，非设备堆。主机测试、Clippy、TS 类型检查通过。[回退边界](tsx.md#局部求值)。 | GEN-021 |
-| 2026-12-15 | GEN-021 | `ff0708d` 之后 / dangoOS `281dac4`。类型化 `view.controls` v1、`view.widgets32` v1。[仪表](../tests/integration/ui-host/dashboard/scripts/main.tsx) 真实 LVGL 10 轮、每轮 100 tick，开关与两次滑动合批，图像像素、进度、事件、预算与截断检查通过。`target/bloom.RpEvI7/refine.log` 最终 debug future 1,104 B，Node 112 B，求值仍为 11/20。`os-all.log` 及 `resource-budget.json`：主镜像 5,446,496 B，比代次 12 多 4,176 B，内部静态 +32 B，ROM 无冲突。 | GEN-022 |
+| 2026-12-15 | GEN-021 | `ff0708d` 之后 / dangoOS `281dac4`。类型化 `view.controls` v1、`view.widgets32` v1。[仪表](../tests/integration/ui-host/dashboard/scripts/main.tsx) 真实 LVGL 10 轮、每轮 100 tick，开关与两次滑动合批，图像像素、进度、事件、预算与截断检查通过。`target/bloom.RpEvI7/refine.log` 当时 debug future 1,104 B，Node 112 B，求值仍为 11/20。`os-all.log` 及 `resource-budget.json`：主镜像 5,446,496 B，比代次 12 多 4,176 B，内部静态 +32 B，ROM 无冲突。 | GEN-022 |
 | 2026-12-15 | GEN-022 首轮 | EmbedTS cd4f1a3 / dangoOS 281dac4。`target/bloom.RpEvI7/`：`install.log` Recovery 仅主镜像，完整回读校验，代次 17 Ready。首次只读 `update busy` 未写入，等空闲再测。`accept-2.log`、`lease-test.log`：计数器 5、仪表 3 完成 + 1 强停、32 控件 2、前台交替 1，12 次 STOP live=0。`full-test.log` 同源仪表块体全量对照 3 次：100 tick 分配次数 2,245 → 72，但峰值 2,197 → 2,893 B。 | 收紧首帧缓冲并复测，不用较低分配次数掩盖峰值。 |
+| 2026-12-15 | GEN-022 两仓 | EmbedTS `9a9d557` / dangoOS `281dac4`。`./scripts/check.sh`、`./tools/check.sh`、Clippy、`embedts_vendor.py`、工厂 `build_apps.py --offline --check` 通过。与 Freedom 比较，5 个工厂应用含 Photo、8 个示例中 7 个逐字节相同；System Demo 70,828 → 72,380 B。Spike RV32IMAC 重测 25 ms，两种键态，峰值 240 B、live=0，text 22,972 B；不是再次刷写 C3。`engine-mask.log`、`os-all.log`、`last-check.log`、`ui-mask.log`。 | [主机与设备步骤](../tests/README.md) |
+| 2026-12-15 | GEN-022 S31 | 复用首帧缓冲，按 32 位掩码提交有序节点。`mask-board.log` 同板同固件：仪表直接 TSX 返回与块体返回各 3 轮，每轮 100 tick、10 次电量请求。分配 70 vs 2,245（−96.9%），应用峰值 2,357 vs 2,197 B（+160 B），映像 78,512 vs 77,224 B（+1,288 B）。相对首版局部更新，峰值降低 536 B。另强停 1 轮，无退出回调，接续两轮正常。32 控件更新索引 31，2 轮峰值 4,292 B；嵌套计数器 5 次共 10 轮挂卸。`leases.tsx` 最终二进制与首轮相同，20 次交替、40 次重叠被拒、20 次 Canvas 提交。 | 不外推为帧率、整机堆、物理按键或触摸到光子测量。 |
+| 2026-12-15 | Bloom 完成 | 连同首版和对照，29 次 STOP 均 `ok=true live=0`（仅应用分配回调）；全部临时 ID 已移除，原 ID 集合一致，Photo 在位，串口释放。`archive.log`：独立归档 84 项 SHA256 通过。单独保留未验范围：实体手指、面板观感、整机长稳和系统总堆；不复用 Exodus 长稳结论。两仓仅本地提交，未发布，保留 EEG 修改。 | Pulse；混合 View/Canvas 仍禁止同时占用。 |
