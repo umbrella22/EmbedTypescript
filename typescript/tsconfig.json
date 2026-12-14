@@ -15,34 +15,31 @@
       "@dango-apps/snake": [
         "./examples/games/snake/scripts/main.ts"
       ],
-      "@dango-apps/photo": [
-        "./examples/tools/photo/scripts/main.tsx"
-      ],
-      "@dango/sdk/system": [
+      "@embedts/sdk/system": [
         "./packages/sdk/src/api/system.d.ts"
       ],
-      "@dango/sdk/storage": [
+      "@embedts/sdk/storage": [
         "./packages/sdk/src/api/storage.d.ts"
       ],
-      "@dango/sdk/view": [
+      "@embedts/sdk/view": [
         "./packages/sdk/src/api/view.d.ts"
       ],
-      "@dango/sdk/display": [
+      "@embedts/sdk/display": [
         "./packages/sdk/src/api/display.d.ts"
       ],
-      "@dango/sdk/native": [
+      "@embedts/sdk/native": [
         "./packages/sdk/src/api/host.d.ts"
       ],
-      "@dango/sdk/numeric": [
+      "@embedts/sdk/numeric": [
         "./packages/sdk/src/api/numeric.d.ts"
       ],
-      "@dango/sdk/game": [
+      "@embedts/sdk/game": [
         "./packages/sdk/src/api/game.d.ts"
       ],
-      "@dango/sdk/device": [
+      "@embedts/sdk/device": [
         "./packages/sdk/src/api/device.d.ts"
       ],
-      "@dango/sdk/canvas": [
+      "@embedts/sdk/canvas": [
         "./packages/sdk/src/api/canvas.ts"
       ]
     }

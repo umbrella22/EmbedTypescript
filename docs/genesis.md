@@ -1,0 +1,165 @@
+# EmbedTS · Project Genesis
+
+**Write TypeScript. Build Native. Run Embedded.**
+
+EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dangoOS 是完整的参考宿主；没有 dangoOS、LVGL 或显示屏的项目也应能按需接入。跨平台承诺以**同一份业务源码重新编译、行为一致**为准，不承诺不同 CPU 共用原生二进制。
+
+## 进度与接续
+
+| 字段 | 当前记录 |
+| --- | --- |
+| 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 为当前开发范围 |
+| 当前任务 | GEN-011 实机长稳存在异常，保留严格验收门槛 |
+| 下一项 | 等 STOP 回执，导出逐段数据并核查传感器路径 |
+| 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
+| 最近证据 | 两仓 ./scripts/check.sh 与 ./tools/check.sh 通过；dangoOS 24f5a4b 主镜像 5,436,032 B（+2,032），内部静态区和主栈不变。Recovery、ROM、预算、main/full ZIP、SHA256SUMS 及五个载荷比对通过。新镜像未刷。第 132 个 10 s 窗出现 1 个无效磁场快照，新增分段分析及非零退出回归。见 target/genesis/final/。 |
+
+接续时先核对两仓实际 HEAD、工作区和下方任务状态。基线提交用于对比，不是回退目标。每完成一项或遇到阻塞，更新上表、任务复选框与文末记录，保留验证命令、结果及证据位置。已完成项不重复开发；部分通过的项目保留未验收范围。硬件暂不可用时，设备项保持待验，继续不依赖设备的工作。
+
+## 目标架构与职责
+
+```text
+TypeScript / TSX 应用 ── @embedts/sdk + 可选的宿主扩展声明
+                            │
+                   类型检查 → 通用 AOT 降级与优化
+                            │
+                   共用原生 Runtime 与宿主契约
+                 ┌──────────┴───────────┐
+          Static：Rust / .a + .h    Dynamic：目标映像 / .etapp
+                 │                      │
+            固件链接与主循环         目标加载器与应用管理
+                 └──────────┬───────────┘
+                    Rust Trait / C ABI
+                            │
+          独立固件、桌面测试宿主、dangoOS 等平台适配
+```
+
+CPU 与工具链、操作系统与宿主、板级驱动、交付形式分别建模。传输工具也独立选择：USB Mosaico 协议只服务于匹配的宿主。现有 S31 动态链路是第一个实现；静态模式、其他芯片和下文新 API 均为规划。
+
+| 边界 | 负责 | 不应承担 |
+| --- | --- | --- |
+| 引擎与 `@embedts/sdk` | 类型检查、语言语义、编译期布局与颜色、数值、标准服务契约、应用启动参数 | 产品 ID、相册规则、GPIO 映射、具体 RTOS |
+| 通用 Runtime / Host | 实例生命周期、内存归属、异步等待与取消、事件、能力版本、错误语义、View / Surface 契约 | S31 地址布局、USB 命令、产品权限策略 |
+| 目标与交付适配 | 工具链、链接、映像、重定位、加载器对接、安装协议 | 复制 TS 语义或通用 SDK 实现 |
+| dangoOS 与板级适配 | 驱动、显示缓冲与调度、文件路径和权限、相册、团子、桌面、语音等扩展 | 通过修改通用编译器新增一个产品服务 |
+
+### 持续约束
+
+1. 核心不依赖具体产品；dangoOS 可以独立演进，扩展由使用方显式引入。
+2. 保持原生 AOT，不引入 JavaScript VM。
+3. 借鉴 React / Vue 的开发体验，不引入其运行时或 Virtual DOM。
+4. 静态可确定的布局、颜色、依赖和常量尽量在构建机处理，不能安全推导时走正确的保守路径。
+5. 未使用的能力尽量不占用 Flash、RAM 或回调路径。用链接结果和资源报告验证，不以功能开关替代测量。
+6. Canvas 与 TSX 都是一等接口。保留命令式绘制、局部刷新和纯 `.ts` 应用。
+7. Rust 实现不要求宿主改写为 Rust。提供 C 集成边界；原生应用构建及 USB 部署路径不强制 Node.js 或 Python。开发回归可用额外工具。
+8. 1.0 前允许有计划的破坏性升级，配迁移指引与可复现构建，不保留无用途的旧包名或协议分支。SDK 版本、宿主 ABI 和各服务版本分别管理。
+9. 性能、兼容性和硬件支持以可复跑的证据为准。模拟结果、设备提交完成、面板扫描、触摸到光子及电流测量分别记录。
+
+## Phase 0 · Foundation — 冻结对照基线
+
+以下是规划起点的本地候选，尚未公开发行。后续版本号是建议里程碑，不是自动改版、打标签或发布指令。
+
+| 仓库 | 候选 | Git 基线 | 宿主 |
+| --- | --- | --- | --- |
+| EmbedTypescript | 0.5.0 | `d7c85e490e2bc67ab12df1aeecab176d1e1e3d0f` | S31 ABI 4 |
+| dangoOS（esp-32） | 0.9.0 | `b399225743cea336b60df667664e781bc80789fe` | S31 ABI 4 |
+
+已具备 TSX 函数组件、Props、内联事件、原生控件差量更新、编译期行列网格和不透明颜色、Canvas 绘制与命中、`no_std` 设备协议、`display.waveform` v1（每次三轴绘制 189 → 21 次回调）。8 个示例构建，5 个工厂应用逐字节复编，主机 LVGL 事件注入，原生工具链脱离源码构建，main/full 包检查，S31 主镜像读回和 Ready 确认均已有记录。未把 full 包验证等同于实机全量刷写。
+
+### S31 Motion Lab 对照数据
+
+| 负载 | 时长 | 完成帧 / FPS | 40 ms 调度点错过 | P95 / P99 | IMU 样本 / 丢样 / 序号缺口 | 应用堆峰值 / STOP 存活 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 实时 | 60.017 s | 1,500 / 24.9929 | 1 | 42 / 42 ms | 3,014 / 0 / 0 | 15,894 / 0 B |
+| 自动操作 | 20.017 s | 481 / 24.0296 | 7 | 43 / 56 ms | 1,005 / 0 / 0 | 98,102 / 0 B |
+
+FPS 统计 `present()` 成功返回；操作负载含主动 Hold、录制、读回、回放及 100 行 CSV 导出。两种负载分开测，不能把主动暂停或全部延误直接归因于渲染。主镜像 5,434,000 B，Motion Lab 108,004 B，应用堆不含映像、栈和 framebuffer。基线为短测，不是长期保证。
+
+复测方法见 [Motion Lab](motion-lab.md)。本地证据位于 `target/tsx/board/tsx-wave2-b399225.json`、`target/tsx/board/tsx-auto2-b399225.json`、`target/tsx/final/`、`target/tsx/os-package/`。这些构建目录可能被清理；保留独立验收归档，不用新结果覆盖原始记录。
+
+**发行与专项待验**（与 Phase 1 分开追踪）：
+
+- [ ] 30 分钟实时长稳，记录分段统计、调度、内存、丢样与停止清理。
+- [ ] 定位基线操作负载的 7 次延误，区分主动 Hold 和非预期延迟。
+- [ ] Photo 新版独立实机验收。宿主按应用 ID 授权，不能靠改 ID 假定可测；保护已有应用与相册数据，不放宽生产权限。
+- [ ] 其他桌面平台发行 CI、独立安装和校验。起点仅有 macOS arm64 本地分发验证。
+- [ ] 确认 EEG 功能代码的公开范围。决定前不推送、不改写历史；不将私人数据加入源码或安装包。
+- [ ] 触摸到光子、撕裂、功耗单独实测，缺仪器时明确未测，不阻塞与这些指标无关的开发。
+
+## Phase 1 · Exodus — 0.6.0 引擎独立化（当前）
+
+**首个证明：Photo 保持原有权限和行为，通用编译器无需知道相册是什么。** 第二个证明是在没有 dangoOS 源码的环境里独立构建、测试和分发通用 SDK。先贯通实际路径，再决定哪些边界需要独立 crate。
+
+### 执行清单
+
+- [x] **GEN-001 · P0 基线** — 对齐上表提交与现有证据。记录编译、ABI、资源占用、分发、板测的可复跑检查，区分复用结果和新增测量。
+- [x] **GEN-002 · P0 耦合清单** — 逐项标出 `@dango/sdk`、`embedts.s31`、硬编码服务名、S31 编译/链接、`.etapp`、Mosaico USB、dangoOS 工厂构建及 vendored 副本。分类为通用契约、目标后端、产品实现或测试样例，给出迁移去向及验证方式。
+- [x] **GEN-003 · P0 标准 SDK** — 迁移至 `@embedts/sdk`，同步导出、诊断、调用方、工作区、锁文件和包产物；不保留旧包名别名。保持外部 SDK 自定义包名与导出解析，不把新包名硬编码成编译条件。
+- [x] **GEN-004 · P0 元数据** — 将 SDK 能力、CPU/工具链、宿主 ABI、服务版本、交付格式与部署传输解耦。S31 profile 显式选择原有后端；缺失必需服务、版本冲突或目标不匹配应在适当阶段明确拒绝。
+- [x] **GEN-005 · P0 类型化扩展** — 建立可声明的参数/返回类型、服务名、版本及 `requires` / `optional` 协议。覆盖错误参数、未知/缺失服务、可选降级、宿主拒绝及传输失败。高频设备和绘图保留紧凑二进制路径。扩展声明不能授予宿主权限。
+- [x] **GEN-006 · P0 Photo 迁移** — 相册 SDK 与业务归 dangoOS；通用降级器移除 `listPhotos`、`drawPhoto`、`removePhoto` 特判。用真实 Photo 和独立自定义服务夹具验证新增服务无需改编译器；保留应用身份、路径、权限及错误语义。基础引擎回归不得要求产品源码。
+- [x] **GEN-007 · P0 通用 AOT** — 提取 TS / TSX 类型语义、组件、布局、颜色、数值及通用 Rust 生成。目标特有的三元组、链接、重定位、映像和部署留在后端。用原有正反例、语义测试及 S31 构建对照。
+- [x] **GEN-008 · P0 Runtime 与生命周期** — 提取通用数值、字符串、数组、异步、内存、服务与 UI 接口。约定 `START / POLL / STOP`、等待取消、借用回复有效期、异常退出、分配与回收归属；验证中途停止、失败清理和重复启停。不可依赖组件卸载钩子兜底。静态集成不得强占宿主的全局分配器或 panic 策略。
+- [x] **GEN-009 · P0 独立宿主** — 复用现有 ui-host 测试，补充不需要 dangoOS、LVGL、屏幕或 USB 的最小宿主。运行生成的真实应用代码，验证时钟、等待、按键、能力降级、错误和 STOP；不只检查生成字符串。
+- [x] **GEN-010 · P0 两仓集成** — 同步示例、工厂应用、SDK、固件接入、工具与 CI、发行物选择和版本校验。通用 SDK 只保留标准能力，产品扩展单独交付。检查协议副本一致性与应用载荷源码排除。
+- [ ] **GEN-011 · P0 回归** — 两仓全量检查、脱离 checkout 的 SDK/CLI、仅 Rust 工具的原生构建、8 个示例与 5 个工厂应用等效覆盖、匹配版本内可复现构建、主镜像/Recovery/资源预算、S31 短测与 30 分钟长稳。对比同负载的 FPS、miss、P95/P99、丢样、STOP、Flash/RAM；显著回退先排查。缺硬件时仅标记主机通过。
+- [x] **GEN-012 · P1 接入文档** — 更新架构、SDK 迁移、宿主 ABI、扩展开发和最小工程；在独立目录照文档跑通。列明已支持目标与剩余限制。
+
+### 起点与验证入口
+
+| 路径（相对各自仓库） | 核查内容 |
+| --- | --- |
+| `typescript/packages/sdk/`、`rust/builder/src/workspace.rs`、`rust/builder/tests/sdk.rs` | SDK 元数据、任意包名能力解析、当前 `s31` 锁定 |
+| `rust/builder/src/aot/`（原 `s31/lower/`）、`rust/runtime/`、`rust/builder/src/s31/module/` | TSX 降级、通用服务与实例生命周期、动态入口 |
+| `rust/device/`、`rust/ui-rslvgl/`、`tests/integration/ui-host/` | 复用已有设备协议、View 适配及生成代码测试，不重复建设 |
+| `rust/builder/src/app.rs`、`s31/image.rs` 与 `usb.rs`（后两者同属 `rust/builder/src/`） | 封装、S31 载荷验证、Mosaico 安装过程 |
+| dangoOS `firmware/os/src/apps/ts/` | `capabilities.rs`、`peripherals.rs`、`photos.rs`、加载、宿主和授权 |
+| dangoOS `vendor/embedts-device/`、`vendor/embedts-ui-rslvgl/`、`tools/build_apps.py` | 发行时宿主依赖来源、工厂应用版本约束 |
+
+起点全量入口：EmbedTS `./scripts/check.sh`，dangoOS `./tools/check.sh`。按各自仓库当前文档核对环境；测试工具依赖与最终用户的原生构建、部署依赖分开验收。参见 [Exodus 迁移与验证](exodus.md)、[架构](architecture.md)、[宿主 ABI](host-abi.md)、[TSX](tsx.md)、[测试](../tests/README.md)。
+
+**阶段完成条件**：独立引擎构建不读取 dangoOS checkout；新增产品服务只需扩展声明与宿主实现；Photo 与其他应用权限、行为及性能回归有证据；设备未验项不得标为已通过。此轮不铺开全套 GPIO、控件库、模拟器或多架构后端。
+
+## Phase 2 · Freedom — 0.7.0 独立原生运行
+
+1. **Static Mode**：在动态 `.etapp` 之外提供 Rust 静态集成及 `libembedts_app.a`、`embedts_app.h`、能力清单、内存报告。目标命令形态 `embedts build src/main.ts --target <triple> --mode static --emit staticlib`。静态工程不要求加载器、文件系统、显示或 USB。
+2. **C / Rust Host SDK**：定义可版本化的 ABI、回调所有权、时钟、日志、等待、错误、内存、启动/轮询/停止契约；提供真实 C 链接与 Rust 工程。静态链接不等于零堆，明确分配器和栈需求。
+3. **两个参考宿主**：先在桌面无界面宿主运行真实产物，再在可用的非 S31 板上跑独立固件。以日志、定时、逻辑按键、输出、异步等待、启停及释放为验证集。
+4. **移植证明**：同一 TS 业务源码分别构建 dangoOS 动态版和独立固件静态版，比较外部行为。再选另一种 CPU 架构验证跨架构能力。同一厂商的第二块板不能证明跨厂商适配；不预设必须迁移 RTOS。
+
+## Phase 3 · Bloom — 0.8.0 现代前端体验
+
+- 在 Phase 1/2 的应用生命周期上实现页面与组件挂载、卸载和资源作用域。正常卸载发通知，取消、异常和强停由宿主收尾。
+- 引入轻量 `signal` / `computed`，覆盖事件、计时器和传感器唤醒。静态依赖直接生成局部更新；不确定时保守重算。比较实际求值次数、更新指令和内存，不引入 Virtual DOM。
+- 主题包含颜色、字体、间距、圆角，静态值编译期展开。先做 Switch、Slider、Progress、Image、Icon，再评估列表、容器、导航、输入和弹层。
+- 将当前单屏 16 控件限制演进为可校验的宿主能力与资源预算，保留超限诊断。以计数器和异步设备仪表验证重复挂载、卸载、局部更新及无泄漏。
+
+## Phase 4 · Pulse — 0.9.0 图形与资源优化
+
+- 编译器辅助推导脏区，覆盖旧/新位置、相交、遮挡及裁剪；与完整重绘逐像素对照，不能证明安全时回退。
+- 明确 View / Canvas 混合渲染的缓冲区所有权、合成顺序、触摸路由、局部刷新和 DMA 完成边界，再开放内嵌画布。此前保持互斥租用。
+- dangoOS 专项：TE 等待、DMA 与绘制调度、触摸和 LVGL 优先级、跨核竞争、I²C 排队与反压、IMU 按需采样、待机和恢复。用分阶段耗时和独立物理测量验证。
+- Nano / Micro / Graphics / UI / Full 是按需能力组合，共用一套运行时。评估固定容量、受限无堆子集及静态内存规划，给出每种配置的实际镜像、栈、堆和缓冲预算。
+
+## Phase 5 · Ecosystem — 1.0.0 开发者生态
+
+- 按真实宿主需求扩展 GPIO、I²C、SPI、UART、PWM、ADC、音频和网络。独立固件可开放板级资源，产品宿主可只暴露逻辑服务。原生应用与固件同信任级，能力协商不等同隔离沙箱。
+- 在无界面宿主基础上实现桌面模拟器：TSX 预览、输入模拟、IMU 回放、分辨率切换、控件树、内存与帧耗时、增量构建和快速重启。
+- 统一 `init / check / dev / build / push / monitor / inspect / doctor`，提供可独立安装的工具链、SDK、最小 C/Rust 工程、目标与能力矩阵和第三方扩展示例。
+- 1.0 的判断依据：独立接入可复现、标准能力和扩展边界稳定、静态与动态模式都有实机证据、资源约束透明、开发者可不依赖产品仓库完成首个应用。
+
+## 执行记录
+
+每条记录包含日期、任务、两仓相关提交或变更范围、验证命令/证据、结论、待验或阻塞项及下一步。大体积日志、私有数据和设备凭据不写入本文件。
+
+| 日期 | 任务 | 证据与结论 | 下一步 |
+| --- | --- | --- | --- |
+| 2026-12-14 | 规划起点 | 已记录两仓候选基线；不代表 Genesis 代码已实现 | GEN-001 |
+| 2026-12-14 | GEN-001,002 | 两仓 HEAD 与冻结值一致；读取 Phase 0 独立归档并复核两套 SHA256SUMS，仅复核存档，不计作新板测。见 [Exodus 核查表](exodus.md)。新证据另存 target/genesis/ | GEN-003 迁移标准 SDK；GEN-004 拆分 profile，GEN-005/006 类型化扩展与 Photo |
+| 2026-12-14 | GEN-003,004 | 0.6.0-dev.1 开发身份隔离旧候选；@embedts/sdk + embedts.contract，profile 分离 CPU、工具链、ABI、封装与传输。pnpm 离线迁移，rust 下 cargo test --locked --offline -p embedts-builder --test sdk 9 项通过；分发复验留 GEN-011。 | GEN-005 绑定扩展到 TS 符号；GEN-006 验证 Photo 与自定义宿主 |
+| 2026-12-14 | GEN-005,006 | rust 下 cargo test --locked --offline -p embedts-builder --test extensions 2 项、pnpm -C typescript typecheck 通过。产品声明位于 dangoOS apps/extensions/album；在 Runtime 提取前，target/genesis/photo-proof/photo 与原工厂 main.etapp 经 cmp 字节相同。未触碰设备 Photo。 | GEN-007 提取 AOT；GEN-008 独立 Runtime 与生命周期 |
+| 2026-12-14 | GEN-007 | 通用降级位于 rust/builder/src/aot，S31 仅链接与封装。cargo test --workspace --offline 通过（target/genesis/runtime.log）；新 Runtime 生成 Motion Lab 108324 B。设备 generation 7 Ready。 | GEN-008/009 真实应用生命周期与独立宿主；并行 GEN-010、011；S31 仅运行隔离 ID，不刷写 |
+| 2026-12-14 | GEN-008,009 | no_std embedts-runtime、按实例持有的 ABI bridge 与 Instance 已提取；分配器和 panic 仅动态模板安装。headless 禁用 USB，用真实 TS 产物验证时钟按键、取消、失败、重复启停和借用回复，4 项通过；生成代码宿主 11 + Runtime 3 + TSX 5 通过；记录见 target/genesis/{headless3,ui-tests3,clippy3}.log。新应用在基线固件短测 1500 帧 miss=1；操作 482 帧 miss=6。长稳运行中。 | GEN-010 固件与交付集成；GEN-011 脱离 checkout 和全回归，GEN-012 接入文档 |
+| 2026-12-14 | GEN-010 | dangoOS 24f5a4b：5 个工厂应用 --offline --check 与 8 个示例复编通过，载荷不含 TS 源码。协议源码一致，Photo 合成相册宿主 2 项通过；扩展单独打包，SDK 与 wrapper 离线分发验证通过。见 target/genesis/final/{rebuild.json,vendor.log,photo-host.log,distribution-check.json}。 | GEN-012 独立接入文档验收；GEN-011 两仓回归和实机长稳 |
+| 2026-12-14 | GEN-012 | 按 docs/exodus.md 在临时目录用解包后的 CLI 和 SDK 运行，空 PATH 检查、仅 Rust 离线构建，计量服务自动推导必选 v3 / 可选 v2。独立 Photo 缺扩展会拒绝，加入 @dango/album 后与工厂 81,348 B 完全相同。见 target/genesis/final/{detached.json,doc-test.log,headless.log}。 | GEN-011 固件打包与实机长稳；完成分段复核及独立验收归档 |
+| 2026-12-14 | GEN-011-主机 | 两仓 ./scripts/check.sh 与 ./tools/check.sh 通过；dangoOS 24f5a4b 主镜像 5,436,032 B（+2,032），内部静态区和主栈不变。Recovery、ROM、预算、main/full ZIP、SHA256SUMS 及五个载荷比对通过。新镜像未刷。第 132 个 10 s 窗出现 1 个无效磁场快照，新增分段分析及非零退出回归。见 target/genesis/final/。 | GEN-011 实机长稳存在异常，保留严格验收门槛；等 STOP 回执，导出逐段数据并核查传感器路径 |

@@ -18,6 +18,7 @@ const RELA_SIZE: u32 = 8;
 const RELA_ENTRY: u32 = 9;
 const RELATIVE: u32 = 3;
 
+#[cfg(feature = "mosaico-usb")]
 pub(crate) fn validate_abi(header: &[u8; 12]) -> Result<()> {
     if !header.starts_with(MAGIC) {
         return Err("invalid S31 App image".into());

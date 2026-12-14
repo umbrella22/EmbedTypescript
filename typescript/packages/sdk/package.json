@@ -1,7 +1,7 @@
 {
-  "name": "@dango/sdk",
+  "name": "@embedts/sdk",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0-dev.1",
   "type": "module",
   "exports": {
     "./system": "./src/api/system.d.ts",
@@ -15,7 +15,7 @@
     "./canvas": "./src/api/canvas.ts"
   },
   "embedts": {
-    "s31": {
+    "contract": {
       "abi": 4,
       "libraries": ["./canvas"],
       "capabilities": {

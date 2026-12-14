@@ -7,6 +7,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
   cargo test --workspace --locked --offline
 )
 (
+  cd tests/integration/headless
+  cargo fmt --all --check
+  cargo test --locked --offline
+)
+(
   cd rust/ui-rslvgl
   cargo fmt --all --check
   cargo test --locked --offline

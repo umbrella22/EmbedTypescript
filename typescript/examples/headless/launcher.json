@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "ts-headless",
+  "entry": "scripts/main.ts",
+  "display_name": "Headless",
+  "visible": false,
+  "optional": { "output.feedback": 1 }
+}

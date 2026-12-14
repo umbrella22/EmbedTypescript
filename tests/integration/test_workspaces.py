@@ -20,9 +20,9 @@ class Workspaces(unittest.TestCase):
 
     def test_real_sdk_type_only_async_native_and_helpers(self):
         sources = [
-            'import {sleep,nowMs} from "@dango/sdk/system";export async function main():Promise<number>{await sleep(1);return nowMs();}',
-            'import {emit} from "@dango/sdk/native";export function main():number{emit(42);return 42;}',
-            'import {Random} from "@dango/sdk/game";import {print} from "@dango/sdk/system";export function main():number{print("workspace");return new Random(1).int(0, 42);}',
+            'import {sleep,nowMs} from "@embedts/sdk/system";export async function main():Promise<number>{await sleep(1);return nowMs();}',
+            'import {emit} from "@embedts/sdk/native";export function main():number{emit(42);return 42;}',
+            'import {Random} from "@embedts/sdk/game";import {print} from "@embedts/sdk/system";export function main():number{print("workspace");return new Random(1).int(0, 42);}',
         ]
         with tempfile.TemporaryDirectory(prefix='embedts-sdk-') as temporary:
             root = Path(temporary)
@@ -35,7 +35,8 @@ class Workspaces(unittest.TestCase):
     def test_legacy_dango_imports_are_no_longer_resolved(self):
         with tempfile.TemporaryDirectory(prefix='embedts-legacy-import-') as temporary:
             entry = Path(temporary) / 'main.ts'
-            for specifier, function in [('dango:host', 'emit'), ('dango:system', 'nowMs')]:
+            for specifier, function in [('dango:host', 'emit'), ('dango:system', 'nowMs'),
+                                        ('@dango/sdk/system', 'nowMs')]:
                 with self.subTest(specifier=specifier):
                     entry.write_text(f'import {{ {function} }} from "{specifier}";export function main():number{{return 42;}}')
                     result = subprocess.run([self.compiler, 'check', entry, '--sdk', SDK], capture_output=True, text=True)
@@ -47,13 +48,13 @@ class Workspaces(unittest.TestCase):
             entry = Path(temporary) / 'main.ts'
             for operation in ('hardware.button', 'input.button', 'output.tone', 'power.battery'):
                 with self.subTest(operation=operation):
-                    entry.write_text('import {request} from "@dango/sdk/native";'
+                    entry.write_text('import {request} from "@embedts/sdk/native";'
                                      'export async function main():Promise<number>{'
                                      f'return (await request("{operation}", "[]")) as number;}}')
                     result = subprocess.run([self.compiler, 'check', entry, '--sdk', SDK],
                                             capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn('use the typed @dango/sdk/device operation', result.stderr)
+                    self.assertIn('use the typed device operation', result.stderr)
 
     def test_copied_compiler_and_sdk_build_without_checkout_or_node(self):
         with tempfile.TemporaryDirectory(prefix='embedts-detached-') as temporary:
@@ -64,10 +65,10 @@ class Workspaces(unittest.TestCase):
             shutil.copytree(SDK, sdk, ignore=shutil.ignore_patterns('node_modules'))
             package = sdk / 'package.json'
             manifest = json.loads(package.read_text())
-            manifest['embedts']['s31']['fixture_metadata'] = 'SDK-private'
+            manifest['embedts']['contract']['fixture_metadata'] = 'SDK-private'
             package.write_text(json.dumps(manifest))
             (root / 'sensor.ts').write_text('''
-                import { readMotion, feedback, supports, buttonPressed } from "@dango/sdk/device";
+                import { readMotion, feedback, supports, buttonPressed } from "@embedts/sdk/device";
                 export async function read(): Promise<number> {
                     if (await supports("output.feedback", 1)) await feedback();
                     const pin = await buttonPressed(3);
@@ -79,7 +80,7 @@ class Workspaces(unittest.TestCase):
                 (root / extra).write_text('export const privateAsset = 123;')
             (root / 'main.ts').write_text('''
                 import {read as sample} from "./sensor";
-                import {cell} from "@dango/sdk/canvas";
+                import {cell} from "@embedts/sdk/canvas";
                 export async function main():Promise<number> {
                     const r = cell({x:0,y:0,width:100,height:100},2,1,0,0);
                     try { return await sample(); } catch { return r.width; }
@@ -104,9 +105,9 @@ class Workspaces(unittest.TestCase):
             identity = json.loads(subprocess.check_output([compiler, '--version']))
             self.assertEqual(report['toolchain'], identity)
             self.assertEqual(report['sdk']['version'], manifest['version'])
-            self.assertEqual(report['sdk']['s31'], {
-                'abi': identity['s31']['abi'],
-                'capabilities': manifest['embedts']['s31']['capabilities'],
+            self.assertEqual(report['sdk']['contract'], {
+                'abi': identity['profile']['abi'],
+                'capabilities': manifest['embedts']['contract']['capabilities'],
             })
             launcher = json.loads((output / 'detached/launcher.json').read_text())
             self.assertEqual(launcher['requires'], {'input.button': 1, 'sensor.motion': 2})
@@ -116,6 +117,7 @@ class Workspaces(unittest.TestCase):
             self.assertFalse([path for path in (output / 'detached').rglob('*')
                               if path.suffix.lower() in ('.ts', '.tsx', '.mts', '.cts')])
             self.assertFalse((output / 'detached/embedts.workspace.json').exists())
+            self.assertFalse((output / 'detached' / sdk.name).exists())
 
 
 if __name__ == '__main__':

@@ -146,3 +146,64 @@ impl Lower<'_> {
         Ok(())
     }
 }
+
+impl Lower<'_> {
+    /// Resolve the actual checked declaration. Do not accept an ambient overload,
+    /// a declaration re-exported from another module or a sync/variadic function.
+    pub(super) fn validate_operation(&mut self, name: Ast, module: &str) -> Result<()> {
+        let ty = self.checker.get_type_at_location(name);
+        let signatures = self
+            .checker
+            .get_signatures_of_type_exported(ty, super::SignatureKind::Call);
+        let [signature] = signatures else {
+            return Err(self.error(name, "extension requires one function signature"));
+        };
+        let declaration = signature
+            .declaration()
+            .filter(|node| node.kind() == Kind::FunctionDeclaration)
+            .filter(|&node| {
+                ast::get_source_file_of_node(node).is_some_and(|file| {
+                    Path::new(file.file_name()) == self.workspace.modules[module]
+                })
+            })
+            .ok_or_else(|| self.error(name, "extension requires a local .d.ts function"))?;
+        if !declaration.type_parameters().is_empty()
+            || declaration.parameters().len() != signature.parameters().len()
+            || declaration.parameters().iter().any(|p| {
+                p.postfix_token().is_some()
+                    || p.as_parameter_declaration().dot_dot_dot_token().is_some()
+                    || p.as_parameter_declaration().initializer().is_some()
+            })
+        {
+            return Err(self.error(
+                name,
+                "extension parameters must be required and non-generic",
+            ));
+        }
+        for &param in signature.parameters() {
+            let ty = self.checker.get_type_of_symbol_exported(param);
+            if !self.kind(ty).scalar()
+                && !(self.kind(ty) == super::ValueKind::Array && {
+                    let inner = self.array_item(ty, name)?;
+                    self.kind(inner) == super::ValueKind::Number
+                })
+            {
+                return Err(self.error(
+                    name,
+                    "extension parameters require string, number, boolean or number[]",
+                ));
+            }
+        }
+        let promise = self
+            .checker
+            .get_return_type_of_signature_exported(*signature);
+        let ty = self.awaited(promise, name)?;
+        if promise.symbol().is_none_or(|s| s.name() != "Promise")
+            || self.checker.get_promised_type_of_promise(promise) != Some(ty)
+            || ty == self.checker.get_undefined_type()
+        {
+            return Err(self.error(name, "extension must return a single Promise<T>"));
+        }
+        Ok(())
+    }
+}

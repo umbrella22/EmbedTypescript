@@ -25,7 +25,26 @@ impl Lower<'_> {
             return Err(self.error(callee, "requires a named call target"));
         }
         let symbol = self.symbol(callee)?;
+        if let Some(op) = self.extension_imports.get(&symbol).cloned() {
+            if !awaited || json_cast {
+                return Err(self.error(node, "extension calls require await"));
+            }
+            self.services
+                .extension(op.clone())
+                .map_err(|e| self.error(node, e))?;
+            return self.service_call(node, args, &op.service);
+        }
         let external = self.imports.get(&symbol).copied();
+        // Register calls, not imports or mere construction of TSX values.
+        let standard = match external {
+            Some("open") => Some("display"),
+            Some("exists" | "readText" | "writeText") => Some("storage"),
+            Some("mount" | "render" | "runView" | "pollActions") => Some("view"),
+            _ => None,
+        };
+        if let Some(service) = standard {
+            self.services.standard.insert(service.into());
+        }
         if let Some("request" | "requestVoid") = external {
             if !awaited
                 || args.len() != 2
@@ -52,13 +71,10 @@ impl Lower<'_> {
                             | "audio.tone"
                     )
                 {
-                    return Err(self.error(
-                        node,
-                        "use the typed @dango/sdk/device operation instead of JSON",
-                    ));
+                    return Err(self.error(node, "use the typed device operation instead of JSON"));
                 }
                 if device::requires_version(op.text()) {
-                    self.services.insert(op.text().to_owned());
+                    self.services.standard.insert(op.text().to_owned());
                 }
             }
             let values = self.arguments(args)?.join(", ");
@@ -177,7 +193,7 @@ impl Lower<'_> {
             if count != args.len() {
                 return Err(self.error(node, "invalid device arguments"));
             }
-            self.services.insert(op.to_string());
+            self.services.standard.insert(op.to_string());
             match external {
                 Some("readBattery") => return self.battery(node),
                 Some("feedback") => return Ok("sdk::device::feedback(sdk).await?".into()),
@@ -192,17 +208,7 @@ impl Lower<'_> {
                 }
                 _ => {}
             }
-            let promise = self.checker.get_type_at_location(node);
-            let ty = self.awaited(promise, node)?;
-            let decode = self.decode_json(ty, "&reply", node)?;
-            // Emit the same bytes as JSON.stringify([args...]) without a
-            // temporary Value tree or a second number serializer on the MCU.
-            let mut out = String::from("{ let mut json = String::new(); ");
-            self.write_json_array(args, &mut out)?;
-            out.push_str(&format!(
-                "let reply=sdk.request_json(String::from({op:?}), json).await?; {decode} }}"
-            ));
-            return Ok(out);
+            return self.service_call(node, args, op);
         }
         if external == Some("rgb") && args.len() == 1 {
             return self.color(args[0], true);
@@ -377,7 +383,6 @@ impl Lower<'_> {
             let arguments = self.arguments(args)?.join(", ");
             return Ok(match name {
                 "fround" => format!("(({arguments}) as f32 as f64)"),
-                "sqrt" | "sin" | "cos" | "atan2" => format!("libm::{name}({arguments})"),
                 _ => format!("sdk::{name}({arguments})"),
             });
         }
@@ -439,7 +444,7 @@ impl Lower<'_> {
             "rect" => ("rect", 5, "?"),
             "line" => ("line", 5, "?"),
             "waveform" => {
-                self.services.insert("display.waveform".into());
+                self.services.standard.insert("display.waveform".into());
                 ("waveform", 8, "?")
             }
             "fillCircle" => ("fill_circle", 4, "?"),
@@ -702,6 +707,24 @@ impl Lower<'_> {
         Ok(format!("{{ let json = {json}; {decoded} }}"))
     }
 
+    fn service_call(&mut self, node: Ast, args: &[Ast], op: &str) -> Result<String> {
+        let promise = self.checker.get_type_at_location(node);
+        let ty = self.awaited(promise, node)?;
+        let decode = if self.kind(ty) == ValueKind::Void {
+            "()".to_owned()
+        } else {
+            self.decode_json(ty, "&reply", node)?
+        };
+        // Emit the same bytes as JSON.stringify([args...]) without a
+        // temporary Value tree or a second number serializer on the MCU.
+        let mut out = String::from("{ let mut json = String::new(); ");
+        self.write_json_array(args, &mut out)?;
+        out.push_str(&format!(
+            "let reply=sdk.request_json(String::from({op:?}), json).await?; {decode} }}"
+        ));
+        Ok(out)
+    }
+
     fn write_json_array(&mut self, elements: &[Ast], out: &mut String) -> Result<()> {
         out.push_str("json.push('['); ");
         for (i, &value) in elements.iter().enumerate() {
@@ -766,7 +789,20 @@ impl Lower<'_> {
     }
 
     fn decode_json(&mut self, ty: P<Type>, json: &str, node: Ast) -> Result<String> {
-        Ok(match self.kind(ty) {
+        // The decoder checks JSON primitives, not literal values. Reject narrow
+        // types at every depth rather than trust an unchecked host response.
+        let kind = self.kind(ty);
+        if kind.scalar()
+            && ty != self.checker.get_number_type()
+            && ty != self.checker.get_boolean_type()
+            && ty != self.checker.get_string_type()
+        {
+            return Err(self.error(
+                node,
+                "JSON replies require broad primitive types, not literal types",
+            ));
+        }
+        Ok(match kind {
             ValueKind::Number => format!("sdk::decode_number({json})?"),
             ValueKind::Bool => format!("sdk::decode_boolean({json})?"),
             ValueKind::Text => format!("sdk::decode_string({json})?"),

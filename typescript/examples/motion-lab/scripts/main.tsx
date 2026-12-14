@@ -1,7 +1,7 @@
-import { open, rgb, Screen } from "@dango/sdk/display";
-import { at, boolArg, setAt } from "@dango/sdk/game";
-import { nowMs, print } from "@dango/sdk/system";
-import { readMotion, readTouch, supports, feedback, Motion, Touch } from "@dango/sdk/device";
+import { open, rgb, Screen } from "@embedts/sdk/display";
+import { at, boolArg, setAt } from "@embedts/sdk/game";
+import { nowMs, print } from "@embedts/sdk/system";
+import { readMotion, readTouch, supports, feedback, Motion, Touch } from "@embedts/sdk/device";
 import { save, load, exportChunk, width, rows } from "./recording";
 
 const bg = rgb("#07121d");

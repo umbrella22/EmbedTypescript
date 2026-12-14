@@ -8,7 +8,7 @@
     "build": "node ../build.mjs"
   },
   "dependencies": {
-    "@dango/sdk": "workspace:*"
+    "@embedts/sdk": "workspace:*"
   },
   "devDependencies": {
     "@embedts/builder": "workspace:*"

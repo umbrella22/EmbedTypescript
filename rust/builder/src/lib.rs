@@ -1,9 +1,13 @@
-//! Host-only TypeScript frontend and dangoOS application builder.
+//! Host-only TypeScript frontend and native application builder.
+mod aot;
 mod app;
+mod extensions;
 mod frontend;
+mod profile;
 mod s31;
 mod services;
 mod subset;
+#[cfg(feature = "mosaico-usb")]
 mod usb;
 mod workspace;
 
@@ -28,14 +32,19 @@ pub struct BuildOptions {
     pub offline: bool,
 }
 
+/// Deployment support is a property of the installed tools, not of the target ISA or SDK.
+pub const TRANSPORTS: &[&str] = &[
+    #[cfg(feature = "mosaico-usb")]
+    "mosaico-usb-v1",
+];
+
 pub fn toolchain_identity() -> serde_json::Value {
     serde_json::json!({
         "name":"embedts", "version":env!("CARGO_PKG_VERSION"),
         "tsrs":TSRS_VERSION, "tsrs_commit":TSRS_COMMIT,
         "typescript":TYPESCRIPT_VERSION, "typescript_commit":TYPESCRIPT_COMMIT,
         "implementation":"rust", "sdk_mode":"external",
-        "s31":{"name":"EmbedTS Application","extension":format!(".{}", app::NATIVE_APP_EXTENSION),
-            "abi":s31::ABI_VERSION,"rust_target":s31::RUST_TARGET}
+        "profile":AppTarget::default().identity(),"transports":TRANSPORTS
     })
 }
 
@@ -78,20 +87,13 @@ fn with_workspace<T: Send + 'static>(
         .map_err(|_| "TypeScript compiler thread panicked".to_string())?
 }
 
-/// Type-check and lower the entry for S31 without invoking Cargo.
+/// Type-check and lower the entry without linking a target image.
 pub fn check(input: impl AsRef<Path>) -> Result<String> {
     check_with_options(input, &BuildOptions::default())
 }
 
 pub fn check_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<String> {
-    Ok(s31::check(input.as_ref(), options)?.lowered.source)
-}
-
-pub(crate) struct CompiledModule {
-    pub bytes: Vec<u8>,
-    pub sdk: Option<serde_json::Value>,
-    pub native_sources: Vec<PathBuf>,
-    pub services: std::collections::BTreeSet<String>,
+    Ok(aot::check(input.as_ref(), options)?.lowered.source)
 }
 
 pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
@@ -99,7 +101,8 @@ pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
 }
 
 pub fn compile_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<Vec<u8>> {
-    Ok(s31::compile(input.as_ref(), options, TargetInstall::CheckOnly)?.bytes)
+    let checked = aot::check(input.as_ref(), options)?;
+    AppTarget::default().link(&checked.lowered, options, TargetInstall::CheckOnly)
 }
 
 pub(crate) fn write_package(bytes: &[u8], output: &Path) -> Result<()> {
@@ -141,14 +144,16 @@ pub fn build_with_install(
     {
         return Err("use .etapp for the native build output".into());
     }
-    let compiled = s31::compile(input.as_ref(), options, install)?;
-    write_package(&compiled.bytes, output)?;
-    Ok(compiled.bytes.len())
+    let checked = aot::check(input.as_ref(), options)?;
+    let bytes = AppTarget::default().link(&checked.lowered, options, install)?;
+    write_package(&bytes, output)?;
+    Ok(bytes.len())
 }
 
 pub use app::{
     build_app, build_app_for_target, build_app_for_target_with_install, build_app_with_options,
-    AppTarget,
 };
+pub use profile::AppTarget;
 pub use s31::{check_toolchain as check_s31_toolchain, TargetInstall, ABI_VERSION as S31_ABI};
+#[cfg(feature = "mosaico-usb")]
 pub use usb::push_app;

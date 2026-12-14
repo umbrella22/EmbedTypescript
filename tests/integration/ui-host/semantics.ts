@@ -1,5 +1,5 @@
 // This exact entry runs in Node and is lowered by the S31 compiler in build.rs.
-import { print } from "@dango/sdk/system";
+import { print } from "@embedts/sdk/system";
 
 function numbers(values: number[]): string {
   let text = "";

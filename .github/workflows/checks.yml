@@ -24,6 +24,7 @@ jobs:
           test ! -d ../typescript
           cargo fmt --all --check
           cargo test --workspace --locked --offline
+          cargo test -p embedts-builder --no-default-features --locked --offline
           cargo build -p embedts-builder --locked --offline
       - name: Install libclang for the LVGL host tests
         run: |
@@ -38,6 +39,14 @@ jobs:
           cargo test --locked --offline --features escope
       - name: Restore integration sources
         run: git sparse-checkout disable
+      - name: Run generated programs without USB, LVGL or a product checkout
+        working-directory: tests/integration/headless
+        run: |
+          cargo fetch --locked
+          cargo fmt --all --check
+          cargo test --locked --offline
+          cargo tree --locked --offline > dependencies.txt
+          if grep -E 'serialport |rs_lvgl|embedts-ui-rslvgl' dependencies.txt; then exit 1; fi
       - name: Check real SDK and integration protocols
         env:
           EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts

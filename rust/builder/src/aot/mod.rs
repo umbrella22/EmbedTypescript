@@ -1,9 +1,11 @@
-//! Lower a checked TypeScript entry to Rust for the S31 module template.
+//! Lower a checked TypeScript entry to Rust against the portable Runtime.
+use crate::BuildOptions;
 use crate::{
     frontend::location,
     workspace::{RustModule, SdkCapability, Workspace},
     Result,
 };
+use std::path::{Path, PathBuf};
 mod calls;
 mod color;
 mod device;
@@ -74,9 +76,10 @@ struct Lower<'a> {
     workspace: &'a Workspace,
     sdk_types: HashMap<P<Symbol>, ValueKind>,
     imports: HashMap<P<Symbol>, &'static str>,
+    extension_imports: HashMap<P<Symbol>, crate::extensions::Operation>,
     rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
     used_rust_modules: BTreeSet<String>,
-    services: BTreeSet<String>,
+    services: crate::services::Dependencies,
     bindings: HashMap<P<Symbol>, Binding>,
     functions: HashMap<P<Symbol>, Ast>,
     aliases: HashMap<P<Symbol>, P<Symbol>>,
@@ -93,7 +96,7 @@ struct Lower<'a> {
 
 pub(crate) struct Lowered {
     pub source: String,
-    pub services: BTreeSet<String>,
+    pub services: crate::services::Dependencies,
     pub rust_modules: Vec<RustModule>,
 }
 
@@ -124,9 +127,10 @@ pub(crate) fn lower(
         workspace,
         sdk_types,
         imports: HashMap::new(),
+        extension_imports: HashMap::new(),
         rust_imports: HashMap::new(),
         used_rust_modules: BTreeSet::new(),
-        services: BTreeSet::new(),
+        services: crate::services::Dependencies::default(),
         bindings: HashMap::new(),
         functions: HashMap::new(),
         aliases: HashMap::new(),
@@ -224,7 +228,7 @@ impl Lower<'_> {
     fn error(&self, node: Ast, message: impl std::fmt::Display) -> String {
         let file = ast::get_source_file_of_node(node).unwrap_or(self.file);
         let start = tsrs_scanner::get_token_pos_of_node(node, file, false);
-        format!("{}: S31 AOT {message}", location(&file, start))
+        format!("{}: EmbedTS AOT {message}", location(&file, start))
     }
 
     fn line(&mut self, line: impl AsRef<str>) {
@@ -276,6 +280,20 @@ impl Lower<'_> {
             let import = item.as_import_specifier();
             let original = import.property_name().unwrap_or(import.name()).text();
             let symbol = self.symbol(import.name())?;
+            if let Some(functions) = self.workspace.extensions.get(module) {
+                if clause_node.is_type_only() || item.is_type_only() {
+                    continue;
+                }
+                let operation = functions.get(original).ok_or_else(|| {
+                    self.error(
+                        item,
+                        format!("undeclared extension operation {module}::{original}"),
+                    )
+                })?;
+                self.validate_operation(import.name(), module)?;
+                self.extension_imports.insert(symbol, operation.clone());
+                continue;
+            }
             let supported =
                 self.workspace
                     .sdk_capabilities
@@ -1244,4 +1262,25 @@ fn unparenthesized(mut node: Ast) -> Ast {
         node = node.as_parenthesized_expression().expression();
     }
     node
+}
+
+pub(crate) struct CheckedModule {
+    pub lowered: Lowered,
+    pub sdk: Option<serde_json::Value>,
+    pub build_inputs: Vec<PathBuf>,
+}
+
+pub(crate) fn check(input: &Path, options: &BuildOptions) -> Result<CheckedModule> {
+    crate::with_workspace(input, options, |workspace, input, temporary| {
+        Ok(CheckedModule {
+            lowered: crate::frontend::lower(workspace, input, temporary)?,
+            sdk: workspace.sdk.clone(),
+            build_inputs: workspace
+                .rust_modules
+                .values()
+                .map(|module| module.directory.clone())
+                .chain(workspace.package_inputs.iter().cloned())
+                .collect(),
+        })
+    })
 }

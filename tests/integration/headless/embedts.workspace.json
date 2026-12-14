@@ -1,0 +1,4 @@
+{
+  "sdk": "../../../typescript/packages/sdk",
+  "packages": ["meter"]
+}

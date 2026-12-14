@@ -24,7 +24,7 @@ def main():
     manifests = [args.app.resolve() / "launcher.json"] if args.app else [
         ROOT / "typescript/examples" / name / "launcher.json"
         for name in ("hello", "games/2048", "games/dino", "games/flappy", "games/snake",
-                     "tools/photo", "system-demo", "motion-lab")
+                     "headless", "system-demo", "motion-lab")
     ]
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))

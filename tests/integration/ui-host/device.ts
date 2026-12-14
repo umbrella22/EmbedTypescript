@@ -1,6 +1,6 @@
-import { readMotion, readTouch, supports, tone, buttonPressed, readBattery, getStringArg, getRgbArg } from "@dango/sdk/device";
-import { numberArray, u32 } from "@dango/sdk/numeric";
-import { print } from "@dango/sdk/system";
+import { readMotion, readTouch, supports, tone, buttonPressed, readBattery, getStringArg, getRgbArg } from "@embedts/sdk/device";
+import { numberArray, u32 } from "@embedts/sdk/numeric";
+import { print } from "@embedts/sdk/system";
 import { nested, readOr as count } from "./recovery";
 
 export async function main(): Promise<number> {

@@ -4,7 +4,7 @@
     "typescript/examples/games/2048",
     "typescript/examples/games/dino",
     "typescript/examples/games/flappy",
-    "typescript/examples/games/snake",
-    "typescript/examples/tools/photo"
-  ]
+    "typescript/examples/games/snake"
+  ],
+  "profile": "s31"
 }

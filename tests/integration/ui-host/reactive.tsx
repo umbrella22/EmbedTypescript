@@ -1,4 +1,4 @@
-import { runView } from "@dango/sdk/view";
+import { runView } from "@embedts/sdk/view";
 import { Counter as Panel } from "./Counter";
 
 export async function main(): Promise<void> {

@@ -10,7 +10,7 @@ import test from 'node:test';
 import { findProject, installManifest, resolveCompiler, version } from '../src/toolchain.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/embedts.mjs', import.meta.url));
-const identity = { name: 'embedts', implementation: 'rust', version, s31: { abi: 2, extension: '.etapp', rust_target: 'riscv32imafc-unknown-none-elf' } };
+const identity = { name: 'embedts', implementation: 'rust', version, profile: { id: 's31', cpu: 'riscv32imafc', delivery: 'etapp', abi: 2, extension: '.etapp', rust_target: 'riscv32imafc-unknown-none-elf' } };
 const temporary = () => mkdtempSync(join(tmpdir(), 'embedts-toolchain-'));
 
 function distribution(root, selectedIdentity = identity) {
@@ -33,7 +33,7 @@ test('installation pins identity and resolves the project from a child directory
     const binary = await installManifest(file, root);
     assert.equal(resolveCompiler(root, '').binary, binary);
     assert.equal(findProject(join(root, 'examples', 'nested')), root);
-    assert.deepEqual(JSON.parse(readFileSync(join(root, 'embedts-toolchain.json'))).s31, identity.s31);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'embedts-toolchain.json'))).profile, identity.profile);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -66,10 +66,12 @@ test('target and ABI locks reject otherwise matching toolchain versions', posix,
   try {
     const { file } = distribution(root);
     await installManifest(file, root);
-    distribution(root, { ...identity, s31: { ...identity.s31, abi: 4 } });
-    await assert.rejects(installManifest(file, root), /differs from embedts-toolchain.json/);
-    distribution(root, { ...identity, s31: { ...identity.s31, rust_target: 'different-target' } });
-    await assert.rejects(installManifest(file, root), /differs from embedts-toolchain.json/);
+    for (const field of ['id', 'cpu', 'rust_target', 'abi', 'delivery', 'extension']) {
+      distribution(root, { ...identity, profile: { ...identity.profile, [field]: field === 'abi' ? 4 : 'other' } });
+      await assert.rejects(installManifest(file, root), /differs from embedts-toolchain.json/);
+    }
+    distribution(root, { ...identity, transports: [] });
+    await installManifest(file, root); // A build-only tool does not change the native image profile.
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

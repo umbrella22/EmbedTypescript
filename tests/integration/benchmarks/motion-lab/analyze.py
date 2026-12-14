@@ -9,6 +9,13 @@ APP = "ts-motion-lab"
 HEADER = "ms,ax,ay,az,gx,gy,gz,mx10,my10,mz10,valid"
 
 
+class InvalidSnapshots(ValueError):
+    """Keep diagnostics for a complete run without certifying its data."""
+    def __init__(self, report):
+        super().__init__('invalid sensor snapshots')
+        self.report = {**report, 'status': 'failed', 'reason': str(self)}
+
+
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -20,16 +27,17 @@ def counters(line, fields):
     return {name: int(values[name]) for name in fields.split()}
 
 
-def analyze(text, seconds=1800, self_test=False):
+def analyze(text, seconds=1800, self_test=False, *, app_id=APP, include_segments=False):
     # Match one run only. Do not silently mix cumulative counters across restarts.
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,63}", app_id), "invalid application id")
     source = text.splitlines()
-    start = [i for i, line in enumerate(source) if f"native app start id={APP}" in line]
-    stop = [i for i, line in enumerate(source) if f"native app stop id={APP} ok=true" in line]
+    start = [i for i, line in enumerate(source) if f"native app start id={app_id} " in line + " "]
+    stop = [i for i, line in enumerate(source) if f"native app stop id={app_id} ok=true" in line]
     require(len(start) == len(stop) == 1 and start[0] < stop[0], "expected one start and clean stop")
     lines = source[start[0]:stop[0]]
-    require(any(f"app first-frame id={APP} " in line for line in lines), "missing first frame")
-    messages = [line.split(f"ts[{APP}]> ", 1)[1] for line in lines if f"ts[{APP}]> " in line]
-    stats = [line for line in lines if f"native stats id={APP} " in line]
+    require(any(f"app first-frame id={app_id} " in line for line in lines), "missing first frame")
+    messages = [line.split(f"ts[{app_id}]> ", 1)[1] for line in lines if f"ts[{app_id}]> " in line]
+    stats = [line for line in lines if f"native stats id={app_id} " in line]
     require(len(stats) == 1, "expected a final allocation report")
     final = counters(stats[0], "live peak allocs max_poll_us")
     require(final['live'] == 0, "live application allocations after STOP")
@@ -47,11 +55,16 @@ def analyze(text, seconds=1800, self_test=False):
         require(abs(f['ms'] - (len(reports) + 1) * 10000) < 1000, 'missing 10 s report')
         require(f['n'] and f['p50'] <= f['p95'] <= f['p99'] <= f['max'], 'invalid frame histogram')
         require(imu['drop'] == imu['gaps'] == 0, 'stream dropped or skipped samples')
-        require(imu['a'] == imu['g'] == imu['m'] == imu['n'] > 0, 'invalid sensor snapshots')
+        previous = reports[-1]['imu'] if reports else dict(n=0, a=0, g=0, m=0)
+        count = imu['n'] - previous['n']
+        require(count > 0, 'stalled IMU')
+        require(all(0 <= imu[k] - previous[k] <= count for k in 'agm'), 'invalid sensor counters')
+        current['invalid'] = {k: count - (imu[k] - previous[k]) for k in 'agm'}
         require(heap['live'] <= heap['peak'] <= final['peak'], 'invalid heap statistics')
         if reports:
             prev = reports[-1]
-            require(imu['n'] > prev['imu']['n'] and f['n'] > prev['frames']['n'], 'stalled workload')
+            require(f['n'] > prev['frames']['n'], 'stalled workload')
+            require(f['miss'] >= prev['frames']['miss'], 'miss counter reset')
         reports.append(current)
         current = {}
     require(reports and not current and f['ms'] >= seconds * 1000, 'incomplete measurement interval')
@@ -74,19 +87,43 @@ def analyze(text, seconds=1800, self_test=False):
                   imu_hz=round(rate, 4), frames=f, imu=imu, allocations=final,
                   heap_live_range=[min(r['heap']['live'] for r in reports), max(r['heap']['live'] for r in reports)],
                   csv_rows=max(0, len(csv)-1))
+    if include_segments:
+        # The firmware logs cumulative histograms, so only counts and times can
+        # be differenced. Never present cumulative percentiles as windowed ones.
+        segments = []
+        ms = frames = missed = samples = 0
+        for snapshot in reports:
+            frame = snapshot['frames']
+            imu = snapshot['imu']
+            segments.append(dict(end_ms=frame['ms'], duration_ms=frame['ms'] - ms,
+                                 frames=frame['n'] - frames, miss=frame['miss'] - missed,
+                                 imu_samples=imu['n'] - samples, heap_live=snapshot['heap']['live'],
+                                 invalid=snapshot['invalid'], cumulative_pending=imu['pending'],
+                                 cumulative_p95=frame['p95'], cumulative_p99=frame['p99']))
+            ms, frames, missed, samples = frame['ms'], frame['n'], frame['miss'], imu['n']
+        result['segments'] = segments
+    if any(any(row['invalid'].values()) for row in reports):
+        raise InvalidSnapshots(result)
     return result, csv
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
+    parser.add_argument('--app-id', default=APP, help='exact ID of the installed test copy')
+    parser.add_argument('--segments', action='store_true', help='include 10 s count deltas and cumulative percentiles')
     parser.add_argument('--seconds', type=int, default=1800)
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--csv', type=Path, help='new destination for self-test data')
     args = parser.parse_args()
     if args.csv and not args.self_test:
         parser.error('--csv requires --self-test')
-    report, rows = analyze(args.log.read_text(), args.seconds, args.self_test)
+    try:
+        report, rows = analyze(args.log.read_text(), args.seconds, args.self_test,
+                               app_id=args.app_id, include_segments=args.segments)
+    except InvalidSnapshots as error:
+        print(json.dumps(error.report, indent=2))
+        raise SystemExit(str(error)) from None
     if args.csv:
         with args.csv.open('x') as stream:
             stream.write('\n'.join(rows) + '\n')

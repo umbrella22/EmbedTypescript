@@ -18,6 +18,12 @@ S31 ABI 4 使用 32 位小端 RISC-V ILP32F。[`rust/device/src/abi.rs`](../rust
 - 宿主在请求回调返回前复制输入。应用在 `POLL` 调用 `reply_service` 读取状态码和借用的字节区间，并在下次服务请求或 `STOP` 前读完。非零状态码的字节为 UTF-8 错误文本。
 - 原生代码与固件权限相同。应用来源与固件采用同等信任。
 
+### 运行时与宿主责任
+
+[Instance](../rust/runtime/src/instance.rs) 从 Idle 开始，`start(future)` 立即进行第一次轮询。Pending 后由宿主在请求完成时调用 `poll()`。正常完成或返回错误都进入 Finished，禁止再次轮询或重启，直至 `stop()`；停止可重复。无任务时 `poll()` 返回错误。单实例操作必须串行，不支持重入。该执行器不用自唤醒：宿主安排下一次轮询。
+
+动态映像的宿主必须提供稳定的 `Api`、唯一状态槽和有效上下文，持续到 STOP 完成。动态模板独占该映像的分配回调和 panic 策略，同一映像同一时刻只能运行一个实例。`request_*` 必须先复制输入；`reply_service` 即使返回空切片也必须给合法非空指针，成功、拒绝、无效 JSON 和未接受请求是不同结果。适配层在借期内解码或复制，不能缓存 `Bytes` 指针。取消时宿主先取消或完成等待，不能向已停止的实例投递旧回执。随后 STOP 丢弃 future 和实例、清空状态槽，最后由宿主释放 View、画布、订阅和输出。异常停止不能依赖 UI 卸载通知；原生 panic 不具备异常隔离保证。
+
 ## display.waveform v1
 
 服务复用 ABI 4 的 `surface.draw`，无需扩大调用表。`operation = 0x100 + n`，`2 ≤ n ≤ 10`。`coordinates[0]` 的低、高 16 位依次为起点 x 和等间距 step，随后五个字按低位在前的顺序各携带两个 y；所有分量均为有符号 16 位数。相邻批共享一个端点。宿主使用 `Draw::waveform_lines()` 还原同色线段，走原有裁剪和损坏区逻辑。没有跨边界指针。
@@ -26,7 +32,7 @@ S31 ABI 4 使用 32 位小端 RISC-V ILP32F。[`rust/device/src/abi.rs`](../rust
 
 ## 声明式 View
 
-View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并成每个控件一条更新，将点击索引映射为类型化 action。协议定义在 `rust/ui-rslvgl/src/wire.rs`。
+View 使用稳定键和有序控件列表。SDK 将文字和矩形变动合并成每个控件一条更新，将点击索引映射为类型化 action。协议定义在 [`rust/device/src/view_wire.rs`](../rust/device/src/view_wire.rs)。
 
 | 请求首字节 | 字节布局 | 成功回执 |
 | --- | --- | --- |

@@ -194,7 +194,7 @@ importers:
 
   examples/games/2048:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../../packages/sdk
     devDependencies:
@@ -204,7 +204,7 @@ importers:
 
   examples/games/dino:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../../packages/sdk
     devDependencies:
@@ -214,7 +214,7 @@ importers:
 
   examples/games/flappy:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../../packages/sdk
     devDependencies:
@@ -224,7 +224,7 @@ importers:
 
   examples/games/snake:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../../packages/sdk
     devDependencies:
@@ -232,9 +232,19 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/builder
 
+  examples/headless:
+    dependencies:
+      '@embedts/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@embedts/builder':
+        specifier: workspace:*
+        version: link:../../packages/builder
+
   examples/hello:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
     devDependencies:
@@ -244,7 +254,7 @@ importers:
 
   examples/motion-lab:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
     devDependencies:
@@ -254,23 +264,13 @@ importers:
 
   examples/system-demo:
     dependencies:
-      '@dango/sdk':
+      '@embedts/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
     devDependencies:
       '@embedts/builder':
         specifier: workspace:*
         version: link:../../packages/builder
-
-  examples/tools/photo:
-    dependencies:
-      '@dango/sdk':
-        specifier: workspace:*
-        version: link:../../../packages/sdk
-    devDependencies:
-      '@embedts/builder':
-        specifier: workspace:*
-        version: link:../../../packages/builder
 
   packages/builder: {}
 

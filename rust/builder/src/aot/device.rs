@@ -11,9 +11,6 @@ const OPERATIONS: &[(&str, &str, usize)] = &[
     ("buttonPressed", Service::Button.name(), 1),
     ("tone", Service::Tone.name(), 2),
     ("feedback", Service::Feedback.name(), 0),
-    ("listPhotos", "photos.list", 1),
-    ("drawPhoto", "photos.draw", 6),
-    ("removePhoto", "photos.remove", 2),
 ];
 
 pub(super) fn operation(name: &str) -> Option<(&'static str, usize)> {
@@ -35,7 +32,7 @@ impl Lower<'_> {
         Ok(format!("{{ let b=sdk::device::battery(sdk).await?; Record{record} {{ f_valid:b.flag(0,1),f_percent:b.unsigned(1),f_millivolts:b.unsigned(2),f_milliamps:b.signed(3),f_charging:b.flag(4,1) }} }}"))
     }
     pub(super) fn input(&mut self, node: Ast, motion: bool, timeout: &str) -> Result<String> {
-        self.services.insert(
+        self.services.standard.insert(
             if motion {
                 Service::Motion.name()
             } else {

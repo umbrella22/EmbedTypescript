@@ -1,11 +1,11 @@
-import { open, rgb } from "@dango/sdk/display";
-import { cell, waveform, meter } from "@dango/sdk/canvas";
+import { open, rgb } from "@embedts/sdk/display";
+import { cell, waveform, meter } from "@embedts/sdk/canvas";
 import {
   readTouch, readMotion, supports, readBattery, buttonPressed,
   getStringArg, getRgbArg,
-} from "@dango/sdk/device";
-import { readText } from "@dango/sdk/storage";
-import { print, sleep } from "@dango/sdk/system";
+} from "@embedts/sdk/device";
+import { readText } from "@embedts/sdk/storage";
+import { print, sleep } from "@embedts/sdk/system";
 
 async function recover(): Promise<number> {
   try {

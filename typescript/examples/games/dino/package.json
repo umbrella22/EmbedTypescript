@@ -7,7 +7,7 @@
     ".": "./scripts/main.ts"
   },
   "dependencies": {
-    "@dango/sdk": "workspace:*"
+    "@embedts/sdk": "workspace:*"
   },
   "devDependencies": {
     "@embedts/builder": "workspace:*"

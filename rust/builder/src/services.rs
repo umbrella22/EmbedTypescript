@@ -1,5 +1,5 @@
 //! Launcher contracts are negotiated before starting a USB transaction.
-use crate::{s31, Result};
+use crate::{extensions::Operation, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -8,7 +8,7 @@ pub(crate) struct Services {
     pub required: BTreeMap<String, u16>,
     pub optional: BTreeMap<String, u16>,
 }
-fn valid(name: &str) -> bool {
+pub(crate) fn valid(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -47,77 +47,48 @@ impl Services {
         }
         Ok(services)
     }
-    // Even an app without service dependencies must verify the host ABI before begin.
-    pub fn probes(&self) -> impl Iterator<Item = &str> {
-        let mut names = self
-            .required
-            .keys()
-            .chain(self.optional.keys())
-            .map(String::as_str);
-        core::iter::once(names.next().unwrap_or("display")).chain(names)
-    }
-    pub fn negotiate(&self, name: &str, reply: &str) -> Result<()> {
-        let prefix = format!("@ok ts-capabilities {} {name}=", s31::ABI_VERSION);
-        let available = reply
-            .strip_prefix(&prefix)
-            .and_then(|v| v.parse::<u16>().ok())
-            .ok_or_else(|| {
-                format!(
-                    "expected S31 ABI {} capability reply, got: {reply}",
-                    s31::ABI_VERSION
-                )
-            })?;
-        if let Some(&version) = self.required.get(name) {
-            if available < version {
+
+    pub fn merge(&mut self, deps: &Dependencies) -> Result<()> {
+        for name in &deps.standard {
+            if !self.optional.contains_key(name) {
+                self.required.entry(name.clone()).or_insert(1);
+            }
+        }
+        for (name, op) in &deps.extensions {
+            let (selected, other) = if op.optional {
+                (&mut self.optional, &self.required)
+            } else {
+                (&mut self.required, &self.optional)
+            };
+            if other.contains_key(name)
+                || *selected.entry(name.clone()).or_insert(op.version) != op.version
+            {
                 return Err(format!(
-                    "device missing service {name} v{version}; update firmware before uploading"
+                    "launcher conflicts with extension service {name} v{}",
+                    op.version
                 ));
             }
         }
         Ok(())
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn required_and_optional_before_upload() {
-        for bad in [
-            json!({"requires":[]}),
-            json!({"requires":{"a":1},"optional":{"a":1}}),
-            json!({"requires":{"a":0}}),
-            json!({"optional":{"a":65536}}),
-            json!({"requires":{"a":1.1}}),
-            json!({"optional":{" ":1}}),
-        ] {
-            assert!(Services::parse(&bad).is_err());
+
+#[derive(Default)]
+pub(crate) struct Dependencies {
+    pub standard: std::collections::BTreeSet<String>,
+    extensions: BTreeMap<String, Operation>,
+}
+impl Dependencies {
+    pub fn extension(&mut self, op: Operation) -> Result<()> {
+        let name = op.service.clone();
+        if self
+            .extensions
+            .entry(name.clone())
+            .or_insert_with(|| op.clone())
+            != &op
+        {
+            return Err(format!("inconsistent extension contracts for {name}"));
         }
-        assert_eq!(
-            Services::default().probes().collect::<Vec<_>>(),
-            ["display"]
-        );
-        let legacy = "@err bad command: ts-capabilities sample";
-        let s = Services::parse(&json!({"requires":{"sensor.motion":2},"optional":{"future":2}}))
-            .unwrap();
-        assert!(s
-            .negotiate("future", "@ok ts-capabilities 4 future=0")
-            .is_ok());
-        for bad in [
-            legacy,
-            "@ok ts-capabilities 3 sensor.motion=2",
-            "@ok ts-capabilities 4 sensor.motion=1",
-            "@ok ts-capabilities 4 sensor.motion=2 sensor.motion=3",
-            "@err busy",
-        ] {
-            assert!(s.negotiate("sensor.motion", bad).is_err());
-        }
-        assert!(s
-            .negotiate("sensor.motion", "@ok ts-capabilities 4 sensor.motion=2")
-            .is_ok());
-        assert!(Services::parse(&json!({"optional":{"future":1}}))
-            .unwrap()
-            .negotiate("future", legacy)
-            .is_err());
+        Ok(())
     }
 }

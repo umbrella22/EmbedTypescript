@@ -1,6 +1,6 @@
-import { cell, contains, tapped, meter, waveform } from "@dango/sdk/canvas";
-import { open, rgb } from "@dango/sdk/display";
-import { readTouch } from "@dango/sdk/device";
+import { cell, contains, tapped, meter, waveform } from "@embedts/sdk/canvas";
+import { open, rgb } from "@embedts/sdk/display";
+import { readTouch } from "@embedts/sdk/device";
 
 export async function main(): Promise<number> {
   const r = cell({x: 0, y: 10, width: 101, height: 21}, 2, 1, 1, 2);

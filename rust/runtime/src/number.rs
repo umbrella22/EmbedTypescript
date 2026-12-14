@@ -47,14 +47,14 @@ pub fn u32_value(value: f64) -> Result<u32, String> {
 #[inline]
 pub fn remainder(value: f64, divisor: f64) -> f64 {
     let bits = value.to_bits();
-    if let Some(denominator) = u32_magnitude(divisor.to_bits()).filter(|&n| n != 0) {
-        if let Some(magnitude) = integer_magnitude(bits, FRACTION_BITS + 1) {
-            let remainder = match u32::try_from(magnitude) {
-                Ok(small) => small % denominator,
-                Err(_) => (magnitude % u64::from(denominator)) as u32,
-            };
-            return f64::from_bits(f64::from(remainder).to_bits() | (bits & SIGN));
-        }
+    if let Some(denominator) = u32_magnitude(divisor.to_bits()).filter(|&n| n != 0)
+        && let Some(magnitude) = integer_magnitude(bits, FRACTION_BITS + 1)
+    {
+        let remainder = match u32::try_from(magnitude) {
+            Ok(small) => small % denominator,
+            Err(_) => (magnitude % u64::from(denominator)) as u32,
+        };
+        return f64::from_bits(f64::from(remainder).to_bits() | (bits & SIGN));
     }
     value % divisor
 }

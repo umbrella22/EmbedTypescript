@@ -1,4 +1,4 @@
-import { runView } from "@dango/sdk/view";
+import { runView } from "@embedts/sdk/view";
 
 export async function main(): Promise<void> {
   let count = 0;

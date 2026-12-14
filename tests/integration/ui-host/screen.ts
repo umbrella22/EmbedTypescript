@@ -1,4 +1,4 @@
-import { open, type Info, type Screen } from "@dango/sdk/display";
+import { open, type Info, type Screen } from "@embedts/sdk/display";
 
 function width(info: Info): number { return info.width; }
 function height(info: { height: number }): number { return info.height; }

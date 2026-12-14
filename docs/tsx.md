@@ -5,7 +5,7 @@
 ## 一屏原生控件
 
 ```tsx
-import { runView } from "@dango/sdk/view";
+import { runView } from "@embedts/sdk/view";
 
 export async function main(): Promise<void> {
   let count = 0;
@@ -32,7 +32,7 @@ export async function main(): Promise<void> {
 `row`、`column` 和 `grid` 在构建时计算矩形，不占用设备控件。最外层写 `x/y/width/height`，子项继承单元格，不再写坐标。支持嵌套、`padding`、`gap`，网格另有 `columns` 和 `rowGap`。布局参数用非负整数字面量，宽高及列数为正；余下的像素从第一行或列起依次分配。布局外的控件可以使用动态坐标。
 
 ```tsx
-import { open, rgb } from "@dango/sdk/display";
+import { open, rgb } from "@embedts/sdk/display";
 
 export async function main(): Promise<void> {
   const s = open();
@@ -53,4 +53,4 @@ export async function main(): Promise<void> {
 
 [Motion Lab](../typescript/examples/motion-lab/scripts/main.tsx) 的 `controls` 同时定义绘制和点击。仅在 `releases` 变化时传入 `touch` 并令 `hitTest={true}`，此时不绘制、不执行文字表达式，按下和抬起都在同一 `pad` 才运行第一个命中的 `onTap`。命中区域是左闭右开的静态矩形，不包括网格间隙。正常绘制传 `hitTest={false}`，此时不触发动作。
 
-[2048](../typescript/examples/games/2048/scripts/main.tsx) 用 TSX 画标题、背景和结果层，方块动画仍用命令式绘制。[相册](../typescript/examples/tools/photo/scripts/main.tsx) 同样保留图片解码与翻页逻辑。纯 `.ts` 游戏不必迁移。
+[2048](../typescript/examples/games/2048/scripts/main.tsx) 用 TSX 画标题、背景和结果层，方块动画仍用命令式绘制。相册应用和扩展由 dangoOS 提供，见[扩展接入](exodus.md)。纯 `.ts` 游戏不必迁移。

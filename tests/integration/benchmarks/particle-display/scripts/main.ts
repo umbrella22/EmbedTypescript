@@ -1,6 +1,6 @@
-import { open, rgb } from "@dango/sdk/display";
-import { nowMs, print, sleep } from "@dango/sdk/system";
-import { at, boolArg, numberArg, Random } from "@dango/sdk/game";
+import { open, rgb } from "@embedts/sdk/display";
+import { nowMs, print, sleep } from "@embedts/sdk/system";
+import { at, boolArg, numberArg, Random } from "@embedts/sdk/game";
 
 interface Particle {
   offset: number;

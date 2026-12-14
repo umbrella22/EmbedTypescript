@@ -10,8 +10,8 @@ fn sdk(root: &Path, abi: u32) -> BuildOptions {
     fs::write(
         directory.join("package.json"),
         json!({
-            "name":"@dango/sdk", "version":"1.2.3",
-            "embedts":{"s31":{"abi":abi,"capabilities":{
+            "name":"@embedts/sdk", "version":"1.2.3",
+            "embedts":{"contract":{"abi":abi,"capabilities":{
                 "runtime":"./system", "host":"./native", "game":"./game"
             }}},
             "exports":{
@@ -52,7 +52,7 @@ fn reads_borrow_immutable_values_and_keep_reassigned_array_arguments() {
     fs::write(
         &entry,
         r#"
-        import { at } from "@dango/sdk/game";
+        import { at } from "@embedts/sdk/game";
         export function main(): number {
             let values = [40];
             const fixed = [2];
@@ -81,7 +81,7 @@ fn explicit_sdk_overrides_project_and_is_read_on_every_check() {
     let entry = root.path().join("main.ts");
     fs::write(
         &entry,
-        "import {nowMs} from '@dango/sdk/system';export function main():number{return nowMs();}",
+        "import {nowMs} from '@embedts/sdk/system';export function main():number{return nowMs();}",
     )
     .unwrap();
     fs::write(
@@ -118,7 +118,7 @@ fn capabilities_select_imports_from_a_renamed_sdk_and_arbitrary_exports() {
             },
             "embedts":{
                 "sources":"contracts",
-                "s31":{"abi":S31_ABI,"capabilities":{
+                "contract":{"abi":S31_ABI,"capabilities":{
                     "runtime":"./clock","numeric":"./numbers","host":"./native"
                 }}
             }
@@ -186,12 +186,12 @@ fn capabilities_select_imports_from_a_renamed_sdk_and_arbitrary_exports() {
     );
 
     fs::write(&entry, source).unwrap();
-    manifest["embedts"]["s31"] = json!({"abi":S31_ABI});
+    manifest["embedts"]["contract"] = json!({"abi":S31_ABI});
     fs::write(&package, manifest.to_string()).unwrap();
     let error = check_with_options(&entry, &options).unwrap_err();
-    assert!(error.contains("embedts.s31.capabilities"), "{error}");
+    assert!(error.contains("embedts.contract.capabilities"), "{error}");
 
-    manifest["embedts"]["s31"]["capabilities"] = json!({"runtime":"./absent"});
+    manifest["embedts"]["contract"]["capabilities"] = json!({"runtime":"./absent"});
     fs::write(&package, manifest.to_string()).unwrap();
     let error = check_with_options(&entry, &options).unwrap_err();
     assert!(error.contains("must name a package export"), "{error}");
@@ -211,7 +211,7 @@ fn workspace_sdk_can_reference_an_external_dependency() {
     let entry = project.join("main.ts");
     fs::write(
         &entry,
-        "import {nowMs} from '@dango/sdk/system';export function main():number{return nowMs();}",
+        "import {nowMs} from '@embedts/sdk/system';export function main():number{return nowMs();}",
     )
     .unwrap();
     assert!(check(entry).unwrap().contains("sdk.now_ms()"));
@@ -226,7 +226,7 @@ fn view_unions_share_one_native_type_and_bounds_are_checked_during_lowering() {
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&package).unwrap()).unwrap();
     manifest["exports"]["./ui"] = json!("./src/api/view.d.ts");
-    manifest["embedts"]["s31"]["capabilities"]["view"] = json!("./ui");
+    manifest["embedts"]["contract"]["capabilities"]["view"] = json!("./ui");
     fs::write(package, manifest.to_string()).unwrap();
     fs::write(sdk.join("src/api/view.d.ts"), "export * from './nodes.js';").unwrap();
     let declarations = sdk.join("src/api/nodes.d.ts");
@@ -241,7 +241,7 @@ fn view_unions_share_one_native_type_and_bounds_are_checked_during_lowering() {
     fs::write(&declarations, contract).unwrap();
     let entry = root.path().join("main.ts");
     let source = r#"
-        import { button, mount, pollActions, type MountedView } from "@dango/sdk/ui";
+        import { button, mount, pollActions, type MountedView } from "@embedts/sdk/ui";
         const bounds = { x: 0, y: 0, width: 100, height: 30 };
         function nodes() {
             return [button("a", "A", bounds, "a"), button("b", "B", bounds, "b")];
@@ -351,7 +351,7 @@ fn incompatible_sdk_fails_before_replacing_a_package() {
     fs::write(&output, b"previous package").unwrap();
     assert!(build_with_options(entry, &output, &options)
         .unwrap_err()
-        .contains("SDK S31 ABI mismatch"));
+        .contains("SDK host ABI mismatch"));
     assert_eq!(fs::read(output).unwrap(), b"previous package");
 }
 
@@ -359,7 +359,7 @@ fn incompatible_sdk_fails_before_replacing_a_package() {
 fn installed_sdk_private_modules_are_type_checked() {
     let root = tempfile::tempdir().unwrap();
     let original = sdk(root.path(), S31_ABI);
-    let installed = root.path().join("node_modules/@dango/sdk");
+    let installed = root.path().join("node_modules/@embedts/sdk");
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
     fs::rename(original.sdk.unwrap(), &installed).unwrap();
     fs::write(
@@ -375,7 +375,7 @@ fn installed_sdk_private_modules_are_type_checked() {
     let entry = root.path().join("main.ts");
     fs::write(
         &entry,
-        "import {nowMs} from '@dango/sdk/system';export function main():number{return nowMs();}",
+        "import {nowMs} from '@embedts/sdk/system';export function main():number{return nowMs();}",
     )
     .unwrap();
     let error = check_with_options(
@@ -401,7 +401,7 @@ fn rust_imports_link_typed_buffers_and_reject_a_mismatched_crate_signature() {
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&package).unwrap()).unwrap();
     manifest["exports"]["./numeric"] = json!("./src/api/numeric.d.ts");
-    manifest["embedts"]["s31"]["capabilities"]["numeric"] = json!("./numeric");
+    manifest["embedts"]["contract"]["capabilities"]["numeric"] = json!("./numeric");
     fs::write(package, manifest.to_string()).unwrap();
     fs::write(
         sdk.join("src/api/numeric.d.ts"),
@@ -445,7 +445,7 @@ fn rust_imports_link_typed_buffers_and_reject_a_mismatched_crate_signature() {
     fs::write(
         native.join("index.d.ts"),
         r#"
-        import type { F32, F32Buffer } from "@dango/sdk/numeric";
+        import type { F32, F32Buffer } from "@embedts/sdk/numeric";
         export function scale(input: F32Buffer, by: F32, enabled: boolean): F32Buffer;
         export function precise(label: string, input: number[]): number[];
         "#,
@@ -470,8 +470,8 @@ fn rust_imports_link_typed_buffers_and_reject_a_mismatched_crate_signature() {
     fs::write(
         &entry,
         r#"
-        import { f32, u32, f32Buffer, type F32 } from "@dango/sdk/numeric";
-        import { at } from "@dango/sdk/game";
+        import { f32, u32, f32Buffer, type F32 } from "@embedts/sdk/numeric";
+        import { at } from "@embedts/sdk/game";
         import { precise, scale as multiply } from "rust:scale";
         function addOne(value: F32): F32 { return f32.add(value, f32(1)); }
         export function main(): number {

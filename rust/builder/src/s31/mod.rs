@@ -1,19 +1,12 @@
 //! ESP32-S31 application backend for the dangoOS native loader.
 mod image;
-mod lower;
 mod toolchain;
 
-#[cfg(test)]
-#[path = "module/number.rs"]
-mod number;
-
+#[cfg(feature = "mosaico-usb")]
 pub(crate) use image::validate_abi;
-pub(crate) use lower::{lower, Lowered};
 pub use toolchain::TargetInstall;
 
-use crate::{
-    frontend, with_workspace, workspace::RustModule, BuildOptions, CompiledModule, Result,
-};
+use crate::{aot, workspace::RustModule, BuildOptions, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -23,38 +16,17 @@ use std::{
 };
 
 pub const RUST_TARGET: &str = "riscv32imafc-unknown-none-elf";
-pub const ABI_VERSION: u32 = embedts_device::abi::VERSION;
+pub use crate::profile::HOST_ABI as ABI_VERSION;
 const MODULE_MANIFEST: &str = include_str!("module/Cargo.toml");
 const MODULE_LOCK: &str = include_str!("module/Cargo.lock");
 
-pub(crate) struct CheckedModule {
-    pub lowered: Lowered,
-    sdk: Option<serde_json::Value>,
-    native_sources: Vec<PathBuf>,
-}
-
-pub(crate) fn check(input: &Path, options: &BuildOptions) -> Result<CheckedModule> {
-    with_workspace(input, options, |workspace, input, temporary| {
-        Ok(CheckedModule {
-            lowered: frontend::lower_s31(workspace, input, temporary)?,
-            sdk: workspace.sdk.clone(),
-            native_sources: workspace
-                .rust_modules
-                .values()
-                .map(|module| module.directory.clone())
-                .collect(),
-        })
-    })
-}
-
-pub(crate) fn compile(
-    input: &Path,
+pub(crate) fn link(
+    lowered: &aot::Lowered,
     options: &BuildOptions,
     install: TargetInstall,
-) -> Result<CompiledModule> {
-    let checked = check(input, options)?;
-    let manifest = cargo_manifest(&checked.lowered.rust_modules)?;
-    let pure_ts = checked.lowered.rust_modules.is_empty();
+) -> Result<Vec<u8>> {
+    let manifest = cargo_manifest(&lowered.rust_modules)?;
+    let pure_ts = lowered.rust_modules.is_empty();
     let mut cache = cache_dir()?;
     if !pure_ts {
         let mut identity = Sha256::new();
@@ -68,7 +40,7 @@ pub(crate) fn compile(
         cache.set_file_name(format!("s31-abi{ABI_VERSION}-rust-{digest}"));
     }
     let elf = link_cached(
-        &checked.lowered.source,
+        &lowered.source,
         &manifest,
         pure_ts,
         &cache,
@@ -76,12 +48,7 @@ pub(crate) fn compile(
         install,
     )
     .map_err(|error| format!("S31 build in {}: {error}", cache.display()))?;
-    Ok(CompiledModule {
-        bytes: image::pack(&elf)?,
-        sdk: checked.sdk,
-        native_sources: checked.native_sources,
-        services: checked.lowered.services,
-    })
+    image::pack(&elf)
 }
 
 pub fn check_toolchain(install: TargetInstall) -> Result<PathBuf> {
@@ -150,17 +117,31 @@ fn link_cached(
         ("build.rs", include_str!("module/build.rs")),
         ("sections.ld", include_str!("module/sections.ld")),
         ("src/main.rs", include_str!("module/main.rs")),
-        ("src/number.rs", include_str!("module/number.rs")),
-        ("src/device.rs", include_str!("module/device.rs")),
+        (
+            "src/instance.rs",
+            include_str!("../../../runtime/src/instance.rs"),
+        ),
+        (
+            "src/bridge.rs",
+            include_str!("../../../runtime/src/bridge.rs"),
+        ),
+        (
+            "src/number.rs",
+            include_str!("../../../runtime/src/number.rs"),
+        ),
+        (
+            "src/device.rs",
+            include_str!("../../../runtime/src/device.rs"),
+        ),
         (
             "src/device_wire.rs",
             include_str!("../../../device/src/wire.rs"),
         ),
-        ("src/sdk.rs", include_str!("module/sdk.rs")),
-        ("src/view.rs", include_str!("module/view.rs")),
+        ("src/sdk.rs", include_str!("../../../runtime/src/sdk.rs")),
+        ("src/view.rs", include_str!("../../../runtime/src/view.rs")),
         (
             "src/view_wire.rs",
-            include_str!("../../../ui-rslvgl/src/wire.rs"),
+            include_str!("../../../device/src/view_wire.rs"),
         ),
         ("src/abi.rs", include_str!("../../../device/src/abi.rs")),
         ("src/app.rs", rust),

@@ -11,9 +11,9 @@ usage:
   embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
   embedts app SOURCE [--target s31] [--out NEW_DIRECTORY] [source options]
-                     [--port PORT [--run] [--follow]] [--install-target] [--locked] [--offline]
+                     [--port PORT [--transport mosaico-usb-v1] [--run] [--follow]] [--install-target] [--locked] [--offline]
   embedts doctor --target s31 [--install-target]
-  embedts push APP_DIRECTORY --port PORT [--run] [--follow]
+  embedts push APP_DIRECTORY --port PORT [--transport mosaico-usb-v1] [--run] [--follow]
   embedts --version
 
 source options: [--sdk SDK_DIR] [--workspace WORKSPACE_DIR] [--rust-root DIR]
@@ -61,6 +61,20 @@ impl DeviceOptions {
         let port = value(args, "--port")?
             .map(|arg| arg.into_string().map_err(|_| "USB port must be UTF-8"))
             .transpose()?;
+        if let Some(transport) = value(args, "--transport")? {
+            if port.is_none() {
+                return Err("--transport requires --port PORT".into());
+            }
+            if !transport
+                .to_str()
+                .is_some_and(|name| embedts_builder::TRANSPORTS.contains(&name))
+            {
+                return Err(format!(
+                    "unknown transport: {}",
+                    transport.to_string_lossy()
+                ));
+            }
+        }
         let run = switch(args, "--run");
         let follow = switch(args, "--follow");
         if port.is_none() && (run || follow) {

@@ -20,7 +20,7 @@ fn tsx(body: &str) -> Result<String, String> {
     check(&[(
         "main.tsx",
         &format!(
-            r#"import {{ open, rgb }} from "@dango/sdk/display";
+            r#"import {{ open, rgb }} from "@embedts/sdk/display";
     export function main(): void {{ const s=open(); {body} }}"#
         ),
     )])
@@ -123,7 +123,7 @@ fn inline_callbacks_must_have_a_stable_dispatch_site() {
         ("\"refresh\"", "synchronous"),
     ] {
         let source = format!(
-            r#"import {{runView}} from "@dango/sdk/view";
+            r#"import {{runView}} from "@embedts/sdk/view";
             export async function main():Promise<void>{{
                 await runView(()=><view><button key="k" onClick={{{handler}}} text="Test" x={{0}} y={{0}} width={{20}} height={{10}}/></view>);
             }}"#

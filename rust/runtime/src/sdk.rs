@@ -1,4 +1,4 @@
-//! Rust implementations of the SDK operations lowered by the S31 backend.
+//! Rust implementations of the SDK operations emitted by EmbedTS AOT.
 pub use super::abi::Draw;
 use super::number::{i32_value, integer_floor_div};
 pub use super::number::{remainder, u32_value};
@@ -13,6 +13,7 @@ use core::{
     cell::{Cell, Ref, RefCell},
     num::NonZeroU32,
 };
+pub use libm::{atan2, cos, sin, sqrt};
 use serde_json::Value;
 
 #[path = "device.rs"]
@@ -22,19 +23,39 @@ pub mod view;
 
 pub type Result<T> = core::result::Result<T, String>;
 
+/// Single-instance host. A headless implementation needs no surface, View,
+/// transport or device drivers. Missing callbacks fail rather than succeeding
+/// silently. An unsupported capability query must return JSON `false`; an
+/// unavailable request channel is a transport error, not a negative query.
 pub trait Host {
     fn print(&self, text: &str);
     fn now_ms(&self) -> u64;
-    fn open(&self) -> Result<Info>;
-    fn close(&self);
-    fn begin(&self, color: u32) -> Result<()>;
-    fn draw(&self, draw: Draw) -> Result<()>;
-    fn text(&self, x: i32, y: i32, text: &str, size: i32, color: u32) -> Result<()>;
-    async fn present(&self) -> Result<bool>;
     async fn sleep(&self, ms: u32) -> Result<()>;
-    async fn request_json(&self, operation: &str, args: &str) -> Result<Value>;
-    async fn request_view(&self, request: &[u8]) -> Result<Vec<u8>>;
-    async fn request_device(&self, command: crate::device_wire::Command) -> Result<device::Reply>;
+    fn open(&self) -> Result<Info> {
+        Err("no surface".into())
+    }
+    fn close(&self) {}
+    fn begin(&self, _: u32) -> Result<()> {
+        Err("no surface".into())
+    }
+    fn draw(&self, _: Draw) -> Result<()> {
+        Err("no surface".into())
+    }
+    fn text(&self, _: i32, _: i32, _: &str, _: i32, _: u32) -> Result<()> {
+        Err("no surface".into())
+    }
+    async fn present(&self) -> Result<bool> {
+        Err("no surface".into())
+    }
+    async fn request_json(&self, _: &str, _: &str) -> Result<Value> {
+        Err("no service channel".into())
+    }
+    async fn request_view(&self, _: &[u8]) -> Result<Vec<u8>> {
+        Err("no view service".into())
+    }
+    async fn request_device(&self, _: crate::device_wire::Command) -> Result<device::Reply> {
+        Err("no device service".into())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -413,15 +434,20 @@ impl Random {
 
 #[derive(Clone)]
 pub struct Array<T>(Rc<RefCell<Vec<T>>>);
+impl<T: Clone> Default for Array<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl<T: Clone> Array<T> {
     pub fn new() -> Self {
         Self(Rc::new(RefCell::new(Vec::new())))
     }
-    pub(crate) fn from_vec(values: Vec<T>) -> Self {
+    pub fn from_vec(values: Vec<T>) -> Self {
         Self(Rc::new(RefCell::new(values)))
     }
 
-    pub(crate) fn into_vec(self) -> Vec<T> {
+    pub fn into_vec(self) -> Vec<T> {
         // Fresh JSX trees are unique. Snapshot only when TS still holds an alias.
         match Rc::try_unwrap(self.0) {
             Ok(values) => values.into_inner(),
@@ -429,7 +455,7 @@ impl<T: Clone> Array<T> {
         }
     }
 
-    pub(crate) fn borrow_slice(&self) -> Ref<'_, [T]> {
+    pub fn borrow_slice(&self) -> Ref<'_, [T]> {
         Ref::map(self.0.borrow(), Vec::as_slice)
     }
 
@@ -528,7 +554,7 @@ impl<T: Clone> Array<T> {
         Ok(self.clone())
     }
 
-    pub(crate) fn with_capacity(capacity: u32) -> Result<Self> {
+    pub fn with_capacity(capacity: u32) -> Result<Self> {
         let mut values = Vec::new();
         values
             .try_reserve_exact(capacity as usize)
@@ -537,11 +563,11 @@ impl<T: Clone> Array<T> {
     }
 }
 impl Array<f32> {
-    pub(crate) fn len_u32(&self) -> u32 {
+    pub fn len_u32(&self) -> u32 {
         self.0.borrow().len() as u32
     }
 
-    pub(crate) fn get_u32(&self, index: u32) -> Result<f32> {
+    pub fn get_u32(&self, index: u32) -> Result<f32> {
         self.0
             .borrow()
             .get(index as usize)
@@ -549,7 +575,7 @@ impl Array<f32> {
             .ok_or_else(|| invalid_f32_index(index))
     }
 
-    pub(crate) fn set_u32(&self, index: u32, value: f32) -> Result<()> {
+    pub fn set_u32(&self, index: u32, value: f32) -> Result<()> {
         let mut values = self.0.borrow_mut();
         let slot = values
             .get_mut(index as usize)
@@ -558,7 +584,7 @@ impl Array<f32> {
         Ok(())
     }
 
-    pub(crate) fn push_f32(&self, value: f32) -> Result<()> {
+    pub fn push_f32(&self, value: f32) -> Result<()> {
         let mut values = self.0.borrow_mut();
         values.try_reserve(1).map_err(|_| "f32 buffer too large")?;
         values.push(value);
@@ -589,6 +615,11 @@ pub fn set_at<T>(array: &Array<T>, index: f64, value: T) -> Result<()> {
 
 #[derive(Clone)]
 pub struct Set<T>(Rc<RefCell<BTreeSet<T>>>);
+impl<T: Ord + Clone> Default for Set<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl<T: Ord + Clone> Set<T> {
     pub fn new() -> Self {
         Self(Rc::new(RefCell::new(BTreeSet::new())))

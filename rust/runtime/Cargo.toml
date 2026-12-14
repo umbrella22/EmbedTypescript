@@ -1,0 +1,12 @@
+[package]
+name = "embedts-runtime"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+embedts-device = { path = "../device", features = ["view"] }
+dragonbox_ecma = "0.1.12"
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

@@ -29,7 +29,7 @@ def main():
         raise ValueError('distribution must contain exactly one toolchain manifest')
     package_root = args.packages.resolve()
     packages = []
-    for pattern in ('embedts-builder-*.tgz', 'dango-sdk-*.tgz'):
+    for pattern in ('embedts-builder-*.tgz', 'embedts-sdk-*.tgz'):
         found = list(package_root.glob(pattern))
         if len(found) != 1:
             raise ValueError(f'expected exactly one {pattern} package')
@@ -47,10 +47,10 @@ def main():
         toolchain = project / 'node_modules/@embedts/builder/bin/toolchain.mjs'
         launcher = project / 'node_modules/@embedts/builder/bin/embedts.mjs'
         run([node, toolchain, 'install', manifests[0]], project, env)
-        (project / 'embedts.workspace.json').write_text('{"sdk":"node_modules/@dango/sdk"}')
+        (project / 'embedts.workspace.json').write_text('{"sdk":"node_modules/@embedts/sdk"}')
         (project / 'launcher.json').write_text('{"id":"distribution-check","entry":"main.tsx"}')
         (project / 'touch.ts').write_text('''
-            import {readTouch} from "@dango/sdk/device";
+            import {readTouch} from "@embedts/sdk/device";
             export async function taps():Promise<number> {
                 const touch = await readTouch(0);
                 return touch.releases;
@@ -62,8 +62,8 @@ def main():
             }
         ''')
         (project / 'main.tsx').write_text('''
-            import {nowMs} from "@dango/sdk/system";
-            import {Random} from "@dango/sdk/game";
+            import {nowMs} from "@embedts/sdk/system";
+            import {Random} from "@embedts/sdk/game";
             import {Panel} from "./Panel";
             import {taps} from "./touch";
             export async function main():Promise<number> {
@@ -90,7 +90,7 @@ def main():
         assert report['toolchain'] == wrapper_report['toolchain']
         identity = json.loads(run([native, '--version'], project, empty_path))
         assert report['toolchain'] == identity
-        sdk = json.loads((project / 'node_modules/@dango/sdk/package.json').read_text())
+        sdk = json.loads((project / 'node_modules/@embedts/sdk/package.json').read_text())
         assert report['sdk']['version'] == sdk['version']
         assert report['applications'][0]['requires'] == {'input.wait': 1}
         payload = native_output / 'distribution-check/main.etapp'
@@ -98,7 +98,7 @@ def main():
         assert data == (wrapped_output / 'distribution-check/main.etapp').read_bytes()
         assert data[:8] == b'DGTSAOT\0'
         abi, entry, initialized, memory, text_start, text_end, relocations = struct.unpack_from('<7I', data, 8)
-        assert abi == identity['s31']['abi'] == report['sdk']['s31']['abi']
+        assert abi == identity['profile']['abi'] == report['sdk']['contract']['abi']
         assert 0 <= text_start <= entry < text_end <= initialized <= memory
         assert len(data) == 36 + initialized + relocations * 4
         assert report['applications'][0]['sha256'] == hashlib.sha256(data).hexdigest()

@@ -1,3 +1,5 @@
+#![cfg(feature = "mosaico-usb")]
+
 use std::{fs, process::Command};
 
 fn cli() -> Command {
@@ -235,7 +237,7 @@ fn s31_diagnostics_precede_cargo_and_leave_no_package() {
     assert!(!rejected.status.success());
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("main.ts:2:3: S31 AOT unsupported statement SwitchStatement"),
+        diagnostic.contains("main.ts:2:3: EmbedTS AOT unsupported statement SwitchStatement"),
         "{diagnostic}"
     );
     assert!(!out.exists());
@@ -365,4 +367,41 @@ fn push_rejects_nested_source_before_opening_the_port() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("assets/Panel.TSX: source or retired format"));
+}
+
+#[test]
+fn target_and_transport_mismatch_precede_files_and_serial_access() {
+    let id = cli().arg("--version").output().unwrap();
+    let id: serde_json::Value = serde_json::from_slice(&id.stdout).unwrap();
+    assert_eq!(id["profile"]["id"], "s31");
+    assert_eq!(id["profile"]["delivery"], "etapp");
+    assert_eq!(id["transports"][0], "mosaico-usb-v1");
+    assert!(id["profile"].get("transport").is_none());
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("launcher.json"),
+        r#"{"profile":"unknown","id":"wrong-target","entry":"missing.ts"}"#,
+    )
+    .unwrap();
+    let mismatch = cli()
+        .arg("app")
+        .arg(app.path())
+        .arg("--out")
+        .arg(app.path().join("output"))
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("profile mismatch"));
+    for (name, reason) in [
+        ("unknown", "unknown transport"),
+        ("mosaico-usb-v1", "profile mismatch"),
+    ] {
+        let error = cli()
+            .arg("push")
+            .arg(app.path())
+            .args(["--port", "no-device", "--transport", name])
+            .output()
+            .unwrap();
+        assert!(!error.status.success());
+        assert!(String::from_utf8_lossy(&error.stderr).contains(reason));
+    }
 }

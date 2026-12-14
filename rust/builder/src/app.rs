@@ -1,4 +1,6 @@
-use crate::{s31, toolchain_identity, write_package, BuildOptions, Result, TargetInstall};
+use crate::{
+    aot, toolchain_identity, write_package, AppTarget, BuildOptions, Result, TargetInstall,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
@@ -6,11 +8,6 @@ use std::path::{Component, Path, PathBuf};
 // Device registry contract: firmware/os/src/apps/registry::ID_MAX_LEN.
 const APP_ID_MAX_BYTES: usize = 63;
 pub(crate) const NATIVE_APP_EXTENSION: &str = "etapp";
-
-#[derive(Clone, Copy, Debug)]
-pub enum AppTarget {
-    S31,
-}
 
 pub(crate) fn identity(manifest: &Value) -> Result<&str> {
     let id = manifest["id"].as_str().ok_or("launcher requires an id")?;
@@ -41,7 +38,7 @@ fn is_app_output(path: &Path) -> bool {
         return false;
     };
     report["toolchain"]["name"] == "embedts"
-        && report["target"] == "s31"
+        && report["target"] == AppTarget::default().name()
         && report["applications"].as_array().is_some_and(|apps| {
             apps.iter().any(|app| {
                 identity(app).is_ok_and(|id| {
@@ -62,7 +59,12 @@ pub(crate) fn is_source(path: &Path) -> bool {
     })
 }
 
-fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathBuf]) -> Result<()> {
+fn resources(
+    source: &Path,
+    relative: &Path,
+    destination: &Path,
+    build_inputs: &[PathBuf],
+) -> Result<()> {
     for item in std::fs::read_dir(source.join(relative)).map_err(|e| e.to_string())? {
         let item = item.map_err(|e| e.to_string())?;
         let name = item.file_name();
@@ -79,8 +81,8 @@ fn resources(source: &Path, relative: &Path, destination: &Path, native: &[PathB
         }
         let child = relative.join(&name);
         if kind.is_dir() {
-            if !native.contains(&item.path()) && !is_app_output(&item.path()) {
-                resources(source, &child, destination, native)?;
+            if !build_inputs.contains(&item.path()) && !is_app_output(&item.path()) {
+                resources(source, &child, destination, build_inputs)?;
             }
             continue;
         }
@@ -120,7 +122,7 @@ pub fn build_app_with_options(
     output: impl AsRef<Path>,
     options: &BuildOptions,
 ) -> Result<()> {
-    build_app_for_target(source, output, options, AppTarget::S31).map(drop)
+    build_app_for_target(source, output, options, AppTarget::default()).map(drop)
 }
 
 /// Build the application and return the published directory that contains launcher.json.
@@ -150,6 +152,7 @@ pub fn build_app_for_target_with_install(
         &std::fs::read(source.join("launcher.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    target.validate(&manifest)?;
     let identity = identity(&manifest)?.to_owned();
     let mut services = crate::services::Services::parse(&manifest)?;
     let entry = Path::new(
@@ -170,30 +173,24 @@ pub fn build_app_for_target_with_install(
     let parent = output.parent().ok_or("output must name a directory")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temporary = tempfile::Builder::new()
-        .prefix(".dango-app-")
+        .prefix(".embedts-app-")
         .tempdir_in(parent)
         .map_err(|e| e.to_string())?;
     let destination = temporary.path().join(&identity);
     std::fs::create_dir(&destination).map_err(|e| e.to_string())?;
-    let compiled = match target {
-        AppTarget::S31 => s31::compile(&source.join(&entry), options, install)?,
-    };
-    for name in compiled.services {
-        if !services.optional.contains_key(&name) {
-            services.required.entry(name).or_insert(1);
-        }
+    let checked = aot::check(&source.join(&entry), options)?;
+    // Diagnose a conflicting contract before invoking the target linker or rustup.
+    services.merge(&checked.lowered.services)?;
+    let bytes = target.link(&checked.lowered, options, install)?;
+    if !services.optional.is_empty() {
+        manifest["optional"] = json!(services.optional);
     }
     if !services.required.is_empty() {
         manifest["requires"] = json!(services.required);
     }
-    resources(
-        &source,
-        Path::new(""),
-        &destination,
-        &compiled.native_sources,
-    )?;
+    resources(&source, Path::new(""), &destination, &checked.build_inputs)?;
     let compiled_entry = entry.with_extension(NATIVE_APP_EXTENSION);
-    write_package(&compiled.bytes, &destination.join(&compiled_entry))?;
+    write_package(&bytes, &destination.join(&compiled_entry))?;
     manifest["entry"] = json!(compiled_entry.to_string_lossy().replace('\\', "/"));
     std::fs::write(
         destination.join("launcher.json"),
@@ -203,14 +200,14 @@ pub fn build_app_for_target_with_install(
         ),
     )
     .map_err(|e| e.to_string())?;
-    let digest = Sha256::digest(&compiled.bytes);
+    let digest = Sha256::digest(&bytes);
     let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     let report = json!({
-        "target":"s31", "toolchain":toolchain_identity(), "sdk":compiled.sdk,
+        "target":target.name(), "toolchain":toolchain_identity(), "sdk":checked.sdk,
         "applications":[{
             "id":identity, "source":source, "entry":manifest["entry"],
             "requires":services.required, "optional":services.optional,
-            "bytes":compiled.bytes.len(), "sha256":sha256
+            "bytes":bytes.len(), "sha256":sha256
         }]
     });
     std::fs::write(

@@ -1,6 +1,6 @@
-import { at } from "@dango/sdk/game";
-import { readText, writeText } from "@dango/sdk/storage";
-import { print } from "@dango/sdk/system";
+import { at } from "@embedts/sdk/game";
+import { readText, writeText } from "@embedts/sdk/storage";
+import { print } from "@embedts/sdk/system";
 
 // Fixed-width rows: host time ms, acceleration mg, gyro deg/s, magnetic field
 // in tenths of µT and validity flags (1 accel, 2 gyro, 4 magnetic snapshot).

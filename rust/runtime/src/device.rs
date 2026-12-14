@@ -10,8 +10,8 @@ impl Reply {
             return Err("invalid device reply length".into());
         }
         let mut words = [0; 24];
-        for (dst, src) in words.iter_mut().zip(bytes.chunks_exact(4)) {
-            *dst = u32::from_le_bytes(src.try_into().unwrap());
+        for (dst, src) in words.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *dst = u32::from_le_bytes(*src);
         }
         let invalid = match command {
             Command::Touch(_) | Command::Motion(_) => words[2] > 1 || words[12] & !0x17 != 0,

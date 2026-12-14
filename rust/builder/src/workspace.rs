@@ -1,4 +1,4 @@
-use crate::{s31::ABI_VERSION, BuildOptions, Result};
+use crate::{profile::HOST_ABI, BuildOptions, Result};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -7,6 +7,8 @@ use std::{
 
 pub(crate) struct Workspace {
     pub root: PathBuf,
+    pub extensions: crate::extensions::Extensions,
+    pub package_inputs: Vec<PathBuf>,
     pub sdk_files: Vec<PathBuf>,
     pub sdk: Option<Value>,
     pub modules: BTreeMap<String, PathBuf>,
@@ -143,7 +145,7 @@ fn manifest(directory: &Path) -> Result<Value> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn export_specifier(name: &str, subpath: &str) -> Option<String> {
+pub(crate) fn export_specifier(name: &str, subpath: &str) -> Option<String> {
     if subpath == "." {
         Some(name.to_owned())
     } else {
@@ -194,17 +196,17 @@ fn sdk_capabilities(
     let mut capabilities = BTreeMap::new();
     for (key, export) in entries
         .as_object()
-        .ok_or("SDK requires an embedts.s31.capabilities object")?
+        .ok_or("SDK requires an embedts.contract.capabilities object")?
     {
         let &(_, capability) = SdkCapability::MANIFEST_KEYS
             .iter()
             .find(|(name, _)| name == key)
-            .ok_or_else(|| format!("unsupported SDK S31 capability {key:?}"))?;
+            .ok_or_else(|| format!("unsupported SDK capability {key:?}"))?;
         let (specifier, file) = export
             .as_str()
             .and_then(|export| export_specifier(name, export))
             .and_then(|specifier| modules.get_key_value(&specifier))
-            .ok_or_else(|| format!("SDK S31 capability {key:?} must name a package export"))?;
+            .ok_or_else(|| format!("SDK capability {key:?} must name a package export"))?;
         if matches!(
             capability,
             SdkCapability::Host | SdkCapability::Numeric | SdkCapability::Device
@@ -268,6 +270,7 @@ impl Workspace {
         if !config.is_object() {
             return Err("workspace configuration must be an object".into());
         }
+        crate::AppTarget::default().validate(&config)?;
         let sdk_path = match &options.sdk {
             Some(path) => Some(path.clone()),
             None => match config.get("sdk") {
@@ -286,10 +289,12 @@ impl Workspace {
         let mut sdk_files = Vec::new();
         let mut capabilities = BTreeMap::new();
         let mut sdk_libraries = BTreeMap::new();
+        let mut package_inputs = Vec::new();
         if let Some(path) = sdk_path {
             let directory = path
                 .canonicalize()
                 .map_err(|e| format!("SDK {}: {e}", path.display()))?;
+            package_inputs.push(directory.clone());
             let package = manifest(&directory)?;
             let name = package["name"]
                 .as_str()
@@ -299,16 +304,16 @@ impl Workspace {
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .ok_or("SDK requires a version")?;
-            if package["embedts"]["s31"]["abi"].as_u64() != Some(u64::from(ABI_VERSION)) {
+            if package["embedts"]["contract"]["abi"].as_u64() != Some(u64::from(HOST_ABI)) {
                 return Err(format!(
-                    "SDK S31 ABI mismatch: builder requires {}",
-                    ABI_VERSION
+                    "SDK host ABI mismatch: builder requires {}",
+                    HOST_ABI
                 ));
             }
             exports(&directory, &package, &mut modules)?;
-            let entries = &package["embedts"]["s31"]["capabilities"];
+            let entries = &package["embedts"]["contract"]["capabilities"];
             capabilities = sdk_capabilities(entries, name, &modules)?;
-            if let Some(list) = package["embedts"]["s31"].get("libraries") {
+            if let Some(list) = package["embedts"]["contract"].get("libraries") {
                 for subpath in list
                     .as_array()
                     .ok_or("SDK libraries must be an array of exports")?
@@ -358,9 +363,10 @@ impl Workspace {
             sdk = Some(json!({
                 "name": name,
                 "version": version,
-                "s31": {"abi": ABI_VERSION, "capabilities": entries}
+                "contract": {"abi": HOST_ABI, "capabilities": entries}
             }));
         }
+        let mut extensions = crate::extensions::Extensions::new();
         if let Some(packages) = config.get("packages") {
             for package in packages
                 .as_array()
@@ -386,7 +392,12 @@ impl Workspace {
                 if !directory.starts_with(workspace) {
                     return Err("workspace package escapes source workspace".into());
                 }
-                exports(&directory, &manifest(&directory)?, &mut modules)?;
+                let package = manifest(&directory)?;
+                exports(&directory, &package, &mut modules)?;
+                crate::extensions::register(&package, &modules, &mut extensions)?;
+                if package["embedts"].get("services").is_some() {
+                    package_inputs.push(directory);
+                }
             }
         }
         let rust_root = options
@@ -414,6 +425,8 @@ impl Workspace {
         Ok(Self {
             root,
             sdk_files,
+            extensions,
+            package_inputs,
             sdk,
             modules,
             sdk_libraries,

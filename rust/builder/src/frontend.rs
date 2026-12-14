@@ -64,11 +64,11 @@ fn diagnostic_message(d: P<Diagnostic>) -> String {
     message
 }
 
-pub(crate) fn lower_s31(
+pub(crate) fn lower(
     workspace: &Workspace,
     input: &Path,
     temporary: &Path,
-) -> Result<crate::s31::Lowered> {
+) -> Result<crate::aot::Lowered> {
     with_program(
         workspace,
         input,
@@ -82,7 +82,7 @@ pub(crate) fn lower_s31(
                 return Err(diagnostics.join("\n"));
             }
             let mut checker = program.get_type_checker_for_file(ctx, file);
-            crate::s31::lower(file, &mut checker, workspace, program)
+            crate::aot::lower(file, &mut checker, workspace, program)
         },
     )
 }

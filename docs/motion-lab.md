@@ -1,6 +1,6 @@
 # Motion Lab：S31 三轴分析仪
 
-[入口](../typescript/examples/motion-lab/scripts/main.tsx)使用 EmbedTS 0.5.0 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion`、`display.waveform` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
+[入口](../typescript/examples/motion-lab/scripts/main.tsx)使用 EmbedTS 0.6.0-dev.1 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion`、`display.waveform` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
 
 在仓库根目录构建和上传；输出目录必须不存在。不要让另一个串口监视器占用同一设备。
 
@@ -35,10 +35,11 @@ $cli push artifacts/motion/ts-motion-lab --port PORT --run --follow
 ```sh
 # 开发验收工具只读现有日志。用户侧构建与 USB 上传不依赖 Python。
 check=tests/integration/benchmarks/motion-lab/analyze.py
-python3 "$check" soak.log
+python3 "$check" soak.log --segments
 python3 "$check" actions.log --seconds 20 --self-test --csv motion.csv
 ```
 
+- 保护现有记录时，使用尚未安装的临时应用 ID，分析时加 `--app-id <临时ID>` 精确匹配。`--segments` 给出各约 10 秒区间的帧数、错过调度点数和 IMU 样本数；`cumulative_p95` / `cumulative_p99` 仍是从启动起的累计值。`cumulative_pending` 是累计峰值，`invalid.a/g/m` 是区间内无效的加速度、角速度或磁场快照数。即使 `drop=gaps=0`，存在无效快照的完整日志也会输出 `status: failed`、返回非零退出码，不可作为长稳通过证明。
 - 每 10 秒输出一次累计值。`frames.n` 为成功提交次数，`miss` 为越过的 40 ms 调度时刻数。帧间隔直方图以 1 ms 分桶，≥500 ms 均入末桶，`max` 保留实值。百分位数使用最近秩，不平均各分段的百分位数。
 - `imu.n` 只计 `fresh` 的 IMU 项；`drop` 是独立前台环形队列溢出数，`gaps` 为序号与 `n + drop` 不符的观察次数。两项均为零不能证明传感器硬件和上游采集绝无漏采。`pending` 是出队后剩余项数的峰值。`a/g/m` 是有效快照次数，`m` 不是磁场更新次数。
 - `heap.live/peak` 仅统计应用经 ABI 分配器请求的字节，不含固件、加载段、对齐开销、栈或 framebuffer。STOP 后 `live=0` 表示这些申请已释放。`max_poll_us` 是最慢的 START/POLL 同步执行区间，不含在宿主等待的时间。

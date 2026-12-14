@@ -1,4 +1,4 @@
-import { readText } from "@dango/sdk/storage";
+import { readText } from "@embedts/sdk/storage";
 
 export async function readOr(path: string, fallback: number): Promise<number> {
   try {

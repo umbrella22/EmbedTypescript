@@ -9,3 +9,4 @@ __pycache__/
 .DS_Store
 .embedts/
 /.archify/
+/tests/integration/headless/target/

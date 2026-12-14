@@ -21,32 +21,32 @@ export function findProject(start = process.cwd()) {
   }
 }
 
-function s31Target(target) {
+function targetProfile(target) {
   if (!Number.isSafeInteger(target?.abi) || target.abi <= 0 ||
-      target.extension !== '.etapp' || typeof target.rust_target !== 'string' || !target.rust_target) {
+      ['id', 'cpu', 'delivery', 'extension', 'rust_target'].some(key => typeof target[key] !== 'string' || !target[key])) {
     return undefined;
   }
-  return { abi: target.abi, extension: target.extension, rust_target: target.rust_target };
+  return target;
 }
 
 function readConfig(project) {
   const path = join(project, configName);
   if (!existsSync(path)) return undefined;
   const config = JSON.parse(readFileSync(path, 'utf8'));
-  const s31 = s31Target(config.s31);
-  if (typeof config.version !== 'string' || !s31) {
-    throw new Error(`${path}: expected a compiler version and s31 { abi, extension, rust_target }. Update the pin for the native toolchain.`);
+  const profile = targetProfile(config.profile);
+  if (typeof config.version !== 'string' || !profile) {
+    throw new Error(`${path}: expected a compiler version and profile { id, cpu, rust_target, abi, delivery, extension }. Update the pin for the native toolchain.`);
   }
-  return { version: config.version, s31 };
+  return { version: config.version, profile };
 }
 
 export function verifyIdentity(identity, config) {
-  const s31 = s31Target(identity?.s31);
-  if (identity?.name !== 'embedts' || identity.implementation !== 'rust' || identity.version !== version || !s31) {
+  const profile = targetProfile(identity?.profile);
+  if (identity?.name !== 'embedts' || identity.implementation !== 'rust' || identity.version !== version || !profile) {
     throw new Error(`Expected native embedts ${version}; received an incompatible compiler identity`);
   }
-  if (config && (identity.version !== config.version || !isDeepStrictEqual(s31, config.s31))) {
-    throw new Error('Compiler version or S31 target differs from embedts-toolchain.json');
+  if (config && (identity.version !== config.version || !isDeepStrictEqual(profile, config.profile))) {
+    throw new Error('Compiler version or target profile differs from embedts-toolchain.json');
   }
   return identity;
 }
@@ -104,7 +104,7 @@ function installBytes(bytes, manifest, project) {
     // A failed installation leaves the active record and previous binary available.
     renameSync(stagedBinary, destination);
     if (!config) {
-      writeFileSync(join(project, configName), JSON.stringify({ version: identity.version, s31: s31Target(identity.s31) }, null, 2) + '\n', { flag: 'wx' });
+      writeFileSync(join(project, configName), JSON.stringify({ version: identity.version, profile: targetProfile(identity.profile) }, null, 2) + '\n', { flag: 'wx' });
     }
     writeFileSync(join(stage, 'active.json'), JSON.stringify({ ...manifest, binary: undefined }, null, 2) + '\n');
     renameSync(join(stage, 'active.json'), stateFile(project));

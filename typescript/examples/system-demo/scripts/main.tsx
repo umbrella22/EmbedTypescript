@@ -1,6 +1,6 @@
-import { exists, readText, writeText } from "@dango/sdk/storage";
-import { nowMs, parseJsonNumber, print, sleep } from "@dango/sdk/system";
-import { mount, pollActions, render } from "@dango/sdk/view";
+import { exists, readText, writeText } from "@embedts/sdk/storage";
+import { nowMs, parseJsonNumber, print, sleep } from "@embedts/sdk/system";
+import { mount, pollActions, render } from "@embedts/sdk/view";
 
 interface Model {
   launches: number;

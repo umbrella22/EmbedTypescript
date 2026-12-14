@@ -2,13 +2,7 @@ extern crate alloc;
 use embedts_device::wire as device_wire;
 
 use embedts_device::abi;
-#[rustfmt::skip]
-#[path = "../../../rust/builder/src/s31/module/number.rs"]
-mod number;
-#[allow(dead_code, unused_imports)]
-#[rustfmt::skip]
-#[path = "../../../rust/builder/src/s31/module/sdk.rs"]
-mod sdk;
+use embedts_runtime::sdk;
 mod motion;
 mod semantics;
 
