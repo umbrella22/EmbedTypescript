@@ -111,6 +111,26 @@ fn resources(
     Ok(())
 }
 
+/// Shared entry validation for dynamic packaging and static service policy.
+pub(crate) fn source_entry(manifest: &Value) -> Result<PathBuf> {
+    let entry = Path::new(
+        manifest["entry"]
+            .as_str()
+            .ok_or("launcher requires an entry")?,
+    )
+    .to_path_buf();
+    if !crate::typescript(&entry)
+        || crate::declaration(&entry)
+        || entry
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        || entry.as_os_str().is_empty()
+    {
+        return Err("entry must name a relative .ts or .tsx source".into());
+    }
+    Ok(entry)
+}
+
 /// Assemble one TS application into a new directory, publishing only after success.
 /// The launcher ID controls the installed identity independently of the source folder name.
 pub fn build_app(source: impl AsRef<Path>, output: impl AsRef<Path>) -> Result<()> {
@@ -152,24 +172,11 @@ pub fn build_app_for_target_with_install(
         &std::fs::read(source.join("launcher.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    target.validate(&manifest)?;
+    let delivery = crate::profile::Delivery::Dynamic(target);
+    delivery.validate(&manifest)?;
     let identity = identity(&manifest)?.to_owned();
     let mut services = crate::services::Services::parse(&manifest)?;
-    let entry = Path::new(
-        manifest["entry"]
-            .as_str()
-            .ok_or("launcher requires an entry")?,
-    )
-    .to_path_buf();
-    if !crate::typescript(&entry)
-        || crate::declaration(&entry)
-        || entry
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        || entry.as_os_str().is_empty()
-    {
-        return Err("entry must name a relative .ts or .tsx source".into());
-    }
+    let entry = source_entry(&manifest)?;
     let parent = output.parent().ok_or("output must name a directory")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temporary = tempfile::Builder::new()
@@ -178,7 +185,7 @@ pub fn build_app_for_target_with_install(
         .map_err(|e| e.to_string())?;
     let destination = temporary.path().join(&identity);
     std::fs::create_dir(&destination).map_err(|e| e.to_string())?;
-    let checked = aot::check(&source.join(&entry), options)?;
+    let checked = aot::check(&source.join(&entry), options, delivery)?;
     // Diagnose a conflicting contract before invoking the target linker or rustup.
     services.merge(&checked.lowered.services)?;
     let bytes = target.link(&checked.lowered, options, install)?;

@@ -1270,8 +1270,12 @@ pub(crate) struct CheckedModule {
     pub build_inputs: Vec<PathBuf>,
 }
 
-pub(crate) fn check(input: &Path, options: &BuildOptions) -> Result<CheckedModule> {
-    crate::with_workspace(input, options, |workspace, input, temporary| {
+pub(crate) fn check(
+    input: &Path,
+    options: &BuildOptions,
+    delivery: crate::profile::Delivery,
+) -> Result<CheckedModule> {
+    crate::with_workspace(input, options, delivery, |workspace, input, temporary| {
         Ok(CheckedModule {
             lowered: crate::frontend::lower(workspace, input, temporary)?,
             sdk: workspace.sdk.clone(),

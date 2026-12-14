@@ -194,7 +194,7 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
     )
     .map_err(|e| format!("launcher.json: {e}"))?;
     let id = app::identity(&manifest)?;
-    crate::AppTarget::S31.validate(&manifest)?;
+    crate::profile::Delivery::Dynamic(crate::AppTarget::S31).validate(&manifest)?;
     let services = Services::parse(&manifest)?;
     let entry = manifest["entry"]
         .as_str()

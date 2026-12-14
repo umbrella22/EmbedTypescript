@@ -47,6 +47,12 @@ pub trait Host {
     async fn present(&self) -> Result<bool> {
         Err("no surface".into())
     }
+    /// A local registry can answer synchronously. None uses the service channel;
+    /// Some(false) means the host knows the service/version is unavailable.
+    #[cfg(feature = "local-capabilities")]
+    fn local_supports(&self, _: &str, _: u16) -> Option<bool> {
+        None
+    }
     async fn request_json(&self, _: &str, _: &str) -> Result<Value> {
         Err("no service channel".into())
     }

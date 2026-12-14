@@ -34,15 +34,28 @@ impl AppTarget {
             }),
         }
     }
-    pub(crate) fn validate(self, config: &Value) -> Result<()> {
-        if let Some(pin) = config.get("profile") {
-            if pin.as_str() != Some(self.name()) {
-                return Err(format!(
-                    "target profile mismatch: requested {pin}, selected {}",
-                    self.name()
-                ));
-            }
+}
+
+/// A dynamic profile pin is a real restriction, not a default CPU for static builds.
+#[derive(Clone, Copy)]
+pub(crate) enum Delivery {
+    Dynamic(AppTarget),
+    Static,
+}
+impl Delivery {
+    pub fn validate(self, config: &Value) -> Result<()> {
+        let Some(pin) = config.get("profile") else {
+            return Ok(());
+        };
+        match self {
+            Self::Dynamic(target) if pin.as_str() == Some(target.name()) => Ok(()),
+            Self::Dynamic(target) => Err(format!(
+                "target profile mismatch: requested {pin}, selected {}",
+                target.name()
+            )),
+            Self::Static => Err(format!(
+                "target profile mismatch: remove the dynamic profile {pin} for static delivery"
+            )),
         }
-        Ok(())
     }
 }

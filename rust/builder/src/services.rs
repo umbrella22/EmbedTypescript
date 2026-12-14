@@ -1,4 +1,4 @@
-//! Launcher contracts are negotiated before starting a USB transaction.
+//! Collect host requirements independently of delivery and transport.
 use crate::{extensions::Operation, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -75,6 +75,8 @@ impl Services {
 
 #[derive(Default)]
 pub(crate) struct Dependencies {
+    /// Core callbacks are not versioned launcher services.
+    pub core: std::collections::BTreeSet<&'static str>,
     pub standard: std::collections::BTreeSet<String>,
     extensions: BTreeMap<String, Operation>,
 }

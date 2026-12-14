@@ -1,4 +1,4 @@
-use super::{cargo_command, write_if_changed, ABI_VERSION, RUST_TARGET};
+use super::{cargo_command, write_if_changed};
 use crate::Result;
 use std::{
     fs,
@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-/// How to handle a missing Rust target when building an S31 application.
+/// How to handle a missing Rust target when building a native application.
 #[derive(Clone, Copy, Debug)]
 pub enum TargetInstall {
     CheckOnly,
@@ -25,9 +25,9 @@ edition = \"2024\"
 path = \"probe.rs\"
 ";
 
-fn target_libdir(cache: &Path) -> Result<PathBuf> {
+fn target_libdir(cache: &Path, target: &str) -> Result<PathBuf> {
     fs::create_dir_all(cache).map_err(|e| e.to_string())?;
-    let probe = cache.with_file_name(format!("s31-abi{ABI_VERSION}-probe"));
+    let probe = cache.with_file_name("target-probe");
     fs::create_dir_all(&probe).map_err(|e| e.to_string())?;
     write_if_changed(&probe.join("Cargo.toml"), PROBE_MANIFEST).map_err(|e| e.to_string())?;
     write_if_changed(&probe.join("probe.rs"), "#![no_std]\n").map_err(|e| e.to_string())?;
@@ -41,7 +41,7 @@ fn target_libdir(cache: &Path) -> Result<PathBuf> {
             "--offline",
             "--release",
             "--target",
-            RUST_TARGET,
+            target,
         ])
         .arg("--manifest-path")
         .arg(probe.join("Cargo.toml"))
@@ -56,7 +56,7 @@ fn target_libdir(cache: &Path) -> Result<PathBuf> {
         })?;
     if !result.status.success() {
         return Err(format!(
-            "could not query Cargo's Rust compiler for {RUST_TARGET}:\n{}",
+            "could not query Cargo's Rust compiler for {target}:\n{}",
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
@@ -103,7 +103,7 @@ fn rustup(cache: &Path) -> Command {
     rustup
 }
 
-fn matching_rustup_toolchain(cache: &Path, libdir: &Path) -> Option<String> {
+fn matching_rustup_toolchain(cache: &Path, libdir: &Path, target: &str) -> Option<String> {
     let installed = rustup(cache).args(["toolchain", "list"]).output().ok()?;
     if !installed.status.success() {
         return None;
@@ -120,7 +120,7 @@ fn matching_rustup_toolchain(cache: &Path, libdir: &Path) -> Option<String> {
                 toolchain,
                 "rustc",
                 "--target",
-                RUST_TARGET,
+                target,
                 "--print=target-libdir",
             ])
             .output()
@@ -133,7 +133,7 @@ fn matching_rustup_toolchain(cache: &Path, libdir: &Path) -> Option<String> {
             if targets.status.success()
                 && String::from_utf8_lossy(&targets.stdout)
                     .lines()
-                    .any(|line| line.split_whitespace().next() == Some(RUST_TARGET))
+                    .any(|line| line.split_whitespace().next() == Some(target))
             {
                 return Some(toolchain.to_owned());
             }
@@ -142,11 +142,11 @@ fn matching_rustup_toolchain(cache: &Path, libdir: &Path) -> Option<String> {
     None
 }
 
-fn confirm_install(toolchain: &str) -> Result<bool> {
+fn confirm_install(toolchain: &str, target: &str) -> Result<bool> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Ok(false);
     }
-    eprint!("Rust target {RUST_TARGET} is missing from {toolchain}. Install with rustup? [y/N] ");
+    eprint!("Rust target {target} is missing from {toolchain}. Install with rustup? [y/N] ");
     io::stderr().flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
     io::stdin()
@@ -158,24 +158,24 @@ fn confirm_install(toolchain: &str) -> Result<bool> {
     ))
 }
 
-pub(super) fn ensure_target(cache: &Path, install: TargetInstall) -> Result<PathBuf> {
-    let libdir = target_libdir(cache)?;
+pub(crate) fn ensure_target(cache: &Path, target: &str, install: TargetInstall) -> Result<PathBuf> {
+    let libdir = target_libdir(cache, target)?;
     if has_target_libs(&libdir)? {
         return Ok(libdir);
     }
-    let toolchain = matching_rustup_toolchain(cache, &libdir).ok_or_else(|| {
+    let toolchain = matching_rustup_toolchain(cache, &libdir, target).ok_or_else(|| {
         format!(
-            "Rust target {RUST_TARGET} is missing from Cargo's compiler ({}); install its target libraries or select a Rustup toolchain",
+            "Rust target {target} is missing from Cargo's compiler ({}); install its target libraries or select a Rustup toolchain",
             libdir.display()
         )
     })?;
-    let args = ["target", "add", "--toolchain", &toolchain, RUST_TARGET];
+    let args = ["target", "add", "--toolchain", &toolchain, target];
     let command = args.join(" ");
     if !(matches!(install, TargetInstall::Install)
-        || matches!(install, TargetInstall::Prompt) && confirm_install(&toolchain)?)
+        || matches!(install, TargetInstall::Prompt) && confirm_install(&toolchain, target)?)
     {
         return Err(format!(
-            "Rust target {RUST_TARGET} is missing from {toolchain}; run `rustup {command}` or retry with --install-target"
+            "Rust target {target} is missing from {toolchain}; run `rustup {command}` or retry with --install-target"
         ));
     }
 
@@ -186,10 +186,10 @@ pub(super) fn ensure_target(cache: &Path, install: TargetInstall) -> Result<Path
     if !status.success() {
         return Err(format!("rustup {command} failed ({status})"));
     }
-    let libdir = target_libdir(cache)?;
+    let libdir = target_libdir(cache, target)?;
     if !has_target_libs(&libdir)? {
         return Err(format!(
-            "Rust target {RUST_TARGET} is still incomplete in {}; repair it with `rustup target remove --toolchain {toolchain} {RUST_TARGET}`, then `rustup {command}`",
+            "Rust target {target} is still incomplete in {}; repair it with `rustup target remove --toolchain {toolchain} {target}`, then `rustup {command}`",
             libdir.display()
         ));
     }

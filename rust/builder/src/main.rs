@@ -10,6 +10,9 @@ usage:
   embedts check INPUT.ts[x] [--target s31] [source options]
   embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
+  embedts build INPUT.ts[x] --mode static --target TRIPLE --emit staticlib|rust
+                     [--out NEW_DIRECTORY] [--launcher PATH] [source options]
+                     [--install-target] [--locked] [--offline]
   embedts app SOURCE [--target s31] [--out NEW_DIRECTORY] [source options]
                      [--port PORT [--transport mosaico-usb-v1] [--run] [--follow]] [--install-target] [--locked] [--offline]
   embedts doctor --target s31 [--install-target]
@@ -61,6 +64,9 @@ impl DeviceOptions {
         let port = value(args, "--port")?
             .map(|arg| arg.into_string().map_err(|_| "USB port must be UTF-8"))
             .transpose()?;
+        if port.is_some() && embedts_builder::TRANSPORTS.is_empty() {
+            return Err("this compiler was built without USB deployment support".into());
+        }
         if let Some(transport) = value(args, "--transport")? {
             if port.is_none() {
                 return Err("--transport requires --port PORT".into());
@@ -85,7 +91,13 @@ impl DeviceOptions {
 
     fn push(&self, app: &Path) -> Result<()> {
         let port = self.port.as_deref().ok_or("push requires --port PORT")?;
-        embedts_builder::push_app(app, port, self.run, self.follow)
+        #[cfg(feature = "mosaico-usb")]
+        return embedts_builder::push_app(app, port, self.run, self.follow);
+        #[cfg(not(feature = "mosaico-usb"))]
+        {
+            let _ = (app, port, self.run, self.follow);
+            Err("this compiler was built without USB deployment support".into())
+        }
     }
 }
 
@@ -126,6 +138,43 @@ fn build_app(mut args: Vec<OsString>, mut options: BuildOptions) -> Result<()> {
     Ok(())
 }
 
+fn build_static(
+    args: &mut Vec<OsString>,
+    options: &BuildOptions,
+    install: TargetInstall,
+    output: Option<OsString>,
+) -> Result<()> {
+    use embedts_builder::{StaticEmit, StaticTarget};
+    let target = value(args, "--target")?;
+    let triple = target
+        .as_deref()
+        .and_then(|s| s.to_str())
+        .ok_or("static builds require --target TRIPLE")?;
+    let emit = match value(args, "--emit")?.as_deref().and_then(|s| s.to_str()) {
+        Some("staticlib") => StaticEmit::Staticlib,
+        Some("rust") => StaticEmit::Rust,
+        _ => return Err("static builds require --emit staticlib or rust".into()),
+    };
+    let launcher = value(args, "--launcher")?.map(PathBuf::from);
+    let [_, input] = args.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let output = PathBuf::from(output.unwrap_or_else(|| "embedts-static".into()));
+    embedts_builder::build_static(
+        input,
+        &output,
+        options,
+        StaticTarget {
+            triple,
+            emit,
+            launcher: launcher.as_deref(),
+            install,
+        },
+    )?;
+    println!("static {triple} -> {}", output.display());
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--version" {
@@ -158,11 +207,17 @@ fn run() -> Result<()> {
             println!("{}: checks passed", input.display());
         }
         "build" => {
-            app_target(&mut args)?;
+            let mode = value(&mut args, "--mode")?;
             let install = target_install(&mut args);
             options.locked = switch(&mut args, "--locked");
             options.offline = switch(&mut args, "--offline");
-            let output = value(&mut args, "--out")?.ok_or(USAGE)?;
+            let output = value(&mut args, "--out")?;
+            match mode.as_deref().map(|s| s.to_str()) {
+                Some(Some("static")) => return build_static(&mut args, &options, install, output),
+                None | Some(Some("dynamic")) => app_target(&mut args)?,
+                _ => return Err("unknown mode; use static or dynamic".into()),
+            };
+            let output = output.ok_or(USAGE)?;
             let [_, input] = args.as_slice() else {
                 return Err(USAGE.into());
             };

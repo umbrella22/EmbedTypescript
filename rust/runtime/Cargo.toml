@@ -5,6 +5,9 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[features]
+local-capabilities = []
+
 [dependencies]
 embedts-device = { path = "../device", features = ["view"] }
 dragonbox_ecma = "0.1.12"

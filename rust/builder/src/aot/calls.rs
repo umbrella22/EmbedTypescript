@@ -29,6 +29,7 @@ impl Lower<'_> {
             if !awaited || json_cast {
                 return Err(self.error(node, "extension calls require await"));
             }
+            self.services.core.insert("json");
             self.services
                 .extension(op.clone())
                 .map_err(|e| self.error(node, e))?;
@@ -36,6 +37,25 @@ impl Lower<'_> {
         }
         let external = self.imports.get(&symbol).copied();
         // Register calls, not imports or mere construction of TSX values.
+        match external {
+            Some("nowMs") => {
+                self.services.core.insert("clock");
+            }
+            Some("sleep" | "runView") => self.services.core.extend(["clock", "sleep"]),
+            Some("print" | "emit") => {
+                self.services.core.insert("log");
+            }
+            Some("request" | "requestVoid") => {
+                self.services.core.insert("json");
+            }
+            Some("supports") => {
+                self.services.core.insert("supports");
+            }
+            Some("boolArg" | "numberArg" | "colorArg") => {
+                self.services.core.insert("args");
+            }
+            _ => {}
+        }
         let standard = match external {
             Some("open") => Some("display"),
             Some("exists" | "readText" | "writeText") => Some("storage"),

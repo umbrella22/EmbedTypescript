@@ -235,7 +235,11 @@ fn sdk_source_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 impl Workspace {
-    pub fn load(input: &Path, options: &BuildOptions) -> Result<Self> {
+    pub fn load(
+        input: &Path,
+        options: &BuildOptions,
+        delivery: crate::profile::Delivery,
+    ) -> Result<Self> {
         let assets = tempfile::tempdir().map_err(|e| e.to_string())?;
         let root = assets.path().canonicalize().map_err(|e| e.to_string())?;
         std::fs::write(
@@ -270,7 +274,7 @@ impl Workspace {
         if !config.is_object() {
             return Err("workspace configuration must be an object".into());
         }
-        crate::AppTarget::default().validate(&config)?;
+        delivery.validate(&config)?;
         let sdk_path = match &options.sdk {
             Some(path) => Some(path.clone()),
             None => match config.get("sdk") {

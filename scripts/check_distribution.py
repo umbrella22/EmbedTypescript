@@ -82,9 +82,39 @@ def main():
             if path:
                 (rust_bin / tool).symlink_to(path)
         rust_path = {**env, 'PATH': str(rust_bin)}
+        # Cold Cargo builds can link host build.rs programs. Supply a native host
+        # linker, but no JS, Python or cross-C tools. Then repeat on Rust-only PATH.
+        link_bin = root / 'host-linker'
+        link_bin.mkdir()
+        for tool in ('cc', 'as', 'ld'):
+            path = shutil.which(tool, path=env['PATH'])
+            if path:
+                (link_bin / tool).symlink_to(path)
+        cold_path = {**env, 'PATH': os.pathsep.join([str(rust_bin), str(link_bin)])}
+        (project / 'timer.ts').write_text('''
+            import {sleep, print} from "@embedts/sdk/system";
+            export async function main():Promise<void> { await sleep(10); print("ready"); }
+        ''')
+        triple = json.loads(run([native, '--version'], project, empty_path))['profile']['rust_target']
+        bundle = root / 'static'
+        static = [native, 'build', 'timer.ts', '--mode', 'static', '--target', triple,
+                  '--emit', 'staticlib', '--locked', '--out']
+        run([*static, root / 'initial'], project, cold_path)
+        run([*static, bundle, '--offline'], project, rust_path)
+        capabilities = json.loads((bundle / 'capabilities.json').read_text())
+        assert capabilities['target'] == triple and capabilities['c_abi'] == 1
+        assert capabilities['core'] == ['clock', 'log', 'sleep'] and capabilities['requires'] == {}
+        archive = (bundle / 'libembedts_app.a').read_bytes()
+        assert archive == (root / 'initial/libembedts_app.a').read_bytes()
+        assert archive.startswith(b'!<arch>\n') and (bundle / 'embedts_app.h').is_file()
+        assert json.loads((bundle / 'memory.json').read_text())['archive_bytes'] == len(archive)
+        # Each backend has its own Cargo cache. A fresh dynamic cache also
+        # links build scripts before we can exercise its Rust-only fast path.
+        initial = root / 'dynamic-initial'
+        run([native, 'app', '.', '--out', initial], project, cold_path)
         wrapped_output, native_output = root / 'wrapped', root / 'native'
-        run([node, launcher, 'app', '.', '--out', wrapped_output], project, rust_path)
-        run([native, 'app', '.', '--out', native_output], project, rust_path)
+        run([node, launcher, 'app', '.', '--offline', '--out', wrapped_output], project, rust_path)
+        run([native, 'app', '.', '--offline', '--out', native_output], project, rust_path)
         report = json.loads((native_output / 'build-report.json').read_text())
         wrapper_report = json.loads((wrapped_output / 'build-report.json').read_text())
         assert report['toolchain'] == wrapper_report['toolchain']
@@ -95,6 +125,7 @@ def main():
         assert report['applications'][0]['requires'] == {'input.wait': 1}
         payload = native_output / 'distribution-check/main.etapp'
         data = payload.read_bytes()
+        assert data == (initial / 'distribution-check/main.etapp').read_bytes()
         assert data == (wrapped_output / 'distribution-check/main.etapp').read_bytes()
         assert data[:8] == b'DGTSAOT\0'
         abi, entry, initialized, memory, text_start, text_end, relocations = struct.unpack_from('<7I', data, 8)
@@ -102,14 +133,16 @@ def main():
         assert 0 <= text_start <= entry < text_end <= initialized <= memory
         assert len(data) == 36 + initialized + relocations * 4
         assert report['applications'][0]['sha256'] == hashlib.sha256(data).hexdigest()
-        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.tsx', 'Panel.tsx', 'touch.ts'):
+        for excluded in ('package.json', 'package-lock.json', 'embedts.workspace.json', 'embedts-toolchain.json', '.embedts', 'node_modules', 'main.tsx', 'Panel.tsx', 'touch.ts', 'timer.ts'):
             assert not (native_output / 'distribution-check' / excluded).exists(), excluded
         receipt = {'status': 'passed', 'toolchain': identity, 'sdk': report['sdk'],
                    'platform': json.loads(manifests[0].read_text())['platform'],
                    'arch': json.loads(manifests[0].read_text())['arch'],
                    'package_sha256': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in packages},
+                   'static_archive_sha256': hashlib.sha256(archive).hexdigest(),
                    'payload_sha256': hashlib.sha256(data).hexdigest(),
-                   'wrapper_and_native_match': True, 'native_environment': {'check_path': 'empty', 'build_path': 'rust-only'},
+                   'wrapper_and_native_match': True, 'native_environment': {'check_path': 'empty', 'build_path': 'rust-only',
+                   'initial_path': 'rust-and-host-linker', 'static_offline_path': 'rust-only'},
                    'device_executed': False}
     text = json.dumps(receipt, indent=2) + '\n'
     if args.receipt:

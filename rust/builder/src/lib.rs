@@ -3,9 +3,11 @@ mod aot;
 mod app;
 mod extensions;
 mod frontend;
+mod native;
 mod profile;
 mod s31;
 mod services;
+mod static_app;
 mod subset;
 #[cfg(feature = "mosaico-usb")]
 mod usb;
@@ -44,7 +46,8 @@ pub fn toolchain_identity() -> serde_json::Value {
         "tsrs":TSRS_VERSION, "tsrs_commit":TSRS_COMMIT,
         "typescript":TYPESCRIPT_VERSION, "typescript_commit":TYPESCRIPT_COMMIT,
         "implementation":"rust", "sdk_mode":"external",
-        "profile":AppTarget::default().identity(),"transports":TRANSPORTS
+        "profile":AppTarget::default().identity(),"transports":TRANSPORTS,
+        "static":{"emit":["staticlib","rust"],"c_abi":static_app::ABI}
     })
 }
 
@@ -63,6 +66,7 @@ fn declaration(path: &Path) -> bool {
 fn with_workspace<T: Send + 'static>(
     input: &Path,
     options: &BuildOptions,
+    delivery: profile::Delivery,
     compile: impl FnOnce(&workspace::Workspace, &Path, &Path) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let input = input.canonicalize().map_err(|e| e.to_string())?;
@@ -75,7 +79,7 @@ fn with_workspace<T: Send + 'static>(
         .name("embedts".into())
         .stack_size(512 * 1024 * 1024)
         .spawn(move || {
-            let workspace = workspace::Workspace::load(&input, &options)?;
+            let workspace = workspace::Workspace::load(&input, &options, delivery)?;
             let temporary = tempfile::Builder::new()
                 .prefix("embedts-")
                 .tempdir()
@@ -93,7 +97,13 @@ pub fn check(input: impl AsRef<Path>) -> Result<String> {
 }
 
 pub fn check_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<String> {
-    Ok(aot::check(input.as_ref(), options)?.lowered.source)
+    Ok(aot::check(
+        input.as_ref(),
+        options,
+        profile::Delivery::Dynamic(AppTarget::default()),
+    )?
+    .lowered
+    .source)
 }
 
 pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
@@ -101,7 +111,11 @@ pub fn compile(input: impl AsRef<Path>) -> Result<Vec<u8>> {
 }
 
 pub fn compile_with_options(input: impl AsRef<Path>, options: &BuildOptions) -> Result<Vec<u8>> {
-    let checked = aot::check(input.as_ref(), options)?;
+    let checked = aot::check(
+        input.as_ref(),
+        options,
+        profile::Delivery::Dynamic(AppTarget::default()),
+    )?;
     AppTarget::default().link(&checked.lowered, options, TargetInstall::CheckOnly)
 }
 
@@ -144,7 +158,11 @@ pub fn build_with_install(
     {
         return Err("use .etapp for the native build output".into());
     }
-    let checked = aot::check(input.as_ref(), options)?;
+    let checked = aot::check(
+        input.as_ref(),
+        options,
+        profile::Delivery::Dynamic(AppTarget::default()),
+    )?;
     let bytes = AppTarget::default().link(&checked.lowered, options, install)?;
     write_package(&bytes, output)?;
     Ok(bytes.len())
@@ -153,7 +171,9 @@ pub fn build_with_install(
 pub use app::{
     build_app, build_app_for_target, build_app_for_target_with_install, build_app_with_options,
 };
+pub use native::TargetInstall;
 pub use profile::AppTarget;
-pub use s31::{check_toolchain as check_s31_toolchain, TargetInstall, ABI_VERSION as S31_ABI};
+pub use s31::{check_toolchain as check_s31_toolchain, ABI_VERSION as S31_ABI};
+pub use static_app::{build_static, StaticEmit, StaticTarget};
 #[cfg(feature = "mosaico-usb")]
 pub use usb::push_app;

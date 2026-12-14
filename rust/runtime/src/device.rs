@@ -78,6 +78,10 @@ pub async fn supports<H: Host>(
     if !(1..=65535).contains(&version) {
         return Err("invalid service version".into());
     }
+    #[cfg(feature = "local-capabilities")]
+    if let Some(available) = sdk.host.local_supports(&service, version as u16) {
+        return Ok(available);
+    }
     let args = serde_json::to_string(&(service, version)).map_err(|error| error.to_string())?;
     super::decode_boolean(&sdk.host.request_json("system.supports", &args).await?)
 }

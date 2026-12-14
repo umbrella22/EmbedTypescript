@@ -5,6 +5,5 @@
     "examples/games/dino",
     "examples/games/flappy",
     "examples/games/snake"
-  ],
-  "profile": "s31"
+  ]
 }

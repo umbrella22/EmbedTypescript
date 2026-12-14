@@ -1,0 +1,28 @@
+[workspace]
+
+[package]
+name = "embedts-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["local-capabilities"]
+local-capabilities = []
+
+[dependencies]
+dragonbox_ecma = "0.1.12"
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+[profile.release.package.serde_json]
+opt-level = "z"
