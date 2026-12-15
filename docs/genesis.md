@@ -9,11 +9,12 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 2/5；提前完成 GEN-028 和 GEN-029a。尚未发布 |
-| 下一项 | GEN-025：先定义同屏租约与合成边界。GEN-029b 仍有完整绘图、内存与预览刷新专项。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 3/5；提前完成 GEN-028 和 GEN-029a。尚未发布 |
+| 下一项 | GEN-026：测量 dangoOS 显示、输入、总线、采样和待机路径。GEN-029b 仍有完整绘图、内存与预览刷新专项。 |
+| 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
-| Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`、独立归档 `pulse-s31-20261215-8b4d503`。dangoOS `010e03c` CDC 长回复修复已构建，未刷入。 |
+| Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`、独立归档 `pulse-s31-20261215-8b4d503`。该轮未刷入的 CDC 长回复修复 `010e03c` 已随 GEN-025 上板。 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
 | C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
@@ -199,7 +200,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 
 - [x] GEN-023：建立与板级实现无关的 RGB565 对照宿主及有界脏区算法；逐帧校验移动、消失、裁剪、遮挡、颜色、无变化及回退。
 - [x] GEN-024：接通 AOT、SDK 与独立动画样例；验证求值顺序与手绘交替，同固件 S31 对照完成节奏、miss、堆和镜像，区分像素工作量与实际总线传输。
-- [ ] GEN-025：明确混合绘制所有权、合成、触摸及完成边界，验证同屏隔离后再开放。保留全屏互斥。
+- [x] GEN-025：明确混合绘制所有权、合成、触摸及完成边界，验证同屏隔离后再开放。保留全屏互斥。
 - [ ] GEN-026：dangoOS 显示、输入、总线、采样与待机专项；测量各阶段及退化路径，物理验证单列。
 - [ ] GEN-027：按五种能力组合核算镜像、栈、堆、缓冲及受限分配策略，完成两仓回归。
 
@@ -287,3 +288,12 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - `target/scope.eeJY7E/`：实际 CLI 和 Inspector 同时连入。`live.log` 验证 Add 0/0 → 25/50、暂停和 Step 25 → 75；`reload.log`、`canvas.log` 显示原 Inspector 连接跨过无效源码、改乘数得到 25/75、切换到 Pulse。`extra.log` 验证 479×357、输入文件与导入组件分别触发重启，非法输入保留旧应用。`final.log` 最终一键启动后重新取图，初始 PNG 与早期 `view0.png` 字节一致。独立归档 `scope-desktop-20261215-b55ed2a` 与 Pulse 归档同级，20 份文件 SHA-256 自检通过。
 - `scope-final.log`、`regression.log`：`cargo test -p embedts-builder --locked --offline --features scope --test scope` 含带/不带默认 USB 的两种配置；覆盖错误帧、过期 revision、并发会话与断线、跨重启截图、旧像素恢复、拒绝 Canvas 点击。Clippy、无默认 feature 测试及 `./scripts/check.sh` 通过。`cargo tree -e normal,build` 默认 CLI 不含 LVGL 或诊断栈；实时版为单一 `rs_lvgl_sys 0.8.1` 和 EmbedScope 0.6。`inspector-all.log` 五个包 55 项测试通过；`vendor.log` vendor 配对、OS 默认依赖树与 4 项 UI 回归通过。
 - 证据限于 macOS arm64 主机。Inspector 自动刷新是定时取样；协议切换输入能力后需重新握手。日志中的桌面 Future 和单张 RGB565 大小不是应用堆或整机内存。未验收物理输入、显示、Linux/Windows GUI 或跨设备性能。下一项仍为 GEN-025；不要以桌面交替租约当作同屏合成。
+
+### 2026-12-15 · GEN-025 · View 内嵌 Canvas
+
+- 本地提交 EmbedTS `797b9fc`、dangoOS `ddf0d50`；EmbedScope 沿用 `4a52592`，无协议升级。[TSX](tsx.md#一屏里既有控件又有图形) 按节点追踪含子矩形在内的依赖，出现内嵌画布才给生成项目启用 `view-canvas`。`view.canvas` v1 每个节点一份 3–323 B 的不透明 RGB565 指令表（不含公共头），没有第二个像素平面。原生 UI 线程保留指令，经 LVGL 在原树合成；后画在上，画布输入穿透。[ACK、局部失效和 DMA 边界](host-abi.md) 与全屏 `open()` / `mount()` 互斥不变。内嵌 v1 不承诺任意 Canvas 指令、半透明、自身手势或全屏双租约。
+- `target/gen025.wI3clX/`：`./scripts/check.sh`、`../esp-32/tools/check.sh`、`embedts_vendor.py`、工作区及适配器 Clippy、`--no-default-features` Runtime、`cargo test -p embedts-builder --features scope --locked --offline --test scope` 通过。见 `check.log`、`os-verified.log`、`vendor.log`、`final-scope.log`、`ui-clippy2.log`、`test-clippy.log`。独立目录 `--mode static --target aarch64-apple-darwin --emit rust` 再编译通过。在动态 s31 profile 内直接导出静态工程被正确拒绝。`compare.log`：和 GEN-024 对比，5 个工厂包 `build_apps.py --offline --check`、8 个示例中的 7 个字节一致，System Demo 72,380 → 72,376 B。
+- [PARTIAL 测试](../tests/integration/ui-host/tests/mixed.rs) 按 LVGL 当前 stride 将局部更新复制到 101×77 RGB565 显示影子，每次与独立全图对照。64 次往返更新每次只刷 `(11,17)..(28,25)` 共 162 像素；另验剪裁、消失、遮挡、移动缩放至右下角、空刷新、错误批次不落地和卸载。原有全屏交替测试仍 `blocked=40 frames=20`。`mixer-1.png` / `mixer-2.png` 是 **桌面** 真实 LVGL 截图，不是设备照片。EmbedScope 实测按钮命中、画布上层点透、滑条、游标和冻结截图；`browser.log` 验证离线 Chromium 前后跳转、边界、卸载。
+- `budget.json`：主镜像 5,451,840 B，较未刷入的 `536e80f` 构建 +4,512 B，内部静态 450,004 B、主栈 61,904 B 不变。`install.log`：核对旧镜像、USB 和 Recovery 身份后仅安装主应用分区，设备回读成功，S31ONE03 代次 17 → 22 / Ready，`view.canvas` 0 → 1。旧 `ls` 截至 158 B，新回复 164 B 且旧前缀一致，不据此声称已校验用户文件内容。
+- [交互 Mixer](../tests/integration/ui-host/mixer/scripts/main.tsx) S31 包载荷 80,160 B。板测使用同界面、定时更新 96 tick 的 81,816 B 变体。首次隐藏清单只收到原始控制台 `@ok run`，未启动，已移除；`registry/scan.rs` 跳过隐藏项，运行回执不等于成功启动。仅改 `visible=true`，`cmp` 确认程序字节不变。`visible-test.log` 和 `board/run-*.log`：正常、强停、重新启动后正常三轮都有 `native-ui` 首帧、STOP `live=0`。两轮完整运行应用峰值 2,308 B、各 2,053 次分配，最大单次 poll 1,397 / 1,457 µs；强停未执行卸载回调。只统计应用分配，不含 LVGL、驱动和系统堆。临时包移除后 10 个应用的完整 `ls` 与实验前相同，Photo 在列，串口释放。未验证物理触摸、光学帧率或触摸到显示延迟。独立归档 `mixed-s31-20261215-797b9fc` 与 GEN-024 归档同级，42 项 SHA-256 自检通过。
+- 下一项 GEN-026：先拆开测排队、UI 更新、TE 等待、DMA 和输入唤醒，再决定优化点。保留 GEN-024 两次慢间隔及本轮分配频次作对照；不要把 View ACK、桌面虚拟时钟或 `first-frame us` 的绝对时间戳当作面板完成耗时。没有推送、发版或纳入用户 EEG 改动。
