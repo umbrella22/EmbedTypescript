@@ -54,6 +54,8 @@ struct Host {
     seq: Cell<u32>,
     feedback: Cell<u32>,
     file: RefCell<Option<String>>,
+    recording_reads: Cell<usize>,
+    corrupt_write: bool,
 }
 impl Host {
     fn context(&self) -> sdk::Context<'_, Self> {
@@ -156,8 +158,14 @@ impl Device for Host {
             (14, 200, 380, 200),
             (16, 320, 330, 320),
             (20, 200, 330, 200),
+            // A partial overwrite and cancel must preserve the verified clip.
+            (121, 200, 330, 200),
+            (123, 200, 330, 200),
             (125, 320, 330, 320),
             (235, 320, 380, 320),
+            // A second recording during export cannot change its snapshot.
+            (236, 200, 330, 200),
+            (242, 200, 330, 200),
         ] {
             if n >= when {
                 touch.presses += 1;
@@ -254,14 +262,22 @@ impl sdk::Host for Host {
             "app.rgb_arg" => args[1].clone(),
             "storage.write_text" => {
                 assert_eq!(args[0], "motion-v1.json");
-                self.file.replace(Some(args[1].as_str().unwrap().into()));
+                let persisted = if self.corrupt_write {
+                    "[]"
+                } else {
+                    args[1].as_str().unwrap()
+                };
+                self.file.replace(Some(persisted.into()));
                 Value::Null
             }
             "storage.read_text" => match args[0].as_str().unwrap() {
                 "ok" => json!("[1,2,3]"),
                 "bad" => json!("!"),
                 "empty" => json!("[]"),
-                "motion-v1.json" if self.file.borrow().is_some() => json!(*self.file.borrow()),
+                "motion-v1.json" => {
+                    self.recording_reads.set(self.recording_reads.get() + 1);
+                    json!(self.file.borrow().as_ref().ok_or("missing")?)
+                }
                 _ => return Err("missing".into()),
             },
             _ => panic!("unexpected request {op}"),
@@ -324,7 +340,9 @@ fn scripted_touch_runs_actual_motion_lab_and_closes_screen_on_error() {
     };
     assert_eq!(ready(lab::main(&h.context())).unwrap_err(), "stop test");
     assert!(h.closed.get() && !h.frame.get());
-    assert_eq!(h.feedback.get(), 8);
+    assert_eq!(h.feedback.get(), 12);
+    // Initial miss + post-write readback. Replay and export use the snapshot.
+    assert_eq!(h.recording_reads.get(), 2);
     assert!(h.waves.get() > 0);
     assert_eq!(h.waves.get() % 21, 0);
     assert_eq!(h.segments.borrow().len(), h.waves.get() * 9);
@@ -350,6 +368,36 @@ fn scripted_touch_runs_actual_motion_lab_and_closes_screen_on_error() {
     assert_eq!(data.len(), 1100);
     assert_eq!(data[0], 400);
     assert_eq!(data[1089], 2380);
+    let exported: Vec<i64> = logs
+        .iter()
+        .filter_map(|s| s.strip_prefix("motion.csv "))
+        .skip(1)
+        .take(100)
+        .flat_map(|row| row.split(',').map(|s| s.parse::<i64>().unwrap()))
+        .collect();
+    assert_eq!(exported, data);
+}
+
+#[test]
+fn mismatched_readback_does_not_publish_unverified_samples() {
+    let h = Host {
+        app: true,
+        corrupt_write: true,
+        ..Default::default()
+    };
+    assert_eq!(ready(lab::main(&h.context())).unwrap_err(), "stop test");
+    let logs = h.messages.borrow();
+    assert!(
+        logs.iter()
+            .any(|s| s == "motion.saved verified=false rows=100")
+    );
+    assert!(
+        !logs
+            .iter()
+            .any(|s| s.starts_with("motion.csv ") || s == "motion.replay complete")
+    );
+    // Neither replay nor export is allowed to reuse the failed recording.
+    assert_eq!(h.recording_reads.get(), 4);
 }
 #[test]
 fn sdk_source_components_share_bounds_and_clip_coordinates() {

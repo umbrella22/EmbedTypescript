@@ -77,7 +77,7 @@ export async function main(): Promise<void> {
   const ys: number[] = Array.from({ length: 64 }, (_, i) => 0);
   const zs: number[] = Array.from({ length: 64 }, (_, i) => 0);
   const hist: number[] = Array.from({ length: 501 }, (_, i) => 0);
-  const clip: number[] = Array.from({ length: rows * width }, (_, i) => 0);
+  let clip: number[] = [];
   let saved: number[] = [];
   let exporting: number[] = [];
   let offset = -1;
@@ -123,6 +123,9 @@ export async function main(): Promise<void> {
           held = false;
           play = -1;
           record = record >= 0 ? -1 : 0;
+          // Never mutate the verified snapshot held by replay or a running export.
+          if (record >= 0) clip = Array.from({ length: rows * width }, (_, i) => 0);
+          else clip = [];
           note = record >= 0 ? "RECORDING   /   100 SAMPLES" : "CANCELLED";
         }
         if ((action === 2 || (action === 5 && offset < 0)) && record < 0) {
@@ -159,6 +162,10 @@ export async function main(): Promise<void> {
           // Invalidate only on a write, not on a cancelled recording.
           saved = [];
           const ok = await save(clip);
+          // save already compared the persisted text byte for byte. Keep these
+          // validated samples instead of reading and parsing the same file again.
+          if (ok) saved = clip;
+          clip = [];
           print(`motion.saved verified=${ok} rows=${rows}`);
           note = ok ? "SAVED   /   100 SAMPLES" : "STORAGE ERROR";
           record = -1;
