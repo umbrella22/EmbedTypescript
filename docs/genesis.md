@@ -9,8 +9,8 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Pulse 4/5（物理仪表待验）；GEN-028、029a 已完成，未发布 |
-| 下一项 | GEN-027：默认构建与五档预算；029b 完善桌面；030 独立开发链。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Pulse 5/5（物理仪表单列）；GEN-028、029a 完成，尚未发布 |
+| 下一项 | GEN-029b、030：桌面交互及独立安装验收。 |
 | 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
@@ -206,7 +206,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
   - [x] GEN-026a：按原生 Canvas 发布 ID 配对 ACK、UI 拷贝、TE 与驱动完成；验证影子归还唤醒、全量对照、首间隔和后续间隔。
   - [x] GEN-026b：显示忙/闲与触摸、LVGL 调度；区分合成输入、真实触控、软件上传完成与光学响应。
   - [x] GEN-026c：跨核竞争、I²C 排队和反压、IMU 按需采样、待机和唤醒恢复；物理功耗单列。
-- [ ] GEN-027：按五种能力组合核算镜像、栈、堆、缓冲及受限分配策略，完成两仓回归。
+- [x] GEN-027：按五种能力组合核算镜像、栈、堆、缓冲及受限分配策略，完成两仓回归。
 
 ## Phase 5 · Ecosystem — 1.0.0 开发者生态
 
@@ -325,3 +325,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 dangoOS `1538a83`，新[延迟探针](../tests/integration/ui-host/latency/scripts/main.tsx)，`target/genesis-end.oms4g0/board/`。诊断固件回读通过，S31 代次 42。`display-metrics` 的 452 个 OS 测试、25 个板级测试（含第九个等待者反压、FIFO 和释放路径）、7 个日志测试通过。输入队列 → UI → LVGL 读 → 点击切换中心标记 → 驱动完成，独立于动画。两组各 2×12，首样本到标记上传返回 P95 静态 113.782、动画 146.396 ms，包含按住时间；忙组 81 次读有 15 次在租约持有中。首次采集误用 Canvas 的 `native` 而非 `native-ui` 验收，已修正并重跑，原始日志不混入。定位到末读至应用标记开始上传这一段仍有 60–71 ms P95，不能把该区间归因于单一总线或 CPU。
 
 I²C0 和 IMU 计数未见排满或读取错误；忙组两个窗口的准入峰值 30.172/20.003 ms，采样最大间隔 47/83 ms，跨核压力并非零。既有 Core0 驱动、Core1 UI、FIFO 公平准入及无订阅待机合批策略保留。断开串口会触发 `disconnect`：前 3 轮单列；持有同一会话再测 `deadline` ×2、`screen-on` ×1，均恢复 active + frame_ready。见 dangoOS `tools/device/input-latency.md`。**这里只验收软件路径**；手指、光学、机械输入、独立总线波形、实际电流和 MCU 深睡均未测。下一步恢复默认配置、五档独立核算。
+
+### 2026-12-15 · GEN-027 · 同固件五档
+
+`target/genesis-end.oms4g0/prod/` 主应用回读 SHA-256 `251279368dc9110d7d931cc59c4bf5dac19941637bd07c69067589fea54e092b`，正常生产配置，代次 47 Ready。dangoOS `./tools/check.sh`、ROM 与资源门禁通过。`board/matrix.json` 是五档镜像和 10 次真机运行；所有 STOP live=0，原清单及 Photo 条目保留。见[资源预算](budgets.md)。栈给出真实配置额度，不声称测得应用专属高水位。引擎侧增加五档构建门禁，最终回归与独立分发一起复核。
