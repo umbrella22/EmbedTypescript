@@ -51,6 +51,8 @@ export async function main(): Promise<void> {
 
 ## 局部求值
 
+动手实验：[为什么第二次 Reset 没有重画？](inside-counter.md) 从输入回放追到 `Signal::set`、`memo` 和控件更新位图。
+
 `import { signal, computed } from "@embedts/sdk/view"`。用 `const count = signal(0)`、`const doubled = computed(() => count.get() * 2)` 声明；事件或异步回调中 `count.set(count.get() + 1)`。在 `runPage` 直接返回的 `<view>` 中使用 ``<label key="n" text={`总计 ${doubled.get()}`} />``（置于布局内）。[完整例子](../tests/integration/ui-host/signals.tsx)。
 
 - 状态限数字、字符串与布尔值。句柄只在词法作用域内使用，不支持赋给别名或作为 props 传递。`.set` 不触发同步渲染，连续修改在下一次唤醒合并；同值不置脏，数字区分正负零、合并 NaN。
