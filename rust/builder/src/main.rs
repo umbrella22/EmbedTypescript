@@ -7,6 +7,8 @@ use std::{
 
 const USAGE: &str = "\
 usage:
+  embedts dev INPUT.ts[x] --out NEW_DIRECTORY [--size WIDTHxHEIGHT] [--steps N]
+                     [--input FIXTURE.json] [--locked] [--offline] [source options]
   embedts check INPUT.ts[x] [--target s31] [source options]
   embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
@@ -197,6 +199,39 @@ fn run() -> Result<()> {
         return Err(USAGE.into());
     };
     match command {
+        "dev" => {
+            options.offline = switch(&mut args, "--offline");
+            options.locked = switch(&mut args, "--locked");
+            let out = value(&mut args, "--out")?.ok_or("dev requires --out NEW_DIRECTORY")?;
+            let input = value(&mut args, "--input")?.map(PathBuf::from);
+            let size = value(&mut args, "--size")?.unwrap_or_else(|| "480x480".into());
+            let (w, h) = size
+                .to_str()
+                .and_then(|s| s.split_once('x'))
+                .ok_or("expected --size WIDTHxHEIGHT")?;
+            let steps = value(&mut args, "--steps")?.unwrap_or_else(|| "256".into());
+            let [_, entry] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            embedts_builder::preview(
+                Path::new(entry),
+                Path::new(&out),
+                &options,
+                embedts_builder::Preview {
+                    width: w.parse().map_err(|_| "invalid preview width")?,
+                    height: h.parse().map_err(|_| "invalid preview height")?,
+                    steps: steps
+                        .to_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("invalid --steps")?,
+                    input: input.as_deref(),
+                },
+            )?;
+            println!(
+                "desktop trace -> {}",
+                Path::new(&out).join("index.html").display()
+            );
+        }
         "check" => {
             app_target(&mut args)?;
             let [_, input] = args.as_slice() else {

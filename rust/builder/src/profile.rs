@@ -40,6 +40,7 @@ impl AppTarget {
 #[derive(Clone, Copy)]
 pub(crate) enum Delivery {
     Dynamic(AppTarget),
+    Preview,
     Static,
 }
 impl Delivery {
@@ -48,6 +49,8 @@ impl Delivery {
             return Ok(());
         };
         match self {
+            Self::Preview if pin.as_str() == Some(AppTarget::default().name()) => Ok(()),
+            Self::Preview => Err(format!("unknown preview source profile: {pin}")),
             Self::Dynamic(target) if pin.as_str() == Some(target.name()) => Ok(()),
             Self::Dynamic(target) => Err(format!(
                 "target profile mismatch: requested {pin}, selected {}",

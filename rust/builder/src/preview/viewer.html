@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>EmbedTS · 桌面回放</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f6f4;color:#17232a;font:15px/1.55 system-ui,sans-serif;margin:0}
+main{width:min(1110px,94%);margin:32px auto}header,.tools,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{margin-bottom:24px}h1{font-size:21px;margin:0;letter-spacing:-.5px}header small{margin-left:auto}
+small,.sub{color:#556770;font-size:13px}b,output,pre,.num{font:14px/1.6 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.logo{background:#153342;width:34px;height:34px;display:grid;place-items:center;color:#84f1ce;border-radius:9px;font:bold 18px monospace}
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(300px,1fr);gap:20px}section,aside{border:1px solid #d9dfdf;border-radius:16px;overflow:hidden;background:white}
+.stage{display:grid;place-items:center;min-height:440px;padding:36px;background:radial-gradient(#98b1b934 .9px,transparent 1px) 0 0/14px 14px,#e3e9e9}
+canvas{width:min(100%,var(--natural));height:auto;box-shadow:0 8px 26px #11263225;image-rendering:pixelated;display:block}
+.tools{padding:15px 19px;border-top:1px solid #e1e6e7;gap:8px}button{background:#ecf1f0;color:#163644;border:0;padding:9px 14px;font:inherit;border-radius:8px;cursor:pointer}button:hover{background:#dbe7e4}
+#play{background:#153342;color:white;min-width:68px}input{accent-color:#08785f}input[type=range]{flex:1;min-width:90px}label{display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer}
+.row{justify-content:space-between;padding:14px 20px}aside{padding:22px}h2{font-size:15px;margin:0 0 10px}dl{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin:12px 0 20px}dt{color:#51636c}dd{margin:0;font-family:ui-monospace,monospace;text-align:right}
+.list{max-height:330px;overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#274957;margin:6px 0}li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #edf0f0;font-size:14px}li span{overflow-wrap:anywhere}li small{white-space:nowrap}
+.footer{padding:16px 3px}details{margin-top:18px;border-top:1px solid #edf0f0;padding-top:12px}summary{cursor:pointer}
+@media(max-width:810px){.grid{grid-template-columns:1fr}main{margin:16px auto}.stage{min-height:220px;padding:18px}.tools{padding:12px;gap:5px}button{padding:7px 10px}header small{margin:0}}
+</style>
+<main>
+<header><span class="logo">&gt;_</span><h1>EmbedTS <span class="sub"> / 桌面回放</span></h1><small id="summary"></small></header>
+<div class="grid">
+<section>
+<div class="row"><strong id="kind"></strong><label><input type="checkbox" id="overlay" checked>显示脏区 / 控件边界</label></div>
+<div class="stage"><canvas id="screen" aria-label="当前帧"></canvas></div>
+<div class="tools"><button id="play">播放</button><button id="prev" aria-label="上一帧">←</button><button id="next" aria-label="下一帧">→</button><input type="range" id="cursor" aria-label="帧序号" min="0" value="0"><output id="number"></output></div>
+</section>
+<aside><h2>帧信息</h2><dl id="stats"></dl><h2 id="title"></h2><div id="items" class="list"></div>
+<details open><summary>应用日志</summary><pre id="logs" class="list"></pre></details></aside>
+</div>
+<div class="sub footer">原生程序录制 · 时钟为模拟值，主机耗时含采集开销。View 字体和控件为示意，Canvas 回放来自软件 RGB565，均非实机录像。</div>
+</main>
+<script type="application/json" id="trace">__TRACE__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), {meta,frames}=JSON.parse($('trace').textContent);
+const [w,h]=meta.size, screen=$('screen'), g=screen.getContext('2d'), cursor=$('cursor');
+screen.width=w;screen.height=h;screen.style.setProperty('--natural',w+'px');
+$('summary').textContent=`${w} × ${h}　·　${meta.polls} 轮询　·　${meta.done?'已结束':'到达步数上限'}　·　未消费事件 ${meta.unused_view + meta.unused_motion}`;
+$('logs').textContent=meta.logs.join('\n')||'无';cursor.max=Math.max(0,frames.length-1);
+const rgb=c=>`rgb(${(c>>11)*255/31},${((c>>5)&63)*255/63},${(c&31)*255/31})`;
+const color=(n,fallback)=>n?'#'+(n&0xffffff).toString(16).padStart(6,'0'):fallback;
+function box(x,y,a,b,r,c){g.fillStyle=c;g.beginPath();g.roundRect(x,y,a,b,r);g.fill()}
+function node(n){
+ const [x,y]=n.position,[a,b]=n.size,accent=color(n.accent,'#49c9ac'),ink=color(n.color,'#ecf7fa');
+ const r=n.radius===255?8:n.radius;
+ g.save();g.beginPath();g.rect(x,y,a,b);g.clip();
+ switch(n.kind){
+ case 'Image':{const [iw,ih,...pixels]=n.image;for(let i=0;i<iw*ih;i++){g.fillStyle=rgb(pixels[i*2]|(pixels[i*2+1]<<8));g.fillRect(x+i%iw*a/iw,y+Math.floor(i/iw)*b/ih,Math.ceil(a/iw),Math.ceil(b/ih))}break}
+ case 'Button':box(x,y,a,b,r,accent);break;
+ case 'Switch':{const d=Math.min(b,a/2),t=y+(b-d)/2;box(x,t,2*d,d,d/2,n.value?accent:'#485966');box(x+d*(n.value+.12),t+d*.12,d*.76,d*.76,d/2,ink);break}
+ case 'Slider':case 'Progress':{const v=n.value*a/100,t=y+b/2;box(x,t-4,a,8,4,'#38505a');box(x,t-4,v,8,4,accent);if(n.kind==='Slider')box(x+v-7,t-7,14,14,7,ink);break}
+ }
+ if(n.text){g.fillStyle=ink;g.font=([16,16,20,26][n.font]||16)+'px system-ui';g.textBaseline='middle';g.textAlign=n.kind==='Button'?'center':'left';g.fillText(n.text,x+(n.kind==='Button'?a/2:0),y+b/2)}
+ g.restore();
+}
+function outline(x,y,a,b){g.strokeStyle='#ff865d';g.lineWidth=1;g.setLineDash([4,3]);g.strokeRect(x+.5,y+.5,a-1,b-1);g.setLineDash([])}
+const pixels=g.createImageData(w,h);let applied=-1;
+function applyPatch(f){
+ if(f.reset)pixels.data.fill(0);
+ if(!f.damage)return;
+ const [left,top,right]=f.damage;let x=left,y=top;
+ for(let i=0;i<f.runs.length;i+=2){const c=f.runs[i+1];for(let k=0;k<f.runs[i];k++){
+   const j=(y*w+x)*4;pixels.data[j]=(c>>11)*255/31;pixels.data[j+1]=((c>>5)&63)*255/63;pixels.data[j+2]=(c&31)*255/31;pixels.data[j+3]=255;
+   if(++x===right){x=left;y++}
+ }}
+}
+function render(i){
+ cursor.value=i;const f=frames[i],items=$('items');items.replaceChildren();$('stats').replaceChildren();
+ $('number').textContent=f?`${i+1} / ${frames.length}`:'0 / 0';$('kind').textContent=f?f.kind.toUpperCase():'无显示输出';
+ const stat=(k,v)=>{for(const [tag,t] of [['dt',k],['dd',v]]){const el=document.createElement(tag);el.textContent=t;$('stats').append(el)}};
+ stat('应用 Future',meta.future_bytes+' B');if(!f)return;
+ stat('轮询序号',f.step);stat('虚拟时间',f.ms+' ms');stat('主机单次轮询',f.host_us+' µs');
+ g.fillStyle='#10202c';g.fillRect(0,0,w,h);
+ if(f.kind==='canvas'){
+   if(applied>i){applied=-1;pixels.data.fill(0)}
+   while(applied<i){const next=frames[++applied];if(next.kind==='canvas')applyPatch(next)}
+   g.putImageData(pixels,0,0);const [l,t,r,b]=f.damage||[0,0,0,0],area=(r-l)*(b-t);
+   if(area && $('overlay').checked)outline(l,t,r-l,b-t);
+   stat('帧缓冲',w*h*2+' B');stat('像素写入',f.writes.toLocaleString());stat('覆盖面积',(100*area/(w*h)).toFixed(2)+'%');
+   $('title').textContent='重绘区域';items.textContent=area?`(${l}, ${t})　${r-l} × ${b-t} px`:'无变化';
+ }else{
+   const nodes=f.nodes||[];nodes.forEach(node);$('title').textContent='控件树 · '+nodes.length;
+   nodes.forEach((n,j)=>{if($('overlay').checked)outline(...n.position,...n.size);const item=document.createElement('li'),left=document.createElement('span'),right=document.createElement('small');left.textContent=`${j} · ${n.kind}  ${n.text || (['Progress','Slider','Switch'].includes(n.kind)?n.value:'')}`;right.textContent=n.size.join(' × ');item.append(left,right);items.append(item)});
+ }
+}
+let timer=null;
+function pause(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function seek(i){pause();render(Math.max(0,Math.min(i,frames.length-1)))}
+$('prev').onclick=()=>seek(+cursor.value-1);$('next').onclick=()=>seek(+cursor.value+1);
+cursor.oninput=()=>seek(+cursor.value);$('overlay').onchange=()=>render(+cursor.value);
+$('play').onclick=()=>{if(timer||!frames.length){pause();return}if(+cursor.value===frames.length-1)render(0);$('play').textContent='暂停';timer=setInterval(()=>{if(+cursor.value>=frames.length-1)pause();else render(+cursor.value+1)},frames[0].kind==='canvas'?45:600)};
+render(0);
+</script>
+</html>

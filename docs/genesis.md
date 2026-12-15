@@ -10,8 +10,9 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
 | 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 2/5，GEN-023、024 通过。尚未发布 |
-| 下一项 | 将逐像素对照宿主接到开发工具预览；GEN-025 先定义同屏租约与合成边界。 |
+| 下一项 | GEN-025：先定义同屏租约与合成边界。桌面回放已提前接入；不等于实时模拟器。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
+| Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`。dangoOS `010e03c` CDC 长回复修复已构建，未刷入。 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
 | C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
@@ -208,6 +209,12 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - 统一 `init / check / dev / build / push / monitor / inspect / doctor`，提供可独立安装的工具链、SDK、最小 C/Rust 工程、目标与能力矩阵和第三方扩展示例。
 - 1.0 的判断依据：独立接入可复现、标准能力和扩展边界稳定、静态与动态模式都有实机证据、资源约束透明、开发者可不依赖产品仓库完成首个应用。
 
+### Ecosystem 首批验收项
+
+- [x] GEN-028：从 Pulse 对照宿主提前接入 `embedts dev` 离线回放，验证真实原生程序、可重放输入、控件树、脏区及无板运行。见[桌面实验](preview.md)。
+- [ ] GEN-029：实时输入、监视与快速重启、更多绘图操作、应用内存分项。继续区分预览与设备性能。
+- [ ] GEN-030：首个独立工程的 `init`、`monitor`、`inspect` 及目标矩阵、扩展示例与独立发行演练。
+
 ## 执行记录
 
 每条记录包含日期、任务、两仓相关提交或变更范围、验证命令/证据、结论、待验或阻塞项及下一步。大体积日志、私有数据和设备凭据不写入本文件。
@@ -262,3 +269,9 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 
 - 代价 +268 B 峰值、+2 次分配、+3176 B 映像；两次慢间隔分别 42、49 ms，未定位，不推断面板频率、触控延迟、长稳或电流。首次 `build_apps.py --check` 发现无关程序也带入缓存，改为 AOT 按需启用 `scene` 后 `./scripts/check.sh`、Clippy、vendor、5 个工厂应用和 8 个示例通过且 13 个载荷与 Bloom 相同（`check2.log`）。无动态 profile 的独立目录 `--mode static --emit rust` 在 arm64 再编译通过（`static2.log`）。
 - 纠正清单口径：`accept.log`、`individual.log` 首轮完整列表断言失败，未运行测试即卸载。旧固件把 CDC 协议回复也截为 158 B，不能证明整份应用清单（早期相同条件的 `ls` 也只能证明可见前缀）。随后严格校验测试 ID 位于截断点之前、安装后排序前缀精确相等、卸载 ACK 和恢复原始 158 B，Photo 可见、Ready、串口释放。dangoOS `010e03c` 将长回复作为一个队列记录分包发送，超限显式报错。`./tools/check.sh`、独立固件构建及预算通过（`os-all.log`，5,447,328 B），**未刷入**，待设备长行复验。下一步：复用主机像素对照做可观察的开发预览，混合渲染仍不开放。
+
+### 2026-12-15 · GEN-028 提前接入开发预览
+
+- 在 `1f165f3` 的像素宿主上新增 `embedts dev`。复用同一份 AOT、SDK 和原生 Runtime，在桌面临时进程执行可信应用，生成可单步回放的独立 HTML 与 JSON。浏览器不跑应用代码。`--size`、`--steps`、View 事件批次、电量和六轴样本的输入格式与教学对照见[三个可修改的实验](preview.md)。
+- `target/pulse.KqKXST/dev-all.log`、`dev-lint.log`：`./scripts/check.sh`、无 USB 构建测试、Clippy 通过。`release-check.log`：复制独立 release 命令与 SDK，覆盖批量事件、IMU 超时/采样、日志转义、失败不落盘、限步、RGB565 增量和租约交替。真实 SDK 用例放在 `tests/integration/test_preview.py`，不改变 CI 首阶段只有 `rust/` 和 `scripts/` 的前提。
+- `dev-preview.log`、`final-preview/`：Pulse 192 帧、Signals 7 帧、仪表 9 帧、租约 60 帧，均正常结束、输入消费完。离线 Chromium 验证播放、单步、后退像素恢复、覆盖框、事件结果和 390 px 窄屏。虚拟帧步长 16 ms 不得引用为 S31 性能。尚不支持实时点按、文件监视、完整 Canvas 操作或设备字体。下一项仍为 GEN-025，不把交替租约当作同屏合成。

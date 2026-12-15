@@ -2,6 +2,10 @@
 
 `embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/host-abi.md)。
 
+## 桌面回放
+
+`embedts dev scripts/main.tsx --out NEW_DIR [--size 480x480] [--steps 256] [--input FILE.json]` 编译并运行可信应用，输出离线 `index.html` 和机器可读 `trace.json`。复用原生运行时和协议，不依赖产品目录。[输入、实验和限制](../../docs/preview.md)。
+
 ## 独立静态应用
 
 `embedts build src/main.ts --mode static --target TRIPLE --emit staticlib --out NEW_DIR` 生成 C 归档、头文件、能力与内存报告。换成 `--emit rust` 生成独立 Cargo 源码包。可传 `--launcher PATH` 复用同一入口的服务策略。`--no-default-features` 也可编译 CLI（无串口传输）。[完整示例和 ABI](../../docs/freedom.md)。
