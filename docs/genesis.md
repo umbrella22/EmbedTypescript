@@ -9,8 +9,9 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 2/5，GEN-023、024 通过。尚未发布 |
-| 下一项 | GEN-025：先定义同屏租约与合成边界。桌面回放已提前接入；不等于实时模拟器。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 2/5；提前完成 GEN-028 和 GEN-029a。尚未发布 |
+| 下一项 | GEN-025：先定义同屏租约与合成边界。GEN-029b 仍有完整绘图、内存与预览刷新专项。 |
+| 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
 | Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`、独立归档 `pulse-s31-20261215-8b4d503`。dangoOS `010e03c` CDC 长回复修复已构建，未刷入。 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
@@ -212,7 +213,9 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 ### Ecosystem 首批验收项
 
 - [x] GEN-028：从 Pulse 对照宿主提前接入 `embedts dev` 离线回放，验证真实原生程序、可重放输入、控件树、脏区及无板运行。见[桌面实验](preview.md)。
-- [ ] GEN-029：实时输入、监视与快速重启、更多绘图操作、应用内存分项。继续区分预览与设备性能。
+- [ ] GEN-029：实时模拟器。继续区分预览与设备性能。
+  - [x] GEN-029a：接入 EmbedScope v1，LVGL 实时输入、控件树、日志与 RGB565 截图；源码和输入监视，保留会话的应用重启。
+  - [ ] GEN-029b：完善 Canvas 操作与触摸、字体、应用内存分项与连续预览刷新。
 - [ ] GEN-030：首个独立工程的 `init`、`monitor`、`inspect` 及目标矩阵、扩展示例与独立发行演练。
 
 ## 执行记录
@@ -276,3 +279,11 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - `target/pulse.KqKXST/dev-all.log`、`dev-lint.log`：`./scripts/check.sh`、无 USB 构建测试、Clippy 通过。`release-check.log`：复制独立 release 命令与 SDK，覆盖批量事件、IMU 超时/采样、日志转义、失败不落盘、限步、RGB565 增量和租约交替。真实 SDK 用例放在 `tests/integration/test_preview.py`，不改变 CI 首阶段只有 `rust/` 和 `scripts/` 的前提。
 - `dev-preview.log`、`final-preview/`：Pulse 192 帧、Signals 7 帧、仪表 9 帧、租约 60 帧，均正常结束、输入消费完。离线 Chromium 验证播放、单步、后退像素恢复、覆盖框、事件结果和 390 px 窄屏。虚拟帧步长 16 ms 不得引用为 S31 性能。尚不支持实时点按、文件监视、完整 Canvas 操作或设备字体。下一项仍为 GEN-025，不把交替租约当作同屏合成。
 - 2026-12-15 · `8b4d503` 的 release CLI 再次构建同源两包，与上述 `kq2` 真板程序逐字节一致，工厂 `--check` 再次通过（`compare-final.log`）。独立本地归档 `pulse-s31-20261215-8b4d503` 与 Bloom 归档同级，33 个文件 SHA-256 自检通过，含 4 组离线回放、应用载荷、六份设备回执和主机对照。两仓均仅本地提交，串口已释放。
+
+### 2026-12-15 · GEN-029a · EmbedTS × EmbedScope
+
+- 本地提交 EmbedTS `b55ed2a`、EmbedScope `4a52592`、dangoOS `536e80f`。执行命令见[实时调试](preview.md)。仅 `embedts-builder --features scope` 链接主机 LVGL 与 Agent。Inspector `--live` 只自动连接显式回环端点，不自动开启点击。协议仍为 v1；不需要在 Inspector 内链接 EmbedTS。dangoOS 只同步 vendor 适配器可选依赖，不升级产品自己的 Agent，不刷板。
+- [桌面宿主](../rust/builder/src/preview/scope/mod.rs) 在所有者线程调度 LVGL、真实 ABI 4 View 请求、成对指针样本和独立截图租约。应用进程独立执行 AOT 结果；全屏互斥，Canvas 传递 RGB565 脏区，不伪造可点节点。启动输入解析成功才切换应用，不迁移信号状态。初版 macOS 连接继承非阻塞模式导致断连，已显式恢复阻塞读；首轮点按后立即读树收到旧文案，现允许应用在提交或 120 ms 上限前更新，超时仍只表示已接收输入。
+- `target/scope.eeJY7E/`：实际 CLI 和 Inspector 同时连入。`live.log` 验证 Add 0/0 → 25/50、暂停和 Step 25 → 75；`reload.log`、`canvas.log` 显示原 Inspector 连接跨过无效源码、改乘数得到 25/75、切换到 Pulse。`extra.log` 验证 479×357、输入文件与导入组件分别触发重启，非法输入保留旧应用。`final.log` 最终一键启动后重新取图，初始 PNG 与早期 `view0.png` 字节一致。独立归档 `scope-desktop-20261215-b55ed2a` 与 Pulse 归档同级，20 份文件 SHA-256 自检通过。
+- `scope-final.log`、`regression.log`：`cargo test -p embedts-builder --locked --offline --features scope --test scope` 含带/不带默认 USB 的两种配置；覆盖错误帧、过期 revision、并发会话与断线、跨重启截图、旧像素恢复、拒绝 Canvas 点击。Clippy、无默认 feature 测试及 `./scripts/check.sh` 通过。`cargo tree -e normal,build` 默认 CLI 不含 LVGL 或诊断栈；实时版为单一 `rs_lvgl_sys 0.8.1` 和 EmbedScope 0.6。`inspector-all.log` 五个包 55 项测试通过；`vendor.log` vendor 配对、OS 默认依赖树与 4 项 UI 回归通过。
+- 证据限于 macOS arm64 主机。Inspector 自动刷新是定时取样；协议切换输入能力后需重新握手。日志中的桌面 Future 和单张 RGB565 大小不是应用堆或整机内存。未验收物理输入、显示、Linux/Windows GUI 或跨设备性能。下一项仍为 GEN-025；不要以桌面交替租约当作同屏合成。
