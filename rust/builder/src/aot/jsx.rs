@@ -62,6 +62,7 @@ struct Tree {
     widgets: Vec<Widget>,
     keys: HashSet<String>,
     paint: Vec<String>,
+    tiles: Option<Vec<String>>,
     taps: Vec<String>,
     canvas: bool,
     interactive: bool,
@@ -382,6 +383,41 @@ impl Lower<'_> {
         Ok(format!("{}({props})?", self.bindings[&symbol].name))
     }
 
+    // A whole frame, unlike <canvas>, has a known background and painter order.
+    // Never try to infer ownership across hand-written begin/draw/present calls.
+    pub(super) fn jsx_scene(&mut self, target: &str, node: Ast) -> Result<String> {
+        let root = self.element(super::unparenthesized(node))?;
+        if root.name.text() != "scene" {
+            return Err(self.error(node, "present expects an inline <scene clear=...>"));
+        }
+        root.allow(self, &["clear", "redraw"])?;
+        let clear = self.color(root.require(self, "clear")?, false)?;
+        let auto = match root.get("redraw") {
+            None => true,
+            Some(v) if v.kind() == Kind::StringLiteral && v.text() == "auto" => true,
+            Some(v) if v.kind() == Kind::StringLiteral && v.text() == "full" => false,
+            Some(v) => return Err(self.error(v, "redraw must be a literal auto or full")),
+        };
+        let mut tree = Tree {
+            canvas: true,
+            tiles: auto.then(Vec::new),
+            ..Default::default()
+        };
+        for &child in &root.children {
+            self.widget(child, None, &mut tree)?;
+        }
+        let paint = if let Some(tiles) = tree.tiles {
+            self.scenes = true;
+            format!("jsx_screen.scene({clear}, &[{}])?.await?", tiles.join(","))
+        } else {
+            format!(
+                "jsx_screen.begin({clear})?; {} jsx_screen.present().await?",
+                tree.paint.join("\n")
+            )
+        };
+        Ok(format!("{{ let jsx_screen=&({target}); {paint} }}"))
+    }
+
     pub(super) fn jsx_canvas(&mut self, node: Ast) -> Result<String> {
         let root = self.element(node)?;
         if root.name.text() != "canvas" {
@@ -606,6 +642,24 @@ impl Lower<'_> {
             .then_some(sources);
             tree.widgets.push(Widget::Node(out, deps));
             return Ok(());
+        }
+        // Keep the original immediate-mode sequence for text, rounded shapes,
+        // calls with possible effects and oversized lists. Never emit both.
+        if let Some(tiles) = &mut tree.tiles {
+            if tag == "rect"
+                && tiles.len() < 32
+                && e.get("radius").is_none()
+                && e.props.iter().all(|&(_, v)| {
+                    v.kind() == Kind::Identifier
+                        || self.dependencies(v, &mut Sources::new()).is_some()
+                })
+            {
+                tiles.push(format!(
+                    "{out} sdk::scene::Tile::new(p_x,p_y,p_width,p_height,p_fill)? }}"
+                ));
+            } else {
+                tree.tiles = None;
+            }
         }
         if tag != "text" {
             e.require(self, "fill")?;

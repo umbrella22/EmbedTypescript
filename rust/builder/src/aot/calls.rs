@@ -477,6 +477,7 @@ impl Lower<'_> {
             "begin" => ("begin", 1, "?"),
             "info" => ("info", 0, "?"),
             "close" => ("close", 0, ""),
+            "present" if args.len() == 1 => return self.jsx_scene(target, args[0]),
             "present" => ("present", 0, ".await?"),
             "fillRect" => ("fill_rect", 5, "?"),
             "rect" => ("rect", 5, "?"),

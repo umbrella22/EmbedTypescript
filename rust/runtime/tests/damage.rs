@@ -1,3 +1,4 @@
+#![cfg(feature = "scene")]
 #[path = "../../builder/src/preview/surface.rs"]
 mod surface;
 use embedts_runtime::sdk::{self, Host, scene::Tile};

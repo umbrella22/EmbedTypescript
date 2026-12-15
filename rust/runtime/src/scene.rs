@@ -112,7 +112,7 @@ impl<'a, H: Host> Screen<'a, H> {
             && tiles.iter().all(|t| t.color >> 24 == 255)
             && self.info.f_bpp == 16.
             && self.info.f_framebuffer_count == 1.;
-        let previous = self.lease.scene.take();
+        let previous = self.scene.take();
         let region = match previous.as_ref() {
             Some(last) if safe && last.clear == clear => last.damage(tiles, screen),
             _ => Some(screen),
@@ -145,7 +145,7 @@ impl<'a, H: Host> Screen<'a, H> {
         Ok(async move {
             let changed = self.host.present().await?;
             if changed || region.is_none() {
-                self.lease.scene.set(pending);
+                self.scene.set(pending);
             }
             Ok(changed)
         })

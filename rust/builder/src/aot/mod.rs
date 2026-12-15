@@ -82,6 +82,7 @@ struct Lower<'a> {
     rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
     used_rust_modules: BTreeSet<String>,
     services: crate::services::Dependencies,
+    scenes: bool,
     bindings: HashMap<P<Symbol>, Binding>,
     functions: HashMap<P<Symbol>, Ast>,
     reactive: HashMap<P<Symbol>, reactive::Reactive>,
@@ -99,6 +100,7 @@ struct Lower<'a> {
 
 pub(crate) struct Lowered {
     pub source: String,
+    pub scenes: bool,
     pub services: crate::services::Dependencies,
     pub rust_modules: Vec<RustModule>,
 }
@@ -134,6 +136,7 @@ pub(crate) fn lower(
         rust_imports: HashMap::new(),
         used_rust_modules: BTreeSet::new(),
         services: crate::services::Dependencies::default(),
+        scenes: false,
         bindings: HashMap::new(),
         functions: HashMap::new(),
         reactive: HashMap::new(),
@@ -224,6 +227,7 @@ impl Lower<'_> {
             .collect();
         Ok(Lowered {
             services: self.services,
+            scenes: self.scenes,
             source,
             rust_modules,
         })

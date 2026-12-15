@@ -103,3 +103,35 @@ export async function main(): Promise<void> {
 [Motion Lab](../typescript/examples/motion-lab/scripts/main.tsx) 的 `controls` 同时定义绘制和点击。仅在 `releases` 变化时传入 `touch` 并令 `hitTest={true}`，此时不绘制、不执行文字表达式，按下和抬起都在同一 `pad` 才运行第一个命中的 `onTap`。命中区域是左闭右开的静态矩形，不包括网格间隙。正常绘制传 `hitTest={false}`，此时不触发动作。
 
 [2048](../typescript/examples/games/2048/scripts/main.tsx) 用 TSX 画标题、背景和结果层，方块动画仍用命令式绘制。相册应用和扩展由 dangoOS 提供，见[扩展接入](exodus.md)。纯 `.ts` 游戏不必迁移。
+
+## Pulse：让编译器接管一整帧
+
+```tsx
+import { open } from "@embedts/sdk/display";
+import { signal, computed } from "@embedts/sdk/view";
+
+export async function main(): Promise<void> {
+  const s = open();
+  const step = signal(0);
+  const x = computed(() => 16 + step.get() * 4);
+  try {
+    for (let i = 0; i < 80; i++) {
+      step.set(i);
+      await s.present(
+        <scene clear="#07121d" redraw="auto">
+          <rect x={x.get()} y={120} width={24} height={48} fill="#58e1c1" />
+          <rect x={160} y={80} width={12} height={128} fill="#ffaf67" />
+        </scene>
+      );
+    }
+  } finally { s.close(); }
+}
+```
+
+`present(<scene ...>)` 包含开始、绘制和提交，不要在前面加 `begin()`。它只能直接出现在 `await screen.present(...)` 中，不是可存储的节点。手写 `begin` / `<canvas>` / `present()` 的语义不变。两种帧可以交替，调用任意别名的 `begin` 都会丢弃上一场景的缓存。
+
+- `auto` 是默认值。AOT 只为至多 32 个可证明的直角实心矩形生成紧凑指令；保留属性顺序，不跳过求值。字面量、简单变量、可证明无副作用的信号读和计算可用。文字、圆角、任意函数调用等回退到普通绘制。`redraw="full"` 强制普通路径，适合作对照。
+- 单缓冲 RGB565、背景与所有填充均不透明时，运行时才复用结果。首帧、换底色、手绘后及上次提交失败后完整绘制。局部帧取变化图层的**旧位置和新位置**，裁到屏内，恢复底色，再按原顺序重画与该区域相交的**所有**图层。移除上例第二个矩形即可观察前后遮挡差别。单个包围盒跨越很远时可能覆盖大部分屏幕。
+- `present` 返回宿主是否发布了内容。静止帧仍经过异步提交点，可以返回 `false`，不表示应用崩溃。一般绘制模式仍要求宿主支持 `begin(0)` 保留像素。没有第二张帧缓冲，只有上一帧指令；未使用该优化的原生包不启用 `scene` 特性。
+
+[同源动画对照](../tests/integration/ui-host/pulse/scripts/main.tsx)：只改 `redraw`。在 `tests/integration/ui-host` 运行 `cargo test --locked --offline --test pulse -- --nocapture`，对比 192 帧的 RGB565 像素、写入数和包围盒面积。主机数字不是实测面板带宽；设备例子按 `present` 返回计时，`late40` 是 191 个相邻完成间隔中严格大于 40 ms 的个数，不是主动限速器的跳帧计数。

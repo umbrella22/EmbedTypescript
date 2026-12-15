@@ -36,6 +36,8 @@ declare global {
       grid: Layout & { columns: number; rowGap?: number };
       /** Run a hit-only pass for a new release, or draw into the open frame. */
       canvas: { screen: Screen } & ({ touch: Touch; hitTest: boolean } | { touch?: never; hitTest?: never });
+      /** A complete Canvas frame, used only as the argument to await screen.present(...). */
+      scene: { clear: Color; redraw?: "auto" | "full" };
       rect: Tile;
       text: Ink & { x: number; y: number; text: string };
       pad: Tile & Ink & { text: string; insetX?: number; insetY?: number; onTap?: () => void };

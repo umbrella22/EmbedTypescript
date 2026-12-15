@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [features]
+default = ["scene"]
+scene = []
 local-capabilities = []
 
 [dependencies]

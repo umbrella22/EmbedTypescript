@@ -168,6 +168,13 @@ pub fn build_static(
         // Build a real Rust library for the selected target, but export source:
         // final monomorphization, allocator and panic handling belong to the host.
         lib.push_str(include_str!("module/rust.rs"));
+        // A consumer rebuilding the exported source must get the same lease layout.
+        if lowered.scenes {
+            manifest = manifest.replace(
+                "default = [\"local-capabilities\"]",
+                "default = [\"local-capabilities\", \"scene\"]",
+            );
+        }
         let required: Vec<_> = services.required.iter().collect();
         let optional: Vec<_> = services.optional.iter().collect();
         lib.push_str(&format!(

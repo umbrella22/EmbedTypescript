@@ -137,6 +137,9 @@ impl Project<'_> {
                 "CARGO_BUILD_BUILD_DIR",
                 cache.with_file_name(format!("{}-cargo", self.name)),
             );
+        if lowered.scenes {
+            cargo.args(["--features", "scene"]);
+        }
         if pure || options.locked {
             cargo.arg("--locked");
         }

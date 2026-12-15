@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "ts-pulse",
+  "entry": "scripts/main.tsx",
+  "display_name": "Pulse · Layer test",
+  "visible": true
+}

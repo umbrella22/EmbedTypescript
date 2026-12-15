@@ -19,7 +19,9 @@ export class Screen {
   info(): Info;
   /** Omit clear to preserve the current frame. */
   begin(clear?: Color): void;
-  present(): Promise<boolean>;
+  /** Submit the open frame, or own a complete <scene> (no preceding begin).
+   * Returns false if there was nothing to publish. */
+  present(scene?: JSX.Element): Promise<boolean>;
   close(): void;
   fillRect(x: number, y: number, w: number, h: number, color: Color): void;
   rect(x: number, y: number, w: number, h: number, color: Color): void;

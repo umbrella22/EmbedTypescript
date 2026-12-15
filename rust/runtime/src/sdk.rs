@@ -20,6 +20,7 @@ use serde_json::Value;
 pub mod device;
 #[path = "reactive.rs"]
 pub mod reactive;
+#[cfg(feature = "scene")]
 #[path = "scene.rs"]
 pub mod scene;
 #[path = "view.rs"]
@@ -114,7 +115,9 @@ impl<'a, H: Host> Context<'a, H> {
         Ok(Screen {
             host: self.host,
             info,
-            lease: Rc::default(),
+            closed: Rc::new(Cell::new(false)),
+            #[cfg(feature = "scene")]
+            scene: Rc::default(),
         })
     }
 
@@ -180,29 +183,27 @@ fn parse_hex(text: &str) -> Option<f64> {
         .map(|n| sign * f64::from(n))
 }
 
-#[derive(Default)]
-struct Lease {
-    closed: Cell<bool>,
-    scene: Cell<Option<scene::Snapshot>>,
-}
-
 pub struct Screen<'a, H> {
     host: &'a H,
     info: Info,
-    lease: Rc<Lease>,
+    closed: Rc<Cell<bool>>,
+    #[cfg(feature = "scene")]
+    scene: Rc<Cell<Option<scene::Snapshot>>>,
 }
 impl<H> Clone for Screen<'_, H> {
     fn clone(&self) -> Self {
         Self {
             host: self.host,
             info: self.info,
-            lease: self.lease.clone(),
+            closed: self.closed.clone(),
+            #[cfg(feature = "scene")]
+            scene: self.scene.clone(),
         }
     }
 }
 impl<H: Host> Screen<'_, H> {
     fn live(&self) -> Result<()> {
-        if self.lease.closed.get() {
+        if self.closed.get() {
             return Err("closed display handle".into());
         }
         Ok(())
@@ -212,14 +213,16 @@ impl<H: Host> Screen<'_, H> {
         Ok(self.info)
     }
     pub fn close(&self) {
-        if !self.lease.closed.replace(true) {
-            self.lease.scene.set(None);
+        if !self.closed.replace(true) {
+            #[cfg(feature = "scene")]
+            self.scene.set(None);
             self.host.close();
         }
     }
     pub fn begin(&self, color: f64) -> Result<()> {
         self.live()?;
-        self.lease.scene.set(None);
+        #[cfg(feature = "scene")]
+        self.scene.set(None);
         self.host.begin(u32_value(color)?)
     }
     pub async fn present(&self) -> Result<bool> {

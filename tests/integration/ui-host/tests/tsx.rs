@@ -215,3 +215,33 @@ fn theme_pixels_and_widget_budgets_are_compile_time_inputs() {
     assert!(tree("", &labels(32)).is_ok());
     assert!(tree("", &labels(33)).unwrap_err().contains("32 widgets"));
 }
+
+#[test]
+fn scenes_only_specialize_proven_rectangles() {
+    let scene = |body: &str| {
+        check(&[(
+            "main.tsx",
+            &format!(
+                r##"
+        import {{ open }} from "@embedts/sdk/display";
+        export async function main():Promise<void> {{
+          const s=open(); let calls=0;
+          function next():number {{ calls++; return calls; }}
+          await s.present(<scene clear="#000">{body}</scene>);
+          s.close();
+        }}"##
+            ),
+        )])
+    };
+    let tile = r##"<rect x={0} y={2} width={8} height={4} fill="#fda" />"##;
+    assert!(scene(&tile.repeat(32)).unwrap().contains(".scene("));
+    for fallback in [
+        tile.repeat(33),
+        tile.replace("x={0}", "x={next()}"),
+        tile.replace("x={0}", "radius={1} x={0}"),
+        format!("{tile}<text x={{0}} y={{2}} text=\"Hi\" />"),
+    ] {
+        let code = scene(&fallback).unwrap();
+        assert!(code.contains(".begin(") && code.contains(".fill_") && !code.contains(".scene("));
+    }
+}
