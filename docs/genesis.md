@@ -12,7 +12,7 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 2/5，GEN-023、024 通过。尚未发布 |
 | 下一项 | GEN-025：先定义同屏租约与合成边界。桌面回放已提前接入；不等于实时模拟器。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
-| Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`。dangoOS `010e03c` CDC 长回复修复已构建，未刷入。 |
+| Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`、独立归档 `pulse-s31-20261215-8b4d503`。dangoOS `010e03c` CDC 长回复修复已构建，未刷入。 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
 | C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
 | Freedom 对照 | EmbedTS 3608e6b / dangoOS 49f7de2。同源 headless：arm64 C/Rust、RV32IMAC Spike、S31 动态。`target/freedom.2HBzDQ/` 与独立本地归档 `freedom-20261215-3608e6b`，8 个示例与 5 个工厂应用均与 Exodus 逐字节一致。 |
@@ -275,3 +275,4 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - 在 `1f165f3` 的像素宿主上新增 `embedts dev`。复用同一份 AOT、SDK 和原生 Runtime，在桌面临时进程执行可信应用，生成可单步回放的独立 HTML 与 JSON。浏览器不跑应用代码。`--size`、`--steps`、View 事件批次、电量和六轴样本的输入格式与教学对照见[三个可修改的实验](preview.md)。
 - `target/pulse.KqKXST/dev-all.log`、`dev-lint.log`：`./scripts/check.sh`、无 USB 构建测试、Clippy 通过。`release-check.log`：复制独立 release 命令与 SDK，覆盖批量事件、IMU 超时/采样、日志转义、失败不落盘、限步、RGB565 增量和租约交替。真实 SDK 用例放在 `tests/integration/test_preview.py`，不改变 CI 首阶段只有 `rust/` 和 `scripts/` 的前提。
 - `dev-preview.log`、`final-preview/`：Pulse 192 帧、Signals 7 帧、仪表 9 帧、租约 60 帧，均正常结束、输入消费完。离线 Chromium 验证播放、单步、后退像素恢复、覆盖框、事件结果和 390 px 窄屏。虚拟帧步长 16 ms 不得引用为 S31 性能。尚不支持实时点按、文件监视、完整 Canvas 操作或设备字体。下一项仍为 GEN-025，不把交替租约当作同屏合成。
+- 2026-12-15 · `8b4d503` 的 release CLI 再次构建同源两包，与上述 `kq2` 真板程序逐字节一致，工厂 `--check` 再次通过（`compare-final.log`）。独立本地归档 `pulse-s31-20261215-8b4d503` 与 Bloom 归档同级，33 个文件 SHA-256 自检通过，含 4 组离线回放、应用载荷、六份设备回执和主机对照。两仓均仅本地提交，串口已释放。
