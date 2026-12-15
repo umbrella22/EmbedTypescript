@@ -9,7 +9,7 @@
 extern crate alloc;
 use embedts_runtime::sdk;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -23,10 +23,18 @@ mod pulse {
 mod control {
     include!(concat!(env!("OUT_DIR"), "/control.rs"));
 }
-struct Host(RefCell<Surface>);
+struct Host {
+    surface: RefCell<Surface>,
+    ms: Cell<u64>,
+    report: RefCell<String>,
+}
 impl Host {
     fn new() -> Self {
-        Self(RefCell::new(Surface::new(480, 480)))
+        Self {
+            surface: RefCell::new(Surface::new(480, 480)),
+            ms: Cell::new(0),
+            report: RefCell::new(String::new()),
+        }
     }
     fn context(&self) -> sdk::Context<'_, Self> {
         sdk::Context {
@@ -37,10 +45,10 @@ impl Host {
 }
 impl sdk::Host for Host {
     fn print(&self, text: &str) {
-        assert!(text.starts_with("pulse n=192 "));
+        self.report.borrow_mut().push_str(text);
     }
     fn now_ms(&self) -> u64 {
-        0
+        self.ms.get()
     }
     async fn sleep(&self, _: u32) -> sdk::Result<()> {
         unreachable!()
@@ -54,12 +62,12 @@ impl sdk::Host for Host {
         })
     }
     fn begin(&self, c: u32) -> sdk::Result<()> {
-        self.0.borrow_mut().begin(c);
+        self.surface.borrow_mut().begin(c);
         Ok(())
     }
     fn draw(&self, d: sdk::Draw) -> sdk::Result<()> {
         assert_eq!(d.operation, 0);
-        self.0
+        self.surface
             .borrow_mut()
             .fill(d.coordinates[..4].try_into().unwrap(), d.color);
         Ok(())
@@ -74,7 +82,7 @@ impl sdk::Host for Host {
             }
         })
         .await;
-        Ok(self.0.borrow().damage.is_some())
+        Ok(self.surface.borrow().damage.is_some())
     }
 }
 #[test]
@@ -89,7 +97,17 @@ fn same_tsx_same_pixels() {
     for i in 0..192 {
         assert_eq!(auto.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(full.as_mut().poll(&mut cx), Poll::Pending);
-        let (left, right) = (a.0.borrow(), b.0.borrow());
+        // Advance the mock clock *after* publication. The 20 ms first render
+        // is not a gap, 52 is the first gap and exactly 40 is not late.
+        let dt = match i {
+            0 => 20,
+            1 => 52,
+            2 => 40,
+            _ => 16,
+        };
+        a.ms.set(a.ms.get() + dt);
+        b.ms.set(b.ms.get() + dt);
+        let (left, right) = (a.surface.borrow(), b.surface.borrow());
         assert!(left.pixels == right.pixels, "frame {i}");
         for (j, s) in [&*left, &*right].into_iter().enumerate() {
             writes[j] += s.writes;
@@ -99,6 +117,12 @@ fn same_tsx_same_pixels() {
     }
     assert_eq!(auto.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
     assert_eq!(full.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+    for host in [&a, &b] {
+        assert_eq!(
+            *host.report.borrow(),
+            "pulse n=192 ms=3136 late40=1 p95=16 p99=40 max=52 firstGap=52 restMax=40"
+        );
+    }
     assert_eq!(
         damage,
         [480 * 480 + 190 * 22 * 56 + 398 * 56, 192 * 480 * 480]

@@ -20,6 +20,8 @@ export async function main(): Promise<void> {
   try {
     const start = nowMs();
     let last = start, late = 0, worst = 0;
+    // The first delta can be blocked by the initial full-screen upload.
+    let firstGap = 0, restMax = 0;
     for (let i = 0; i < 192; i++) {
       tick.set(i);
       // Change just the redraw mode to "full" for the control run.
@@ -40,9 +42,11 @@ export async function main(): Promise<void> {
         setAt(hist, bucket, at(hist, bucket) + 1);
         if (dt > 40) late++;
         worst = Math.max(worst, dt);
+        if (i === 1) firstGap = dt;
+        else restMax = Math.max(restMax, dt);
       }
       last = done;
     }
-    print(`pulse n=192 ms=${last - start} late40=${late} p95=${percentile(hist, 191, 95)} p99=${percentile(hist, 191, 99)} max=${worst}`);
+    print(`pulse n=192 ms=${last - start} late40=${late} p95=${percentile(hist, 191, 95)} p99=${percentile(hist, 191, 99)} max=${worst} firstGap=${firstGap} restMax=${restMax}`);
   } finally { screen.close(); }
 }
