@@ -6,10 +6,14 @@ mod abi;
 #[allow(unused_parens, unused_variables, non_snake_case)]
 mod app;
 mod device_wire;
+mod font;
+mod memory;
 mod number;
 mod pipe;
+mod raster;
 mod sdk;
 mod surface;
+mod touch;
 mod view_wire;
 
 use device_wire::Command;
@@ -41,6 +45,7 @@ async fn suspend() {
 struct Fixture {
     args: Value,
     view: VecDeque<[u32; 3]>,
+    touch: VecDeque<[u32; 4]>,
     motion: VecDeque<[i32; 7]>,
     battery: Option<u8>,
 }
@@ -51,6 +56,8 @@ impl Fixture {
         let args = obj.remove("args").unwrap_or(json!({}));
         let events: Vec<[u32; 3]> = serde_json::from_value(obj.remove("view").unwrap_or(json!([])))
             .map_err(|_| "expected view: [[poll,index,value], ...]")?;
+        let touch: Vec<[u32; 4]> = serde_json::from_value(obj.remove("touch").unwrap_or(json!([])))
+            .map_err(|_| "expected touch: [[ms,x,y,down], ...]")?;
         let samples: Vec<[i32; 7]> =
             serde_json::from_value(obj.remove("motion").unwrap_or(json!([])))
                 .map_err(|_| "expected motion: [[ms,ax,ay,az,gx,gy,gz], ...]")?;
@@ -62,6 +69,8 @@ impl Fixture {
             || battery.is_some_and(|p| p > 100)
             || !events.is_sorted_by_key(|e| e[0])
             || events.iter().any(|e| e[1] >= 32 || e[2] > 100)
+            || !touch.is_sorted_by_key(|s| s[0])
+            || touch.iter().any(|s| s[3] > 1)
             || !samples.is_sorted_by_key(|e| e[0])
             || samples.iter().any(|e| e[0] < 0)
         {
@@ -71,6 +80,7 @@ impl Fixture {
             args,
             view: events.into(),
             motion: samples.into(),
+            touch: touch.into(),
             battery,
         })
     }
@@ -97,6 +107,8 @@ struct Desktop {
     mounted: Cell<bool>,
     size: [u16; 2],
     clock: Cell<u64>,
+    contact: RefCell<touch::Contact>,
+    prepaid: Cell<u64>,
     surface: RefCell<Option<Surface>>,
     drawing: Cell<bool>,
     first: Cell<bool>,
@@ -108,6 +120,35 @@ struct Desktop {
     logs: RefCell<Vec<String>>,
 }
 impl Desktop {
+    fn contact(&self, timeout: u32, words: &mut [u32]) -> Result<()> {
+        if self.live {
+            let reply = call(pipe::TOUCH, &timeout.to_le_bytes())?;
+            if reply.len() != 36 {
+                return Err("invalid contact snapshot".into());
+            }
+            let ms = u32::from_le_bytes(reply[..4].try_into().unwrap()) as u64;
+            self.clock.set(self.clock.get() + ms);
+            self.prepaid.set(ms);
+            for (word, bytes) in words[..8].iter_mut().zip(reply[4..].chunks_exact(4)) {
+                *word = u32::from_le_bytes(bytes.try_into().unwrap());
+            }
+        } else {
+            let mut fixture = self.fixture.borrow_mut();
+            let mut contact = self.contact.borrow_mut();
+            let now = self.clock.get();
+            let deadline = now + u64::from(timeout);
+            let until = fixture
+                .touch
+                .front()
+                .map_or(deadline, |s| u64::from(s[0]).clamp(now, deadline));
+            while let Some(edge) = fixture.touch.pop_front_if(|s| u64::from(s[0]) <= until) {
+                contact.update(edge);
+            }
+            self.clock.set(until);
+            words[..8].copy_from_slice(&contact.words);
+        }
+        Ok(())
+    }
     fn publish(&self, frame: Value) {
         self.frame.set(Some(frame));
     }
@@ -208,6 +249,7 @@ impl Desktop {
 }
 impl sdk::Host for Desktop {
     fn print(&self, text: &str) {
+        let _scope = memory::Scope::enter(false);
         if self.live {
             let line: String = text.chars().take(512).collect();
             let _ = call(pipe::LOG, line.as_bytes());
@@ -231,7 +273,7 @@ impl sdk::Host for Desktop {
             v == 1
                 && match op {
                     "view" | "view.canvas" | "view.controls" | "view.unmount"
-                    | "view.widgets32" | "display" => true,
+                    | "view.widgets32" | "display" | "display.waveform" | "input.wait" => true,
                     "sensor.motion" => {
                         self.sequence.get() != 0 || !self.fixture.borrow().motion.is_empty()
                     }
@@ -241,8 +283,10 @@ impl sdk::Host for Desktop {
         )
     }
     async fn request_device(&self, cmd: Command) -> Result<sdk::device::Reply> {
+        let _scope = memory::Scope::enter(false);
         let mut words = [0u32; 24];
         match cmd {
+            Command::Touch(timeout) => self.contact(timeout, &mut words)?,
             Command::Battery => {
                 words[1] = self
                     .fixture
@@ -256,22 +300,31 @@ impl sdk::Host for Desktop {
                 if self.sequence.get() == 0 && self.fixture.borrow().motion.is_empty() {
                     return Err("dev needs a motion fixture".into());
                 }
-                let deadline = self.clock.get() + u64::from(timeout);
+                let now = self.clock.get();
+                let until = now + u64::from(timeout);
+                let next = self
+                    .fixture
+                    .borrow()
+                    .motion
+                    .front()
+                    .map_or(until, |s| (s[0] as u64).clamp(now, until));
+                // A touch can wake the same wait early. Never pop a future IMU sample.
+                self.contact((next - now) as u32, &mut words)?;
                 let sample = self
                     .fixture
                     .borrow_mut()
                     .motion
-                    .pop_front_if(|s| s[0] as u64 <= deadline);
+                    .pop_front_if(|s| s[0] as u64 <= self.clock.get());
                 if let Some([ms, ax, ay, az, gx, gy, gz]) = sample {
-                    self.clock.set(self.clock.get().max(ms as u64));
                     self.sequence.set(self.sequence.get() + 1);
                     words[11] = ms as u32;
                     words[12] = 7;
                     words[13..19].copy_from_slice(&[ax, ay, az, gx, gy, gz].map(|v| v as u32));
-                } else {
-                    self.clock.set(deadline);
                 }
                 words[8] = self.sequence.get();
+                let [live, peak, _] = memory::snapshot();
+                words[22] = live.min(u32::MAX as usize) as u32;
+                words[23] = peak.min(u32::MAX as usize) as u32;
             }
             _ => return Err(format!("unsupported preview device request {cmd:?}")),
         }
@@ -279,10 +332,12 @@ impl sdk::Host for Desktop {
         for (dst, w) in bytes.chunks_exact_mut(4).zip(words) {
             dst.copy_from_slice(&w.to_le_bytes());
         }
+        drop(_scope);
         suspend().await;
         sdk::device::Reply::decode(cmd, &bytes[..cmd.reply_bytes()])
     }
     async fn request_view(&self, b: &[u8]) -> Result<Vec<u8>> {
+        let _scope = memory::Scope::enter(false);
         let result = if self.live {
             if self.surface.borrow().is_some() {
                 return Err("screen already leased".into());
@@ -297,10 +352,12 @@ impl sdk::Host for Desktop {
         } else {
             self.view(b)?
         };
+        drop(_scope);
         suspend().await;
         Ok(result)
     }
     fn open(&self) -> Result<sdk::Info> {
+        let _scope = memory::Scope::enter(false);
         if self.mounted.get() || self.widgets.borrow().is_some() || self.surface.borrow().is_some()
         {
             return Err("screen already leased".into());
@@ -316,6 +373,10 @@ impl sdk::Host for Desktop {
         })
     }
     fn close(&self) {
+        let _scope = memory::Scope::enter(false);
+        if self.live {
+            let _ = call(pipe::CLOSED, &[]);
+        }
         self.surface.take();
         self.drawing.set(false);
     }
@@ -329,26 +390,29 @@ impl sdk::Host for Desktop {
         Ok(())
     }
     fn draw(&self, d: sdk::Draw) -> Result<()> {
+        let _scope = memory::Scope::enter(false);
         if !self.drawing.get() {
             return Err("draw outside frame".into());
-        }
-        if d.operation != 0 {
-            return Err(format!(
-                "dev supports filled rectangles, not draw opcode {}",
-                d.operation
-            ));
         }
         self.surface
             .borrow_mut()
             .as_mut()
             .ok_or("closed surface")?
-            .fill(d.coordinates[..4].try_into().unwrap(), d.color);
-        Ok(())
+            .command(d)
     }
-    fn text(&self, _: i32, _: i32, _: &str, _: i32, _: u32) -> Result<()> {
-        Err("Canvas text needs a host font; use a view label for dev".into())
+    fn text(&self, x: i32, y: i32, s: &str, size: i32, color: u32) -> Result<()> {
+        let _scope = memory::Scope::enter(false);
+        if !self.drawing.get() {
+            return Err("text outside frame".into());
+        }
+        self.surface
+            .borrow_mut()
+            .as_mut()
+            .ok_or("closed surface")?
+            .text(x, y, s, size, color)
     }
     async fn present(&self) -> Result<bool> {
+        let _scope = memory::Scope::enter(false);
         if !self.drawing.replace(false) {
             return Err("present outside frame".into());
         }
@@ -396,6 +460,7 @@ impl sdk::Host for Desktop {
             damage.is_some()
         };
         self.clock.set(self.clock.get() + 16);
+        drop(_scope);
         suspend().await;
         Ok(changed)
     }
@@ -410,6 +475,16 @@ fn main() -> Result<()> {
     let mut fixture =
         Fixture::parse(&std::fs::read_to_string("input.json").map_err(|e| e.to_string())?)?;
     let live = steps == 0; // private mode selected by the supervisor only
+    if fixture
+        .touch
+        .iter()
+        .any(|s| s[1] >= u32::from(size[0]) || s[2] >= u32::from(size[1]))
+    {
+        return Err("touch outside preview".into());
+    }
+    if live && !fixture.touch.is_empty() {
+        return Err("use --out for scripted touch".into());
+    }
     if live && !fixture.view.is_empty() {
         return Err("use --out for scripted view events, or remove view for live input".into());
     }
@@ -419,6 +494,8 @@ fn main() -> Result<()> {
         mounted: Cell::new(false),
         size,
         clock: Cell::new(0),
+        contact: RefCell::default(),
+        prepaid: Cell::new(0),
         surface: RefCell::new(None),
         drawing: Cell::new(false),
         first: Cell::new(true),
@@ -440,12 +517,32 @@ fn main() -> Result<()> {
             pipe::START,
             &(std::mem::size_of_val(&*program) as u64).to_le_bytes(),
         )?;
+        let mut last = None;
         loop {
             let before = host.clock.get();
-            if let Poll::Ready(result) = program.as_mut().poll(&mut cx) {
+            let result = {
+                let _app = memory::Scope::enter(true);
+                program.as_mut().poll(&mut cx)
+            };
+            let now = Instant::now();
+            if result.is_ready() || last.is_none_or(|t| now.duration_since(t).as_millis() >= 500) {
+                let [live, peak, count] = memory::snapshot();
+                let canvas = host
+                    .surface
+                    .borrow()
+                    .as_ref()
+                    .map_or(0, |s| s.pixels.len() * 2);
+                call(
+                    pipe::MEMORY,
+                    format!("app live={live} peak={peak} allocations={count} canvas={canvas} B")
+                        .as_bytes(),
+                )?;
+                last = Some(now);
+            }
+            if let Poll::Ready(result) = result {
                 return result;
             }
-            let delay = host.clock.get() - before;
+            let delay = (host.clock.get() - before).saturating_sub(host.prepaid.take());
             if delay != 0 {
                 call(pipe::WAIT, &delay.to_le_bytes())?;
             }
@@ -456,11 +553,21 @@ fn main() -> Result<()> {
     let mut frames = String::new();
     for step in 0..steps {
         let start = Instant::now();
-        let result = program.as_mut().poll(&mut cx);
+        let result = {
+            let _app = memory::Scope::enter(true);
+            program.as_mut().poll(&mut cx)
+        };
         let elapsed = start.elapsed().as_micros() as u64;
         polls += 1;
         if let Some(mut frame) = host.frame.take() {
             frame["step"] = json!(step);
+            frame["heap"] = json!(memory::snapshot());
+            frame["canvas_bytes"] = json!(
+                host.surface
+                    .borrow()
+                    .as_ref()
+                    .map_or(0, |s| s.pixels.len() * 2)
+            );
             frame["ms"] = json!(host.clock.get());
             frame["host_us"] = json!(elapsed);
             if !frames.is_empty() {
@@ -478,7 +585,9 @@ fn main() -> Result<()> {
         }
     }
     let fixture = host.fixture.borrow();
+    let [live, peak, allocations] = memory::snapshot();
     let meta = json!({
+        "app_live_bytes":live,"app_peak_bytes":peak,"app_allocations":allocations,"unused_touch":fixture.touch.len(),
         "size":size, "polls":polls, "done":done,
         "future_bytes":std::mem::size_of_val(&*program), "logs":*host.logs.borrow(),
         "unused_view":fixture.view.len(), "unused_motion":fixture.motion.len()

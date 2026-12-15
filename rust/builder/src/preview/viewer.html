@@ -77,7 +77,8 @@ function render(i){
  cursor.value=i;const f=frames[i],items=$('items');items.replaceChildren();$('stats').replaceChildren();
  $('number').textContent=f?`${i+1} / ${frames.length}`:'0 / 0';$('kind').textContent=f?f.kind.toUpperCase():'无显示输出';
  const stat=(k,v)=>{for(const [tag,t] of [['dt',k],['dd',v]]){const el=document.createElement(tag);el.textContent=t;$('stats').append(el)}};
- stat('应用 Future',meta.future_bytes+' B');if(!f)return;
+ stat('应用 Future',meta.future_bytes+' B');stat('应用堆峰值',meta.app_peak_bytes+' B');if(!f)return;
+ stat('本帧应用堆',f.heap[0]+' B');stat('累计申请',f.heap[2]+' 次');stat('画布缓冲',f.canvas_bytes+' B');
  stat('轮询序号',f.step);stat('虚拟时间',f.ms+' ms');stat('主机单次轮询',f.host_us+' µs');
  g.fillStyle='#10202c';g.fillRect(0,0,w,h);
  if(f.kind==='canvas'){

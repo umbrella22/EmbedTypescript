@@ -62,7 +62,7 @@ impl Backend for Target<'_> {
             | capability::METRICS
             | capability::CAPTURE
             | capability::UI_TREE
-            | if self.device.display.mounted {
+            | if self.device.display.input() {
                 capability::INPUT
             } else {
                 0

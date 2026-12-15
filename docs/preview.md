@@ -50,9 +50,24 @@ rust/target/debug/embedts dev tests/integration/ui-host/mixer/scripts/main.tsx \
 
 - **程序**：`--watch` 每 250 ms 检查编译器读到的本地源码和显式 `--input` 文件。后台重新检查并复用 Cargo 增量缓存；新进程通过输入解析后替换旧进程。不是保留变量的热替换，也不保证运行出错后回滚。启动后超过 15 秒无宿主交互的进程会被终止，显式等待的时间除外。`--steps` 只用于离线模式。
 - **View**：子进程发出 ABI 4 请求，由模拟器线程的 [LVGL 适配器](../rust/ui-rslvgl/src/lib.rs) 绘制，导出实际对象几何、文本、状态。使用桌面 LVGL 配置和 Montserrat 字体，不承诺设备字库、中文覆盖或主题逐像素相同。点击在一次调用中产生按下和释放，`hold_ms` 推进 LVGL 时钟；回复最多等 120 ms 给应用更新机会，不代表业务一定成功。卸载后不再有可点控件。
-- **全屏 Canvas**：用 `tests/integration/ui-host/pulse/scripts/main.tsx` 替换入口，观察随时间变化的 RGB565 图像。只传已提交的矩形脏区，保留最后一帧；树只有 `canvas` 根，不伪造控件或触摸能力。跨 View / Canvas 切换后需要重新连接才能刷新握手时协商的输入能力。同屏合成走上面的 View 子节点，不是两个全屏所有者。文字、圆角等未支持指令仍显式报错。
-- **诊断**：仅监听 `127.0.0.1`，最多 4 个本机连接，没有鉴权；只运行可信项目，不传私人数据。每个客户端独立冻结一份截图，启动日志回放最近 16 条。`frame_ms` 是最近两次桌面画面发布的墙钟间隔，包含空闲等待；Inspector 自动刷新是抽样，不是逐帧播放。未测的堆、PSRAM 等保留空值。`embedts.dev` 记录 Future 自身大小和一张 RGB565 图像的大小，不代表应用总占用。`nowMs` 和应用内统计来自虚拟时钟，不能作为真机性能。
+- **全屏 Canvas**：用 `tests/integration/ui-host/pulse/scripts/main.tsx` 替换入口，观察随时间变化的 RGB565 图像。只传已提交的矩形脏区，保留最后一帧；树只有 `canvas` 根，不伪造控件或触摸能力。跨 View / Canvas 切换后需要重新连接才能刷新握手时协商的输入能力。同屏合成走上面的 View 子节点，不是两个全屏所有者。只有声明了触摸或运动读取、已提交画面且仍在运行的全屏应用才接受点击。
+- **诊断**：仅监听 `127.0.0.1`，最多 4 个本机连接，没有鉴权；只运行可信项目，不传私人数据。每个客户端独立冻结一份截图，启动日志回放最近 16 条。`frame_ms` 是最近两次桌面画面发布的墙钟间隔，包含空闲等待；Inspector 自动刷新是抽样，不是逐帧播放。`--live` 仅在回环地址使用 100 ms 目标周期，普通连接保持 1 秒，慢采集不并发追帧。未测的堆、PSRAM 等保留空值。`embedts.dev` 记录 Future 自身大小和一张 RGB565 图像的大小，不代表应用总占用。`nowMs` 和应用内统计来自虚拟时钟，不能作为真机性能。
 - **输入**：实时模式接受与下文相同的 `--size`、启动参数、模拟电量和 IMU 样本。非空 `view` 脚本仅用于离线模式。用 Ctrl+C 结束服务。回归测试：完整检出后在 `rust/` 运行 `cargo test --locked -p embedts-builder --features scope --test scope`（Unix）。
+
+## 在两种宿主中画同一个点
+
+```sh
+cli=rust/target/debug/embedts
+ui=tests/integration/ui-host
+$cli dev "$ui/ink.ts" --input "$ui/ink.input.json" --out target/ink
+$cli dev "$ui/ink.ts" --scope --watch --port 0 --inspector ../EmbedScope/target/debug/escope-desktop
+```
+
+[Ink](../tests/integration/ui-host/ink.ts) 先画标题，之后 `readTouch(1000)` 等待边沿。只看 `pressed` 会漏掉两次轮询之间已经完成的短按；所以这里比较 `releases` 并取最后的有效坐标。离线运行预期三帧：初始画面、(80,160)、(136,212)。实时预览要先启用「发送点击」。模拟器按 `hold_ms` 定时释放，断开客户端不会卡在按下态，过早重按返回 Busy。停止时保留最后画面但关闭输入，切换应用清除接触状态。
+
+全屏 `Screen` 支持填充/描边矩形、圆、圆角、线段、三角形、批量波形及文字。Canvas 使用[内置位图](../rust/builder/src/preview/ascii.md)，字号 8–64，支持可打印 ASCII、换行、回车和制表，不支持的字符报错。不是 View 的 Montserrat，也没有模拟产品私有字体。软件绘图以实际写入估算覆盖，不能用来推断面板窗口或 DMA 次数。
+
+**桌面内存**：`embedts.memory` 在轮询边界至多约每 500 ms 汇报一次，结束时再报。离线 `frames[].heap` 是 `[当前字节, 峰值字节, 累计申请次数]`，`canvas_bytes` 单列。桌面原生子进程只标记应用轮询期间（排除宿主回调）的分配，按分配时的所有者核销；不含分配头、堆碎片、协议、宿主控件和截图。CPU 位宽、分配器、Future 存放方式与设备不同，勿用它替代[真机预算](budgets.md)。
 
 ## 离线回放：先试三个例子
 
@@ -93,7 +108,7 @@ $cli dev "$ui/dashboard/scripts/main.tsx" --input "$ui/dashboard.input.json" --o
 
 - `args` 是启动参数。`view` 每项 `[第几次取事件, 控件下标, 值]`，前两者从 0 开始。按取事件次序排列，跨页面累计；同一次可以批量注入。按钮取 0，开关 0/1，滑块 0–100。下标可在控件树查看。不能向标签等静态节点投递。这里模拟的是原生动作，不是物理触摸坐标。
 - `battery` 模拟固定有效电量百分比，不提供真实电流。`motion` 按时间排列，每行是七个整数 `[虚拟毫秒, ax, ay, az, gx, gy, gz]`，单位 mg 和 °/s。每次 `readMotion` 最多取一条到期样本，等待超时则 `fresh=false`，无磁场数据。`unused_view`、`unused_motion` 可检查输入是否消耗完。
-- 已接入 View 协议、时钟、日志、上述输入及 RGB565 矩形。没有实现的 Canvas 操作（例如文字、圆角）、物理触摸、存储、网络和产品扩展不能当作已仿真。未提供电量或 IMU 时请求会报错。应用可以先查询能力。
+- `touch` 为按时间排序的 `[虚拟毫秒,x,y,down]`，坐标必须在屏幕内，down 为 0 或 1；`unused_touch` 为未消费条数。触摸可提前唤醒 `readMotion`，但不会伪造 IMU 新样本。实时模式不用脚本化 `touch` 或 `view`。物理触控、存储、网络和产品扩展不能当作已仿真。未提供电量或 IMU 时请求会报错。应用可以先查询能力。
 
 ### 读懂回放证据
 

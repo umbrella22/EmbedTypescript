@@ -86,3 +86,63 @@ class DesktopPreview(unittest.TestCase):
         html = (self.root / 'result/index.html').read_text()
         self.assertNotIn('<script>oops', html)
         self.assertIn(r'\u003c/script>', html)
+
+    def test_canvas_palette_fonts_edges_and_memory(self):
+        (self.root / 'screen.ts').write_text('''
+        import {open} from "@embedts/sdk/display";
+        import {readTouch} from "@embedts/sdk/device";
+        import {print,nowMs} from "@embedts/sdk/system";
+        export async function main(): Promise<void> {
+          const s=open();
+          s.begin("#000");
+          s.rect(1,1,5,5,"#fff");
+          s.line(-2147483647,7,2147483647,7,"#f00");
+          s.fillCircle(10,12,3,"#0f0"); s.circle(20,12,3,"#00f");
+          s.fillRoundRect(30,10,9,9,3,"#fff"); s.roundRect(42,10,9,9,3,"#f00");
+          s.fillTriangle(3,20,9,20,6,25,"#fff");
+          s.waveform(20,24,1,5,[0,1,2,1,0,1,2,1,0,1,2,1],0,1,"#fff");
+          s.text(4,40,"A",{fontSize:12,color:"#fff"});
+          s.text(60,40,"~",{fontSize:64,color:"#fff"});
+          await s.present();
+          const t=await readTouch(0);
+          print(`${t.presses}/${t.releases}/${t.startX}/${t.endX}/${t.edgeMs}`);
+          const down=await readTouch(100);
+          print(`${nowMs()}/${down.pressed}`);
+          const up=await readTouch(100);
+          print(`${nowMs()}/${up.pressed}/${up.releases}`);
+          s.close();
+        }''')
+        data = self.dev('screen.ts', 'palette', {'touch': [
+            [1, 1, 5, 1], [3, 3, 6, 1], [8, 0, 0, 0], [20, 6, 7, 1], [38, 0, 0, 0]]})
+        m = data['meta']
+        self.assertEqual(m['logs'], ['1/1/1/3/8', '20/true', '38/false/2'])
+        self.assertEqual(m['unused_touch'], 0)
+        self.assertEqual(m['app_live_bytes'], 0)
+        self.assertTrue(0 < m['app_peak_bytes'] < 480 * 480 * 2)
+        frame, = data['frames']
+        self.assertEqual(frame['canvas_bytes'], 480 * 480 * 2)
+        runs = frame['runs']
+        pixels = [v for n, v in zip(runs[::2], runs[1::2]) for _ in range(n)]
+        for x, y, expected in [(1,1,65535), (2,2,0), (479,7,0xf800), (10,12,0x7e0),
+                               (20,12,0), (20,15,31), (30,10,0), (34,10,65535),
+                               (46,14,0), (46,10,0xf800), (6,25,65535), (31,23,65535)]:
+            self.assertEqual(pixels[480*y+x], expected, (x, y))
+        for start, width, height in [(4,6,12), (60,32,64)]:
+            self.assertTrue(any(pixels[y*480+x] for y in range(40,40+height)
+                                for x in range(start,start+width)))
+        self.dev('screen.ts', 'outside', {'touch': [[0,480,0,1]]}, failure='outside preview')
+        self.dev('screen.ts', 'invalid', {'touch': [[0,1,1,2]]}, failure='invalid fixture')
+
+    def test_motion_timeout_interrupted_by_contact(self):
+        (self.root / 'wait.ts').write_text('''
+        import {readMotion} from "@embedts/sdk/device";
+        import {print,nowMs} from "@embedts/sdk/system";
+        export async function main(): Promise<void>{
+          for(let i=0;i<3;i++) {
+            const m=await readMotion(200);
+            print(`${nowMs()}/${m.pressed}/${m.fresh}`);
+          }
+        }''')
+        data = self.dev('wait.ts', 'interrupted', {'touch': [[10,4,5,1],[20,0,0,0]],
+                        'motion': [[15,1,2,3,4,5,6]]})
+        self.assertEqual(data['meta']['logs'], ['10/true/false', '15/true/true', '20/false/false'])

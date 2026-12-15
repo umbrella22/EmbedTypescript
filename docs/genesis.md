@@ -9,8 +9,8 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Pulse 5/5（物理仪表单列）；GEN-028、029a 完成，尚未发布 |
-| 下一项 | GEN-029b、030：桌面交互及独立安装验收。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Pulse 5/5；Ecosystem 2/3；物理仪表单列，未发布 |
+| 下一项 | GEN-030：独立应用模板、监视、包检查、分发演练和最终回归。 |
 | 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
@@ -218,9 +218,9 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 ### Ecosystem 首批验收项
 
 - [x] GEN-028：从 Pulse 对照宿主提前接入 `embedts dev` 离线回放，验证真实原生程序、可重放输入、控件树、脏区及无板运行。见[桌面实验](preview.md)。
-- [ ] GEN-029：实时模拟器。继续区分预览与设备性能。
+- [x] GEN-029：实时模拟器。继续区分预览与设备性能。
   - [x] GEN-029a：接入 EmbedScope v1，LVGL 实时输入、控件树、日志与 RGB565 截图；源码和输入监视，保留会话的应用重启。
-  - [ ] GEN-029b：完善 Canvas 操作与触摸、字体、应用内存分项与连续预览刷新。
+  - [x] GEN-029b：完善 Canvas 操作与触摸、字体、应用内存分项与连续预览刷新。
 - [ ] GEN-030：首个独立工程的 `init`、`monitor`、`inspect` 及目标矩阵、扩展示例与独立发行演练。
 
 ## 执行记录
@@ -329,3 +329,7 @@ I²C0 和 IMU 计数未见排满或读取错误；忙组两个窗口的准入峰
 ### 2026-12-15 · GEN-027 · 同固件五档
 
 `target/genesis-end.oms4g0/prod/` 主应用回读 SHA-256 `251279368dc9110d7d931cc59c4bf5dac19941637bd07c69067589fea54e092b`，正常生产配置，代次 47 Ready。dangoOS `./tools/check.sh`、ROM 与资源门禁通过。`board/matrix.json` 是五档镜像和 10 次真机运行；所有 STOP live=0，原清单及 Photo 条目保留。见[资源预算](budgets.md)。栈给出真实配置额度，不声称测得应用专属高水位。引擎侧增加五档构建门禁，最终回归与独立分发一起复核。
+
+### 2026-12-15 · GEN-029b · 桌面图形与输入
+
+[Ink](preview.md#在两种宿主中画同一个点) 在 `--out` 重放 132 次轮询，三帧，画布 460,800 B，应用堆峰 35 B、结束 0 B、桌面 Future 360 B；`--scope` 用真实 `escope` 协议发两个 tap，三张独立截图与 `embedts.memory` 日志见 `target/genesis-end.oms4g0/ink*`、`live.log`。Screen 全部公开图元、波形、内置 ASCII 位图、按下/释放及 IMU 中断等待；非产品字体。离线预览 6 测、Scope 协议 3 测、严格 workspace Clippy 通过。EmbedScope `182d670`：仅本地 --live 首次连接自动采集目标周期 100 ms，慢帧不追赶，输入默认关闭；桌面 23 测及 Clippy 通过。未将桌面刷新率或堆当作真机数据。下一项 GEN-030。

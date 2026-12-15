@@ -306,3 +306,44 @@ fn mixed_layers_route_taps_to_widgets_and_preserve_frozen_pixels() {
     c.call(Op::CaptureEnd, &payload(p::CaptureEnd { capture_id: new }))
         .unwrap();
 }
+
+#[test]
+fn canvas_wait_wakes_on_both_edges_and_freezes_last_pixels() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("touch.ts");
+    fs::write(
+        &path,
+        r##"import { open } from "@embedts/sdk/display";
+       import { readTouch } from "@embedts/sdk/device";
+       export async function main(): Promise<void> {
+          const screen=open(); screen.begin("#000"); await screen.present();
+          for(let i=0;i<8;i++) {
+            const t=await readTouch(3000);
+            if(t.releases===1 && !t.pressed && t.presses===1) {
+              screen.begin();screen.fillCircle(t.endX,t.endY,3,"#0f0");await screen.present();break;
+            }
+          }
+          screen.close();
+       }"##,
+    )
+    .unwrap();
+    let (_dev, addr) = start(&root, &path);
+    let mut c = Client::connect(&addr);
+    let tap = |x| {
+        payload(p::InputTap {
+            x,
+            y: 18,
+            hold_ms: 40,
+        })
+    };
+    assert_eq!(
+        c.call(Op::InputTap, &tap(480)),
+        Err(Status::InvalidArgument)
+    );
+    c.call(Op::InputTap, &tap(21)).unwrap();
+    let meta: p::CaptureMeta = decode(&c.call(Op::CaptureStart, &[]).unwrap()).unwrap();
+    assert_eq!(c.pixel(meta.capture_id, 21, 18), 0x07e0);
+    assert_eq!(c.pixel(meta.capture_id, 0, 0), 0);
+    assert_eq!(c.call(Op::InputTap, &tap(21)), Err(Status::Unsupported));
+}

@@ -32,3 +32,7 @@ pub fn read(mut input: impl Read) -> io::Result<(u8, Vec<u8>)> {
     input.read_exact(&mut bytes)?;
     Ok((header[0], bytes))
 }
+
+pub const TOUCH: u8 = 8;
+pub const MEMORY: u8 = 9;
+pub const CLOSED: u8 = 10;

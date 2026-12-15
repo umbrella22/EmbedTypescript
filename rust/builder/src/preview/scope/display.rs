@@ -1,5 +1,6 @@
 //! The only LVGL owner. Socket readers and the application process never see
 //! native handles. A completed full-buffer flush is the desktop display fence.
+use super::super::touch::Contact;
 use crate::Result;
 use embedts_ui_rslvgl::{wire, Adapter};
 use escope_lvgl::TreeSource;
@@ -46,6 +47,11 @@ pub(super) struct Display {
     last_frame: Option<Instant>,
     last_tick: Instant,
     pub canvas: bool,
+    pub interactive: bool,
+    touch: Contact,
+    release: Option<Instant>,
+    touch_pending: bool,
+    epoch: Instant,
 }
 
 impl Display {
@@ -106,6 +112,11 @@ impl Display {
                 pixels: vec![0; usize::from(w) * usize::from(h) * 2],
                 mounted: false,
                 canvas: false,
+                interactive: false,
+                touch: Contact::default(),
+                release: None,
+                touch_pending: false,
+                epoch: Instant::now(),
                 revision: 1,
                 frame: 1,
                 last_frame: None,
@@ -124,7 +135,37 @@ impl Display {
             .map(|t| (now - t).as_millis().min(u32::MAX as u128) as u32);
     }
 
+    pub fn close_canvas(&mut self) {
+        self.touch = Contact::default();
+        self.touch_pending = false;
+        self.release = None;
+        self.interactive = false;
+        self.epoch = Instant::now();
+    }
+    pub fn input(&self) -> bool {
+        self.mounted || (self.canvas && self.interactive)
+    }
+    pub fn contact(&mut self, started: Instant, expired: bool) -> Option<Vec<u8>> {
+        if !expired && !self.touch_pending {
+            return None;
+        }
+        self.touch_pending = false;
+        let elapsed = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        Some(
+            std::iter::once(elapsed)
+                .chain(self.touch.words)
+                .flat_map(u32::to_le_bytes)
+                .collect(),
+        )
+    }
     pub fn advance(&mut self, force: bool) {
+        // The display owner completes a pending tap even if the client leaves.
+        if let Some(end) = self.release.filter(|t| Instant::now() >= *t) {
+            self.release = None;
+            self.touch
+                .update([end.duration_since(self.epoch).as_millis() as u32, 0, 0, 0]);
+            self.touch_pending = true;
+        }
         let ms = self.last_tick.elapsed().as_millis();
         if ms < 8 && !force {
             return;
@@ -165,6 +206,7 @@ impl Display {
 
     pub fn reset(&mut self) {
         self.adapter.release();
+        self.close_canvas();
         self.mounted = false;
         self.canvas = false;
         self.revision = self.revision.wrapping_add(1).max(1);
@@ -218,7 +260,7 @@ impl Display {
     }
 
     pub fn tap(&mut self, tap: InputTap) -> std::result::Result<(), Status> {
-        if !self.mounted {
+        if !self.input() {
             return Err(Status::Unsupported);
         }
         if tap.x >= self.size[0].into()
@@ -226,6 +268,21 @@ impl Display {
             || !(1..=5000).contains(&tap.hold_ms)
         {
             return Err(Status::InvalidArgument);
+        }
+        if self.canvas {
+            if self.release.is_some() {
+                return Err(Status::Busy);
+            }
+            let now = Instant::now();
+            self.touch.update([
+                now.duration_since(self.epoch).as_millis() as u32,
+                tap.x,
+                tap.y,
+                1,
+            ]);
+            self.release = Some(now + std::time::Duration::from_millis(tap.hold_ms.into()));
+            self.touch_pending = true;
+            return Ok(());
         }
         // SAFETY: both samples are consumed before this stack slot expires.
         // No outstanding down state can survive a disconnect or hot restart.

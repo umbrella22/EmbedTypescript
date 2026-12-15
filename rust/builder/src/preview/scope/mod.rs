@@ -31,8 +31,9 @@ enum Event {
 
 struct App {
     child: Child,
-    _program: Program,
+    program: Program,
     wake: Option<Instant>,
+    contact: Option<Instant>,
     last_call: Instant,
     future_bytes: u64,
 }
@@ -56,8 +57,9 @@ impl App {
         // and blocks on START. Keep the previous app alive until that succeeds.
         let mut app = Self {
             child,
-            _program: program,
+            program,
             wake: None,
+            contact: None,
             last_call: Instant::now(),
             future_bytes: 0,
         };
@@ -140,6 +142,7 @@ impl Server {
     }
     fn stop(&mut self, message: String) {
         self.app.take();
+        self.device.display.close_canvas();
         if self.device.display.mounted {
             self.device.display.reset();
         }
@@ -149,7 +152,16 @@ impl Server {
     fn service(&mut self, op: u8, bytes: Vec<u8>) -> Result<Vec<u8>> {
         match op {
             pipe::VIEW => return self.device.display.view(&bytes),
-            pipe::PATCH => self.device.display.patch(&bytes)?,
+            pipe::PATCH => {
+                self.device.display.patch(&bytes)?;
+                self.device.display.interactive =
+                    self.app.as_ref().is_some_and(|a| a.program.interactive);
+            }
+            pipe::CLOSED => self.device.display.close_canvas(),
+            pipe::MEMORY => self.log(
+                "embedts.memory",
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ),
             pipe::LOG => self.log("embedts.app", String::from_utf8_lossy(&bytes).into_owned()),
             _ => return Err("unknown desktop request".into()),
         }
@@ -187,11 +199,17 @@ impl Server {
         if let Some(app) = &mut self.app {
             if let Some(wake) = app.wake {
                 let left = wake.saturating_duration_since(Instant::now());
-                if !left.is_zero() {
+                let reply = if let Some(started) = app.contact {
+                    self.device.display.contact(started, left.is_zero())
+                } else {
+                    left.is_zero().then(Vec::new)
+                };
+                let Some(data) = reply else {
                     return left.min(delay);
-                }
+                };
                 app.wake = None;
-                let _ = app.reply(Ok(Vec::new()));
+                app.contact = None;
+                let _ = app.reply(Ok(data));
             } else if app.last_call.elapsed() > Duration::from_secs(15) {
                 self.stop("desktop program unresponsive for 15 s".into());
             }
@@ -319,7 +337,14 @@ pub unsafe fn serve(
             }
             Event::Closed(id) => server.close(id),
             Event::Call(g, op, bytes) if g == server.generation && server.app.is_some() => {
-                if op == pipe::WAIT {
+                if op == pipe::TOUCH {
+                    let ms =
+                        u32::from_le_bytes(bytes.try_into().map_err(|_| "invalid touch timeout")?);
+                    let start = Instant::now();
+                    let app = server.app.as_mut().unwrap();
+                    app.contact = Some(start);
+                    app.wake = Some(start + Duration::from_millis(ms.into()));
+                } else if op == pipe::WAIT {
                     let ms = u64::from_le_bytes(bytes.try_into().map_err(|_| "invalid sleep")?);
                     server.app.as_mut().unwrap().wake =
                         Some(Instant::now() + Duration::from_millis(ms.min(u32::MAX.into())));

@@ -77,6 +77,8 @@ struct Program {
     path: std::path::PathBuf,
     #[cfg(feature = "scope")]
     sources: Vec<std::path::PathBuf>,
+    #[cfg(feature = "scope")]
+    interactive: bool,
 }
 
 fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Result<Program> {
@@ -103,6 +105,11 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
         .find_map(|line| line.strip_prefix("host: "))
         .ok_or("cannot determine Rust host triple")?;
     let binary = format!("embedts-app{}", std::env::consts::EXE_SUFFIX);
+    // Keep the redistributable font in the CLI, never in an app image.
+    let font = format!(
+        "pub const DATA: &[u8] = &{:?};",
+        include_bytes!("ascii.bin").as_slice()
+    );
     let project = native::Project {
         name: "preview-v1",
         target: triple,
@@ -112,6 +119,10 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
         lock: include_str!("../static_app/module/Cargo.lock"),
         files: &[
             ("src/main.rs", include_str!("host.rs")),
+            ("src/font.rs", &font),
+            ("src/touch.rs", include_str!("touch.rs")),
+            ("src/memory.rs", include_str!("memory.rs")),
+            ("src/raster.rs", include_str!("raster.rs")),
             ("src/pipe.rs", include_str!("pipe.rs")),
             ("src/surface.rs", include_str!("surface.rs")),
         ],
@@ -130,6 +141,13 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
         dir: run,
         path,
         #[cfg(feature = "scope")]
+        interactive: checked
+            .lowered
+            .services
+            .standard
+            .iter()
+            .any(|s| matches!(s.as_str(), "input.wait" | "sensor.motion")),
+        #[cfg(feature = "scope")]
         sources: checked
             .build_inputs
             .into_iter()
@@ -142,3 +160,5 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
 mod pipe;
 #[cfg(feature = "scope")]
 pub mod scope;
+#[cfg(feature = "scope")]
+mod touch;
