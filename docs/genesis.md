@@ -9,8 +9,9 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | GEN-001 至 GEN-030 开发验收 30/30：Exodus 12/12、Freedom 6/6、Bloom 4/4、Pulse 5/5、Ecosystem 3/3。不是 1.0 发行声明。 |
-| 下一项 | 另列专项：Motion Lab 操作负载复测与优化；Photo 实机、跨平台发行、EEG 公开范围与物理仪表仍需单独判定。 |
+| 当前任务 | GEN-001 至 GEN-030 开发验收 30/30：Exodus 12/12、Freedom 6/6、Bloom 4/4、Pulse 5/5、Ecosystem 3/3。Motion Lab 操作专项完成。未发布。 |
+| 下一项 | 开发清单已闭合。发行前另行确认 Photo 安全实测条件、其他桌面平台、EEG 公开范围与物理测量；下次讲解从[计数器](inside-counter.md)开始。 |
+| 验收资料 | 本地 `genesis-20261215-dc38ee6/`：独立工具包、可单步的计数器与 Ink、实机报告、镜像读回、回归日志。CLI `dc38ee6`，应用至 `8f022f4`。 |
 | 当前实机 | dangoOS `1538a83` 默认固件，S31 代次 47 / Ready，主应用回读一致，原清单与 Photo 条目保留。EmbedTS `dc38ee6` / EmbedScope `182d670`。以下记录为分阶段对照。 |
 | 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
@@ -91,7 +92,7 @@ FPS 统计 `present()` 成功返回；操作负载含主动 Hold、录制、读�
 - [x] GEN-011 驱动与任务层回归：单次传输重试、无新样本不恢复、跨批积压时间、异常限频诊断。
 - [x] 处理 GEN-011 的无效磁场快照，同载荷 30 分钟复验通过。设备未复现上次瞬态，不能认定唯一根因。
 - [x] 独立插桩区分本次主动 Hold 和调度延误。基线 7 次缺逐帧日志，不能事后逐次归因。
-- [ ] 操作负载优化：优先实测录制写入、校验、回放再次读取的开销；不得省略持久化校验。
+- [x] 操作负载优化：分开测量录制写入、校验和回放再次读取；保留持久化校验，消除成功录制后的重复读与解析。见[同板对照](motion-lab.md#录制与回放的开销)。
 - [ ] Photo 新版独立实机验收。宿主按应用 ID 授权，不能靠改 ID 假定可测；保护已有应用与相册数据，不放宽生产权限。
 - [ ] 其他桌面平台发行 CI、独立安装和校验。起点仅有 macOS arm64 本地分发验证。
 - [ ] 确认 EEG 功能代码的公开范围。决定前不推送、不改写历史；不将私人数据加入源码或安装包。
@@ -340,3 +341,9 @@ I²C0 和 IMU 计数未见排满或读取错误；忙组两个窗口的准入峰
 EmbedTS `dc38ee6`，`target/genesis-end.oms4g0/kit/`，macOS arm64，开发版 `0.6.0-dev.1`，动态 ABI 4 / C ABI 1。见[第一个工程](first-app.md)及[打包命令](../rust/builder/README.md#独立工具包)。`scripts/check_standalone.py` 在含空格的临时路径复核清单后用空 PATH 初始化三份工程，移走初始 SDK 后检查，离线构建只提供 Rust 和宿主链接工具，复用已安装目标和 Cargo 缓存。计数器三次操作 0/0 → 1/2 → 2/4 → 0/0；定时器 Tick 1–3；扩展 `meter.read@3` 必需、`meter.mark@2` 可选。S31 计数器包仅清单和 64,464 B 应用，裸映像与目录摘要相同。无屏 C / Rust 均为 `elapsed=25 pressed=true`，C 取消 100 次，峰值 368 B、结束 0 B。可选 npm 包离线安装后，原生和包装器产物逐字节一致。证据 `kit-receipt.json`、`kit-npm-receipt.json`。编辑器配置由同一份导出映射产生，三模板均通过 `tsrs --noEmit`。Linux CI 已加演练，未宣称远端通过。
 
 `monitor --seconds 2` 在 S31 正常结束、无日志、释放端口，代次 47 / Ready，应用清单摘要不变。macOS 伪终端不能当 CDC 设备打开；直接将成对 PTY 接入同一串流实现，验证分片拼行、CRLF、错误文本、无反向命令和空闲到期。`inspect` 不执行代码；检查重定位、服务冲突和静态包结构不代表校验来源或最终链接成功。`./scripts/check.sh`、无 USB 测试、Scope 协议测试、workspace Clippy 和 dangoOS vendored 副本核对通过。开发清单闭合，Phase 0 发行及专项证据另列，不改版本号、不推送。
+
+### 2026-12-15 · 操作负载、实机复核与归档
+
+- `8f022f4`：[Motion Lab](motion-lab.md#录制与回放的开销) 录制时才分配缓冲，持久化读回一致才复用。代次 47 上旧/新/新/旧四轮各 20 s，完整校验、回放并导出 100 行，旧版应用堆峰值 98,314 B → 新版 41,663 B；miss 从 7、9 到 5、5，P99 从 55、55 ms 到 57、56 ms；镜像 +560 B。两轮额外插桩显示回放加载 61 ms → 同毫秒内命中，保存仍耗时 190 ms。六轮各 1,005 样本，三类有效，丢弃和缺口为零，STOP live=0。不是对新版重复 30 分钟长稳。每轮卸载临时包，清单与 Photo 条目如前；`final-health.log` 串口空闲，Ready、frame_ready=1。
+- `f79cb10`：[计数器实验](inside-counter.md) 导出 Rust 与回放，四次动作三次更新，第二次 Reset 无多余提交。另有二倍与三倍对照。最终 `all-final.log`：`./scripts/check.sh`、无 USB 测试及 Clippy、实时协议 3 项、vendored 副本一致、8 个示例编译，Motion Lab 与板上试验的新载荷相同。
+- `target/genesis-end.oms4g0/` 与独立本地归档 `genesis-20261215-dc38ee6/`：265 项 SHA-256 核验通过。`EmbedTS-darwin-arm64-local.zip` 仅含独立工具包，SHA-256 `da89834ee2c2cb4600f2c85f675ca7179b0226ca09e344046d2ce738fdaba6f3`。重新解压核对 24 个文件后在仓库外再次完成离线演练，回执逐字节一致。没有公开上传、打标签、改写历史或暂存用户 EEG 文件。保留 Phase 0 的四项未验范围。
