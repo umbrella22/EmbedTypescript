@@ -9,8 +9,8 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Phase 3 · Bloom 4/4。尚未发布 |
-| 下一项 | Phase 4 · Pulse 尚未开始。先建立脏区重绘与完整重绘的逐像素对照，再考虑放开混合渲染。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 1/5，GEN-024 进行中。尚未发布 |
+| 下一项 | GEN-024：接入 TSX 场景，运行同源全量与局部两条路径。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
 | C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
@@ -193,6 +193,14 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - dangoOS 专项：TE 等待、DMA 与绘制调度、触摸和 LVGL 优先级、跨核竞争、I²C 排队与反压、IMU 按需采样、待机和恢复。用分阶段耗时和独立物理测量验证。
 - Nano / Micro / Graphics / UI / Full 是按需能力组合，共用一套运行时。评估固定容量、受限无堆子集及静态内存规划，给出每种配置的实际镜像、栈、堆和缓冲预算。
 
+### Pulse 验收项
+
+- [x] GEN-023：建立与板级实现无关的 RGB565 对照宿主及有界脏区算法；逐帧校验移动、消失、裁剪、遮挡、颜色、无变化及回退。
+- [ ] GEN-024：接通 AOT、SDK 与独立动画样例；验证求值顺序与手绘交替，同固件 S31 对照完成节奏、miss、堆和镜像，区分像素工作量与实际总线传输。
+- [ ] GEN-025：明确混合绘制所有权、合成、触摸及完成边界，验证同屏隔离后再开放。保留全屏互斥。
+- [ ] GEN-026：dangoOS 显示、输入、总线、采样与待机专项；测量各阶段及退化路径，物理验证单列。
+- [ ] GEN-027：按五种能力组合核算镜像、栈、堆、缓冲及受限分配策略，完成两仓回归。
+
 ## Phase 5 · Ecosystem — 1.0.0 开发者生态
 
 - 按真实宿主需求扩展 GPIO、I²C、SPI、UART、PWM、ADC、音频和网络。独立固件可开放板级资源，产品宿主可只暴露逻辑服务。原生应用与固件同信任级，能力协商不等同隔离沙箱。
@@ -238,3 +246,6 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 | 2026-12-15 | GEN-022 两仓 | EmbedTS `9a9d557` / dangoOS `281dac4`。`./scripts/check.sh`、`./tools/check.sh`、Clippy、`embedts_vendor.py`、工厂 `build_apps.py --offline --check` 通过。与 Freedom 比较，5 个工厂应用含 Photo、8 个示例中 7 个逐字节相同；System Demo 70,828 → 72,380 B。Spike RV32IMAC 重测 25 ms，两种键态，峰值 240 B、live=0，text 22,972 B；不是再次刷写 C3。`engine-mask.log`、`os-all.log`、`last-check.log`、`ui-mask.log`。 | [主机与设备步骤](../tests/README.md) |
 | 2026-12-15 | GEN-022 S31 | 复用首帧缓冲，按 32 位掩码提交有序节点。`mask-board.log` 同板同固件：仪表直接 TSX 返回与块体返回各 3 轮，每轮 100 tick、10 次电量请求。分配 70 vs 2,245（−96.9%），应用峰值 2,357 vs 2,197 B（+160 B），映像 78,512 vs 77,224 B（+1,288 B）。相对首版局部更新，峰值降低 536 B。另强停 1 轮，无退出回调，接续两轮正常。32 控件更新索引 31，2 轮峰值 4,292 B；嵌套计数器 5 次共 10 轮挂卸。`leases.tsx` 最终二进制与首轮相同，20 次交替、40 次重叠被拒、20 次 Canvas 提交。 | 不外推为帧率、整机堆、物理按键或触摸到光子测量。 |
 | 2026-12-15 | Bloom 完成 | 连同首版和对照，29 次 STOP 均 `ok=true live=0`（仅应用分配回调）；全部临时 ID 已移除，原 ID 集合一致，Photo 在位，串口释放。`archive.log`：独立归档 84 项 SHA256 通过。单独保留未验范围：实体手指、面板观感、整机长稳和系统总堆；不复用 Exodus 长稳结论。两仓仅本地提交，未发布，保留 EEG 修改。 | Pulse；混合 View/Canvas 仍禁止同时占用。 |
+
+- 2026-12-15 · Pulse 起点 `0a86a89` / `281dac4`。`target/pulse.KqKXST/health-before.log`：重新枚举并核对 S31，代次 17 / Ready，5,446,496 B，Photo 在位，音视频和更新空闲。既有 Canvas 的 `begin(0)` 可保留像素，宿主在光栅化后已有 4 窗口合并，显示服务再对齐面板；本轮在光栅化前消除不必要的写入。Bloom 节点求值计数不能当作像素或总线证据。
+- 2026-12-15 · GEN-023：`cd rust && cargo test --locked --offline -p embedts-runtime --test damage -- --nocapture`，见 `target/pulse.KqKXST/damage.log`。独立 RGB565 主机光栅与运行时单包围盒回放逐帧相等，4,096 帧全量 8,408,592 次像素写入、局部 1,185,013，1,085 帧无写入；含极端坐标、换序、消失、遮挡、换底色。另测别名手绘、失败、半透明与双缓冲回退。不是硬件带宽或 FPS。下一项为 GEN-024 编译器接入。

@@ -20,6 +20,8 @@ use serde_json::Value;
 pub mod device;
 #[path = "reactive.rs"]
 pub mod reactive;
+#[path = "scene.rs"]
+pub mod scene;
 #[path = "view.rs"]
 pub mod view;
 
@@ -112,7 +114,7 @@ impl<'a, H: Host> Context<'a, H> {
         Ok(Screen {
             host: self.host,
             info,
-            closed: Rc::new(Cell::new(false)),
+            lease: Rc::default(),
         })
     }
 
@@ -178,23 +180,29 @@ fn parse_hex(text: &str) -> Option<f64> {
         .map(|n| sign * f64::from(n))
 }
 
+#[derive(Default)]
+struct Lease {
+    closed: Cell<bool>,
+    scene: Cell<Option<scene::Snapshot>>,
+}
+
 pub struct Screen<'a, H> {
     host: &'a H,
     info: Info,
-    closed: Rc<Cell<bool>>,
+    lease: Rc<Lease>,
 }
 impl<H> Clone for Screen<'_, H> {
     fn clone(&self) -> Self {
         Self {
             host: self.host,
             info: self.info,
-            closed: self.closed.clone(),
+            lease: self.lease.clone(),
         }
     }
 }
 impl<H: Host> Screen<'_, H> {
     fn live(&self) -> Result<()> {
-        if self.closed.get() {
+        if self.lease.closed.get() {
             return Err("closed display handle".into());
         }
         Ok(())
@@ -204,12 +212,14 @@ impl<H: Host> Screen<'_, H> {
         Ok(self.info)
     }
     pub fn close(&self) {
-        if !self.closed.replace(true) {
+        if !self.lease.closed.replace(true) {
+            self.lease.scene.set(None);
             self.host.close();
         }
     }
     pub fn begin(&self, color: f64) -> Result<()> {
         self.live()?;
+        self.lease.scene.set(None);
         self.host.begin(u32_value(color)?)
     }
     pub async fn present(&self) -> Result<bool> {
