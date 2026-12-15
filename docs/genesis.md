@@ -9,8 +9,9 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Pulse 5/5；Ecosystem 2/3；物理仪表单列，未发布 |
-| 下一项 | GEN-030：独立应用模板、监视、包检查、分发演练和最终回归。 |
+| 当前任务 | GEN-001 至 GEN-030 开发验收 30/30：Exodus 12/12、Freedom 6/6、Bloom 4/4、Pulse 5/5、Ecosystem 3/3。不是 1.0 发行声明。 |
+| 下一项 | 另列专项：Motion Lab 操作负载复测与优化；Photo 实机、跨平台发行、EEG 公开范围与物理仪表仍需单独判定。 |
+| 当前实机 | dangoOS `1538a83` 默认固件，S31 代次 47 / Ready，主应用回读一致，原清单与 Photo 条目保留。EmbedTS `dc38ee6` / EmbedScope `182d670`。以下记录为分阶段对照。 |
 | 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
@@ -221,7 +222,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - [x] GEN-029：实时模拟器。继续区分预览与设备性能。
   - [x] GEN-029a：接入 EmbedScope v1，LVGL 实时输入、控件树、日志与 RGB565 截图；源码和输入监视，保留会话的应用重启。
   - [x] GEN-029b：完善 Canvas 操作与触摸、字体、应用内存分项与连续预览刷新。
-- [ ] GEN-030：首个独立工程的 `init`、`monitor`、`inspect` 及目标矩阵、扩展示例与独立发行演练。
+- [x] GEN-030：首个独立工程的 `init`、`monitor`、`inspect` 及目标矩阵、扩展示例与独立发行演练。
 
 ## 执行记录
 
@@ -333,3 +334,9 @@ I²C0 和 IMU 计数未见排满或读取错误；忙组两个窗口的准入峰
 ### 2026-12-15 · GEN-029b · 桌面图形与输入
 
 [Ink](preview.md#在两种宿主中画同一个点) 在 `--out` 重放 132 次轮询，三帧，画布 460,800 B，应用堆峰 35 B、结束 0 B、桌面 Future 360 B；`--scope` 用真实 `escope` 协议发两个 tap，三张独立截图与 `embedts.memory` 日志见 `target/genesis-end.oms4g0/ink*`、`live.log`。Screen 全部公开图元、波形、内置 ASCII 位图、按下/释放及 IMU 中断等待；非产品字体。离线预览 6 测、Scope 协议 3 测、严格 workspace Clippy 通过。EmbedScope `182d670`：仅本地 --live 首次连接自动采集目标周期 100 ms，慢帧不追赶，输入默认关闭；桌面 23 测及 Clippy 通过。未将桌面刷新率或堆当作真机数据。下一项 GEN-030。
+
+### 2026-12-15 · GEN-030 · 独立工程
+
+EmbedTS `dc38ee6`，`target/genesis-end.oms4g0/kit/`，macOS arm64，开发版 `0.6.0-dev.1`，动态 ABI 4 / C ABI 1。见[第一个工程](first-app.md)及[打包命令](../rust/builder/README.md#独立工具包)。`scripts/check_standalone.py` 在含空格的临时路径复核清单后用空 PATH 初始化三份工程，移走初始 SDK 后检查，离线构建只提供 Rust 和宿主链接工具，复用已安装目标和 Cargo 缓存。计数器三次操作 0/0 → 1/2 → 2/4 → 0/0；定时器 Tick 1–3；扩展 `meter.read@3` 必需、`meter.mark@2` 可选。S31 计数器包仅清单和 64,464 B 应用，裸映像与目录摘要相同。无屏 C / Rust 均为 `elapsed=25 pressed=true`，C 取消 100 次，峰值 368 B、结束 0 B。可选 npm 包离线安装后，原生和包装器产物逐字节一致。证据 `kit-receipt.json`、`kit-npm-receipt.json`。编辑器配置由同一份导出映射产生，三模板均通过 `tsrs --noEmit`。Linux CI 已加演练，未宣称远端通过。
+
+`monitor --seconds 2` 在 S31 正常结束、无日志、释放端口，代次 47 / Ready，应用清单摘要不变。macOS 伪终端不能当 CDC 设备打开；直接将成对 PTY 接入同一串流实现，验证分片拼行、CRLF、错误文本、无反向命令和空闲到期。`inspect` 不执行代码；检查重定位、服务冲突和静态包结构不代表校验来源或最终链接成功。`./scripts/check.sh`、无 USB 测试、Scope 协议测试、workspace Clippy 和 dangoOS vendored 副本核对通过。开发清单闭合，Phase 0 发行及专项证据另列，不改版本号、不推送。
