@@ -18,6 +18,8 @@ EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器
 
 [在电脑上调试 TSX](docs/preview.md)：`embedts dev --scope --watch` 用 EmbedScope 查看真实 LVGL 控件、点击和截图，保存源码后重启应用（可选 `scope` 功能）。`--out` 保留离线单步回放和 Canvas 脏区对照。两者都不要求刷板。
 
+[一帧的旅程](docs/inside-a-frame.md)：用同一个动画读懂 `signal`、`computed`、生成的 Rust、局部重绘和 S31 显示调度，亲手算一次为什么 2,688 B 的更新可能等 52 ms。
+
 ## 原生命令
 
 使用预编译的 `embedts`，或从仓库根目录构建。S31 应用编译需要 Rust 和相应目标库。应用构建不需要 Python 或 Node.js；首次编译 Cargo 依赖时可能需要宿主链接器。安装已构建的应用只需 `embedts` 与 USB 端口。

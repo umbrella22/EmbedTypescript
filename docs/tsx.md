@@ -155,3 +155,5 @@ export async function main(): Promise<void> {
 - `present` 返回宿主是否发布了内容。静止帧仍经过异步提交点，可以返回 `false`，不表示应用崩溃。一般绘制模式仍要求宿主支持 `begin(0)` 保留像素。没有第二张帧缓冲，只有上一帧指令；未使用该优化的原生包不启用 `scene` 特性。
 
 [同源动画对照](../tests/integration/ui-host/pulse/scripts/main.tsx)：只改 `redraw`。在 `tests/integration/ui-host` 运行 `cargo test --locked --offline --test pulse -- --nocapture`，对比 192 帧的 RGB565 像素、写入数和包围盒面积。主机数字不是实测面板带宽；设备例子按 `present` 返回计时，`late40` 是 191 个相邻完成间隔中严格大于 40 ms 的个数，不是主动限速器的跳帧计数。
+
+`firstGap` 单列从第 1 次到第 2 次 `present` 返回的间隔，`restMax` 是其余 190 个间隔的最大值（ms）。两者不改变全样本统计。见[一帧的旅程](inside-a-frame.md)，跟着一条真板记录分清应用、UI、TE 和上传时间。

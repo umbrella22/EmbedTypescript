@@ -9,8 +9,9 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 3/5；提前完成 GEN-028 和 GEN-029a。尚未发布 |
-| 下一项 | GEN-026：测量 dangoOS 显示、输入、总线、采样和待机路径。GEN-029b 仍有完整绘图、内存与预览刷新专项。 |
+| 当前任务 | Exodus 12/12；Freedom 6/6；Bloom 4/4；Phase 4 · Pulse 3/5，GEN-026a 已完成；提前完成 GEN-028 和 GEN-029a。尚未发布 |
+| 下一项 | GEN-026b：对照显示忙/闲时的输入投递、LVGL 处理和首个可见响应的上传，继续查跨核与 I²C 反压，再测 IMU 和待机恢复。GEN-029b 仍有完整绘图、内存与预览刷新专项。 |
+| 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
 | 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
@@ -202,6 +203,9 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - [x] GEN-024：接通 AOT、SDK 与独立动画样例；验证求值顺序与手绘交替，同固件 S31 对照完成节奏、miss、堆和镜像，区分像素工作量与实际总线传输。
 - [x] GEN-025：明确混合绘制所有权、合成、触摸及完成边界，验证同屏隔离后再开放。保留全屏互斥。
 - [ ] GEN-026：dangoOS 显示、输入、总线、采样与待机专项；测量各阶段及退化路径，物理验证单列。
+  - [x] GEN-026a：按原生 Canvas 发布 ID 配对 ACK、UI 拷贝、TE 与驱动完成；验证影子归还唤醒、全量对照、首间隔和后续间隔。
+  - [ ] GEN-026b：显示忙/闲与触摸、LVGL 调度；区分合成输入、真实触控、软件上传完成与光学响应。
+  - [ ] GEN-026c：跨核竞争、I²C 排队和反压、IMU 按需采样、待机和唤醒恢复；物理功耗单列。
 - [ ] GEN-027：按五种能力组合核算镜像、栈、堆、缓冲及受限分配策略，完成两仓回归。
 
 ## Phase 5 · Ecosystem — 1.0.0 开发者生态
@@ -297,3 +301,21 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 - `budget.json`：主镜像 5,451,840 B，较未刷入的 `536e80f` 构建 +4,512 B，内部静态 450,004 B、主栈 61,904 B 不变。`install.log`：核对旧镜像、USB 和 Recovery 身份后仅安装主应用分区，设备回读成功，S31ONE03 代次 17 → 22 / Ready，`view.canvas` 0 → 1。旧 `ls` 截至 158 B，新回复 164 B 且旧前缀一致，不据此声称已校验用户文件内容。
 - [交互 Mixer](../tests/integration/ui-host/mixer/scripts/main.tsx) S31 包载荷 80,160 B。板测使用同界面、定时更新 96 tick 的 81,816 B 变体。首次隐藏清单只收到原始控制台 `@ok run`，未启动，已移除；`registry/scan.rs` 跳过隐藏项，运行回执不等于成功启动。仅改 `visible=true`，`cmp` 确认程序字节不变。`visible-test.log` 和 `board/run-*.log`：正常、强停、重新启动后正常三轮都有 `native-ui` 首帧、STOP `live=0`。两轮完整运行应用峰值 2,308 B、各 2,053 次分配，最大单次 poll 1,397 / 1,457 µs；强停未执行卸载回调。只统计应用分配，不含 LVGL、驱动和系统堆。临时包移除后 10 个应用的完整 `ls` 与实验前相同，Photo 在列，串口释放。未验证物理触摸、光学帧率或触摸到显示延迟。独立归档 `mixed-s31-20261215-797b9fc` 与 GEN-024 归档同级，42 项 SHA-256 自检通过。
 - 下一项 GEN-026：先拆开测排队、UI 更新、TE 等待、DMA 和输入唤醒，再决定优化点。保留 GEN-024 两次慢间隔及本轮分配频次作对照；不要把 View ACK、桌面虚拟时钟或 `first-frame us` 的绝对时间戳当作面板完成耗时。没有推送、发版或纳入用户 EEG 改动。
+
+### 2026-12-15 · GEN-026a · 拆开应用 ACK 和面板上传
+
+- dangoOS `045c1bc` 以原生 Canvas 发布 ID 贯通应用和显示任务，移除单独的 `FRAME_TAKEN` 槽。`canvas-trace` 只在诊断构建中启用。`0592290` 在前台局部帧排队时，允许归还影子提前结束 UI 空闲期；保留定时器、输入和生命周期顺序、两槽所有权检查、TE、40 MHz 和 RGB565。`b8fb82a` 的 `tools/device/canvas-trace.md` 说明采集和 `display_probe.py analyze`。EmbedTS `6d35a93` 单列 `firstGap`、`restMax`，保留所有间隔计入原统计；没有修改 ABI、编译器和 SDK。
+- `target/gen026.NUXx6A/`：先在代次 22 复测，然后仅用 Recovery 安装主应用到 27（诊断前）、32（诊断后）、37（默认版），每次核对 USB 及 Recovery 身份、上一版回读记录、ELF/镜像、预算、ROM 和完整应用列表。三次设备回读通过。`prod/budget.json`：默认镜像 5,454,688 B（较 GEN-025 +2,848 B），内部静态 449,996 B（−8 B）、主栈 61,912 B（+8 B），非动态内存峰值。`last-health.log`：S31ONE03 / Ready，十项 `ls` 与实验前一致，含 Photo；未读私人文件内容。临时包均移除，串口释放。
+- `baseline.log`、`before.log`、`after.log`、`final.log` 使用同一对程序（EmbedTS `c0fb439`，auto 61,240 B / full 58,064 B）。诊断版各模式各跑 4 轮，每轮 192 帧，合计 3,072 组 ACK 和上传记录逐一配对，均收到 TE 边沿，无缺行、失败、重试、FIFO 错误或超时。`summary.json` 只合并轮内差值，每格 764 个间隔，单位 ms，线性插值 P95。`after_upload` 要求本次发布时上次上传尚未返回，包含显示收尾与 UI 执行，不等于纯调度耗时。
+
+| 诊断组 | `after_upload` P95 | ACK 间隔 P95 | 驱动完成间隔 P95 | ACK >40 ms | 每轮驱动像素提交 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| auto 前 | 5.584 | 19.616 | 17.206 | 2 | 1,016,320 B |
+| auto 后 | 1.731 | 17.043 | 16.791 | 2 | 1,016,320 B |
+| full 前 | 不重叠于此统计窗口 | 34.376 | 33.787 | 0 | 88,473,600 B |
+| full 后 | 同上 | 37.533 | 33.840 | 1 | 88,473,600 B |
+
+- 两组 auto 慢间隔都在第 1 → 2 帧。优化前第 3 轮 ACK 间隔 52.404 ms：前一帧等 TE 16.147 ms、全图上传 30.007 ms，返回后 5.108 ms 才取走本帧。本帧上传只需 1.003 ms。优化后仍有 47.131 / 41.424 ms，不能推断 GEN-024 未埋点的两次慢间隔原因。full 对照的 ACK 尾部反而变长，不声称全量加速。软件时刻不是面板光学测量，串口诊断会扰动执行。
+- 关闭诊断，各跑 3 轮：前后 auto 59.19 → 59.42 次提交/s，应用 P95 19–20 → 18 ms，`late40` 0 → 2 / 573（43、41 ms）；full 29.95 → 30.01 次提交/s，`late40` 两边均 0，P95 34–38 → 37–38 ms。不要把小样本均速差当成帧率突破。另在代次 37 跑 `gaps.log` 的 61,040 B 统计变体 6 轮，首间隔 38/40/38/35/44/32 ms，剩余 1,140 个间隔最大 19 ms。这组峰值 4,740 B、22 次分配，不与旧 auto 的 4,678 B、18 次混用。全部 34 轮 STOP `live=0`。
+- `prod.log`、`embedts-final.log`、`vendor.log`、`scope-final.log`、`restore-scope.log`：两仓完整检查、vendor 配对、主工作区严格 Clippy 和实时 Scope 回归通过。S31 单核 `display-metrics,canvas-trace` 组合仅 `cargo check`；主机 RGB565/888 各 30 项显示测试通过，覆盖双租约、过期/取消唤醒；Python 探针覆盖缺号、时钟、重试、失败和回绕。额外对独立 UI-host `--test pulse` 使用 `-D warnings` 未过，36 条均在 `OUT_DIR` 生成的 Rust（括号、unit 绑定、浮点否定比较、return），见 `pulse-clippy.log`，未屏蔽。`pixels-updated.log` 用合成时钟验证 40 ms 不记迟到，192 帧 auto/full 逐像素相同。
+- 独立本地归档 `canvas-s31-20261215-0592290` 与 GEN-025 同级，129 项 SHA-256 校验通过。`lesson/index.html` 是同源桌面像素与 8 轮 S31 auto 记录按序号对照的离线教学页；`lesson/app.pretty.rs` 是静态主机生成代码的排版副本。逐帧校验 1,536 个对齐后的载荷，Chromium 验证八组选择、单步、回退、覆盖框、窄屏、无网络。下一项 GEN-026b；尚未测物理触摸、光学、逻辑分析仪或功耗。没有推送、发版或提交用户 EEG 修改。
