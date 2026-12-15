@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "ts-latency",
+  "entry": "scripts/main.tsx",
+  "display_name": "Input latency",
+  "visible": true
+}
