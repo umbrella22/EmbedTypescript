@@ -140,6 +140,9 @@ impl Project<'_> {
         if lowered.scenes {
             cargo.args(["--features", "scene"]);
         }
+        if lowered.services.standard.contains("view.canvas") {
+            cargo.args(["--features", "view-canvas"]);
+        }
         if pure || options.locked {
             cargo.arg("--locked");
         }

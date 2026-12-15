@@ -245,3 +245,36 @@ fn scenes_only_specialize_proven_rectangles() {
         assert!(code.contains(".begin(") && code.contains(".fill_") && !code.contains(".scene("));
     }
 }
+
+#[test]
+fn embedded_canvas_is_one_keyed_node_and_never_an_implicit_screen() {
+    let lower = |children: &str| {
+        tsx(&format!(
+            r##"const v=<view><row x={{1}} y={{2}} width={{32}} height={{40}}><canvas key="c" clear="#123">{children}</canvas></row></view>;"##
+        ))
+    };
+    let rect = r##"<rect width={9} y={1} x={-3} height={2} fill="#abc" />"##;
+    let src = lower(&rect.repeat(32)).unwrap();
+    assert_eq!(src.matches("list.rect(").count(), 32);
+    assert_eq!(src.matches("sdk::view::Node::new(").count(), 1);
+    assert!(!src.contains("jsx_screen"));
+    for (child, expected) in [
+        (&rect.repeat(33)[..], "32 rectangles"),
+        (
+            r#"<button key="x" text="x" onClick="action" />"#,
+            "flat <rect>",
+        ),
+        (
+            r##"<rect x={1} y={2} width={3} height={4} fill="#abc" radius={1}/>"##,
+            "unexpected radius",
+        ),
+        (
+            r##"<rect x={1} y={2} width={3} fill="#abc"/>"##,
+            "requires height",
+        ),
+    ] {
+        assert!(lower(child).unwrap_err().contains(expected));
+    }
+    assert!(tsx(r#"const v=<view><canvas screen={s}/></view>;"#).is_err());
+    assert!(tsx(r##"<canvas key="x" clear="#000" x={0} y={0} width={1} height={1}/>;"##).is_err());
+}

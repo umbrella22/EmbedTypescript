@@ -495,10 +495,11 @@ impl Lower<'_> {
         if matches!(tag, "grid" | "column" | "row") {
             return self.layout(&e, slot, tree);
         }
-        if !e.children.is_empty() {
+        if !e.children.is_empty() && tag != "canvas" {
             return Err(self.error(node, "leaf widgets take text as an attribute, not children"));
         }
         let allowed: &[&str] = match (tree.canvas, tag) {
+            (false, "canvas") => &["key", "clear"],
             (false, "label") => &["key", "text"],
             (false, "button") => &["key", "text", "onClick"],
             (false, "switch") => &["key", "checked", "onChange"],
@@ -540,7 +541,7 @@ impl Lower<'_> {
                 return Err(self.error(expr, "width and height must be positive"));
             }
             let value = match name {
-                "color" | "fill" => self.color(expr, false)?,
+                "color" | "fill" | "clear" => self.color(expr, false)?,
                 "src" => continue,
                 "glyph" => {
                     if expr.kind() != Kind::StringLiteral || expr.text().chars().count() != 1 {
@@ -594,6 +595,9 @@ impl Lower<'_> {
         if !tree.canvas {
             for &prop in allowed {
                 e.require(self, prop)?;
+            }
+            if tag == "canvas" {
+                return self.embedded_canvas(&e, out, tree);
             }
             let (kind, text, click, value) = match tag {
                 "label" => ("Label", "p_text", "None", "0."),
@@ -711,6 +715,50 @@ impl Lower<'_> {
                 inside("end")
             ));
         }
+        Ok(())
+    }
+
+    // A child of View is a single passive native widget, not an implicit
+    // screen.open(). Keep the parent and all rects in the same signal guard.
+    fn embedded_canvas(&mut self, e: &Element, mut out: String, tree: &mut Tree) -> Result<()> {
+        if e.children.len() > embedts_device::view_wire::RECTS_MAX {
+            return Err(self.error(e.node, "embedded canvas supports at most 32 rectangles"));
+        }
+        self.services.standard.insert("view.canvas".into());
+        let mut sources = Sources::new();
+        let mut tracked = tree.page
+            && e.props
+                .iter()
+                .all(|&(_, v)| self.dependencies(v, &mut sources).is_some());
+        out.push_str(&format!(
+            "let mut list=sdk::view::Paint::new(p_clear, {})?; ",
+            e.children.len()
+        ));
+        for &child in &e.children {
+            let r = self.element(child)?;
+            if r.name.text() != "rect" || !r.children.is_empty() {
+                return Err(self.error(child, "embedded canvas accepts only flat <rect> children"));
+            }
+            let fields = ["x", "y", "width", "height", "fill"];
+            r.allow(self, &fields)?;
+            for field in fields {
+                r.require(self, field)?;
+            }
+            out.push_str("{ ");
+            for &(name, expr) in &r.props {
+                tracked = tracked && self.dependencies(expr, &mut sources).is_some();
+                let v = if name == "fill" {
+                    self.color(expr, false)?
+                } else {
+                    self.expression(expr)?
+                };
+                out.push_str(&format!("let p_{name}={v}; "));
+            }
+            out.push_str("list.rect(p_x,p_y,p_width,p_height,p_fill)?; } ");
+        }
+        out.push_str("sdk::view::Node::new(p_key,String::new(),[p_x,p_y,p_width,p_height],None)?.painted(list)? }");
+        tree.widgets
+            .push(Widget::Node(out, tracked.then_some(sources)));
         Ok(())
     }
 

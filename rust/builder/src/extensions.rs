@@ -66,6 +66,7 @@ pub(crate) fn register(
                         | "view"
                         | "view.unmount"
                         | "view.controls"
+                        | "view.canvas"
                         | "view.widgets32"
                         | "storage"
                         | "system.supports"

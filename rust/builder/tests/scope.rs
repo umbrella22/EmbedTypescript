@@ -93,6 +93,25 @@ impl Client {
         let node: p::UiNode = decode(&raw).unwrap();
         (node.revision, node.name.to_owned())
     }
+    fn pixel(&mut self, id: u32, x: u32, y: u32) -> u16 {
+        let raw = self
+            .call(
+                Op::CaptureRead,
+                &payload(p::CaptureRead {
+                    capture_id: id,
+                    offset: 2 * (y * 480 + x),
+                    length: 2,
+                }),
+            )
+            .unwrap();
+        u16::from_le_bytes(
+            decode::<p::CaptureChunk>(&raw)
+                .unwrap()
+                .data
+                .try_into()
+                .unwrap(),
+        )
+    }
     fn chunk(&mut self, id: u32) -> Vec<u8> {
         let raw = self
             .call(
@@ -115,30 +134,8 @@ fn live_view_input_capture_and_restart_share_one_inspector_session() {
     let path = dir.path().join("app.tsx");
     let source = fs::read_to_string(root.join("tests/integration/ui-host/scope.tsx")).unwrap();
     fs::write(&path, &source).unwrap();
-    let mut dev = Simulator(
-        Command::new(env!("CARGO_BIN_EXE_embedts"))
-            .arg("dev")
-            .arg(&path)
-            .args([
-                "--locked",
-                "--offline",
-                "--scope",
-                "--watch",
-                "--port",
-                "0",
-                "--sdk",
-            ])
-            .arg(root.join("typescript/packages/sdk"))
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let mut line = String::new();
-    BufReader::new(dev.0.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let addr = line.trim().strip_prefix("EmbedScope tcp://").unwrap();
-    assert!(addr.starts_with("127.0.0.1:"));
+    let (_dev, addr) = start(&root, &path);
+    let addr = addr.as_str();
     let mut c = Client::connect(addr);
     let (revision, name) = c.node(2);
     assert_eq!(name, "Count 0  /  Double 0");
@@ -211,4 +208,101 @@ fn live_view_input_capture_and_restart_share_one_inspector_session() {
     let rgb = c.chunk(next.capture_id);
     assert_eq!(&rgb[6..8], &[0, 248]); // Previous rectangle was repaired.
     assert_eq!(&rgb[12..14], &[255, 255]);
+}
+
+fn start(root: &Path, path: &Path) -> (Simulator, String) {
+    let mut dev = Simulator(
+        Command::new(env!("CARGO_BIN_EXE_embedts"))
+            .arg("dev")
+            .arg(path)
+            .args([
+                "--locked",
+                "--offline",
+                "--scope",
+                "--watch",
+                "--port",
+                "0",
+                "--sdk",
+            ])
+            .arg(root.join("typescript/packages/sdk"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(dev.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let addr = line.trim().strip_prefix("EmbedScope tcp://").unwrap();
+    assert!(addr.starts_with("127.0.0.1:"));
+    (dev, addr.to_owned())
+}
+
+#[test]
+fn mixed_layers_route_taps_to_widgets_and_preserve_frozen_pixels() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.tsx");
+    let source =
+        fs::read_to_string(root.join("tests/integration/ui-host/mixer/scripts/main.tsx")).unwrap();
+    // Force an additional canvas *over* the button to check input transparency.
+    fs::write(
+        &path,
+        source.replace(
+            "</view>",
+            r##"<canvas key="top" clear="#f00" x={300} y={290} width={14} height={14} /></view>"##,
+        ),
+    )
+    .unwrap();
+    let (_dev, addr) = start(&root, &path);
+    let mut c = Client::connect(&addr);
+    let raw = c
+        .call(
+            Op::UiTree,
+            &payload(p::TreeQuery {
+                cursor: 3,
+                revision: 0,
+            }),
+        )
+        .unwrap();
+    let track: p::UiNode = decode(&raw).unwrap();
+    assert_eq!(
+        (track.kind, track.x, track.y, track.width, track.height),
+        ("canvas", 32, 98, 416, 224)
+    );
+    let capture = |c: &mut Client| {
+        decode::<p::CaptureMeta>(&c.call(Op::CaptureStart, &[]).unwrap())
+            .unwrap()
+            .capture_id
+    };
+    let tap = |c: &mut Client, x, y| {
+        c.call(Op::InputTap, &payload(p::InputTap { x, y, hold_ms: 60 }))
+            .unwrap();
+    };
+    let rgb = |c: u32| (((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3) & 31)) as u16;
+    let old = capture(&mut c);
+    assert_eq!(c.pixel(old, 47, 118), rgb(0xffb854));
+    assert_eq!(c.pixel(old, 31, 158), rgb(0x10202c));
+    assert_eq!(c.pixel(old, 32, 158), rgb(0x26495a));
+    assert_eq!(c.pixel(old, 447, 158), rgb(0x26495a));
+    assert_eq!(c.pixel(old, 448, 158), rgb(0x10202c));
+    assert_eq!(c.pixel(old, 306, 298), 0xf800);
+    assert_eq!(c.pixel(old, 124, 174), rgb(0x55d4ba));
+    tap(&mut c, 100, 155);
+    assert_eq!(c.node(2).1, "1 / 12");
+    tap(&mut c, 306, 298);
+    assert_eq!(c.node(2).1, "2 / 12");
+    tap(&mut c, 144, 428);
+    assert_eq!(c.node(5).1, "Gain  25%");
+    assert_eq!(c.pixel(old, 47, 118), rgb(0xffb854));
+    c.call(Op::CaptureEnd, &payload(p::CaptureEnd { capture_id: old }))
+        .unwrap();
+    let new = capture(&mut c);
+    assert_eq!(c.pixel(new, 47, 118), rgb(0x182f40));
+    assert_eq!(c.pixel(new, 79, 118), rgb(0xffb854));
+    assert_eq!(c.pixel(new, 79, 258), rgb(0x82acb8));
+    assert_eq!(c.pixel(new, 124, 174), rgb(0x182f40));
+    assert_eq!(c.pixel(new, 79, 322), rgb(0x10202c));
+    c.call(Op::CaptureEnd, &payload(p::CaptureEnd { capture_id: new }))
+        .unwrap();
 }

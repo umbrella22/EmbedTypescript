@@ -175,6 +175,9 @@ pub fn build_static(
                 "default = [\"local-capabilities\", \"scene\"]",
             );
         }
+        if lowered.services.standard.contains("view.canvas") {
+            manifest = manifest.replace("default = [", "default = [\"view-canvas\", ");
+        }
         let required: Vec<_> = services.required.iter().collect();
         let optional: Vec<_> = services.optional.iter().collect();
         lib.push_str(&format!(

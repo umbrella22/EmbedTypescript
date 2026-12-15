@@ -6,8 +6,9 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["scene"]
+default = ["scene", "view-canvas"]
 scene = []
+view-canvas = []
 local-capabilities = []
 
 [dependencies]

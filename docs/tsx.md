@@ -21,7 +21,7 @@ export async function main(): Promise<void> {
 }
 ```
 
-`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。计时器、传感器或异步操作需要主动刷新时，可以用下方 `runPage`，也可用 [System Demo](../typescript/examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
+`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸或画布指令交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。计时器、传感器或异步操作需要主动刷新时，可以用下方 `runPage`，也可用 [System Demo](../typescript/examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
 
 - 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
 - 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../tests/integration/ui-host/Counter.tsx) 和 [调用](../tests/integration/ui-host/reactive.tsx)。
@@ -47,7 +47,7 @@ export async function main(): Promise<void> {
 
 `runPage` 等挂载成功才向第二个回调分发 `onMount`（外层到内层、按节点顺序），随后按批取动作、等待第三个回调。返回 `true` 刷新，`false` 卸载，宿主释放子树、清空事件并确认后才反序分发 `onUnmount`。请在唤醒回调中等待时钟或设备，避免空转；等待期间不会并行派发点击。钩子是非空字面量动作，只能用于 `runPage`，不要与点击动作重名。[嵌套组件示例](../tests/integration/ui-host/page.tsx)。
 
-手动 `mount` 时用 `await unmount(handle)` 归还前台，之后才能重新挂载或打开 Canvas。所有别名一起失效，拒绝卸载时可以重试。两种路径都要求宿主支持 `view.unmount` v1；只有正常完成的页面有退出通知。异常尽力卸载，取消和强停由宿主收尾，不依赖应用回调做硬件清理。
+手动 `mount` 时用 `await unmount(handle)` 归还前台，之后才能重新挂载或打开全屏 Canvas。所有别名一起失效，拒绝卸载时可以重试。两种路径都要求宿主支持 `view.unmount` v1；只有正常完成的页面有退出通知。异常尽力卸载，取消和强停由宿主收尾，不依赖应用回调做硬件清理。
 
 ## 局部求值
 
@@ -80,6 +80,26 @@ export async function main(): Promise<void> {
 
 `row`、`column` 和 `grid` 在构建时计算矩形，不占用设备控件。最外层写 `x/y/width/height`，子项继承单元格，不再写坐标。支持嵌套、`padding`、`gap`，网格另有 `columns` 和 `rowGap`。布局参数用非负整数字面量，宽高及列数为正；余下的像素从第一行或列起依次分配。布局外的控件可以使用动态坐标。
 
+### 一屏里既有控件又有图形
+
+在 `<view>` 内用 `<canvas key="…" clear="…">`，不要 `open()`。它和按钮一样占一个控件槽。下面是 `runPage` 的视图回调；`gain` 是 `signal(60)`，在动作回调里执行 `if (action === "gain") gain.set(value)`。
+
+```tsx
+() => <view>
+  <canvas key="meter" x={32} y={96} width={216} height={60} clear="#182f40">
+    <rect x={8} y={12} width={gain.get() * 2} height={36} fill="#55d4ba" />
+  </canvas>
+  <slider key="level" x={40} y={192} width={200} height={14} value={gain.get()} onChange="gain" />
+</view>
+```
+
+- 画布左上角是局部 `(0, 0)`。这里绿条从屏幕 `(40, 108)` 开始。把滑块拖到 0，条宽为零，之前的区域由背景和其他图元重新合成，不用自己擦除。
+- `view.canvas` v1 支持不透明 RGB565 底色和 0–32 个直接 `<rect>`。画布位置为有符号 16 位整数，尺寸各 1–4096。局部坐标为有符号 16 位，宽高 0–65535；越界裁剪，不缩放。局部暂不接受 `text`、`pad`、圆角、嵌套布局或触摸参数。用同级原生控件做文字和交互。
+- **越靠后越靠上**，画布不接收点击，也不会挡住后面的可点击控件；不要用它屏蔽输入。信号依赖包含所有矩形属性。画布内容变动时，传递该节点的新指令列表，由宿主确定局部刷新区域；不变时跳过提交。
+- [Pulse Mixer 完整例子](../tests/integration/ui-host/mixer/scripts/main.tsx) 与[调试步骤](preview.md#同屏实验)。编译器按需启用 `view-canvas`。包声明 `view.canvas` v1，不需要为内嵌画布申请 `display`。旧宿主需先升级或另写不使用该能力的页面。
+
+### 全屏命令式绘制
+
 ```tsx
 import { open, rgb } from "@embedts/sdk/display";
 
@@ -98,7 +118,7 @@ export async function main(): Promise<void> {
 }
 ```
 
-`<canvas>` 是一条绘图语句，不会自动开屏、清屏或提交。可与手写绘图循环交替，不能将它作为 `View` 或在同一屏同时租用 LVGL View 和 Screen。`rect`、`pad` 可以排进布局；`text` 使用绝对坐标。`pad` 的 `insetX/Y` 为文字偏移。色值支持 `#rgb`、`#rrggbb`、`rgb(r, g, b)` 三种不透明字面量（十进制整数通道 0..255），编译时转换；条件表达式可选色。动态调色板先用 `rgb(...)` 得到数值，不在板上解析字符串。原数字颜色语义不变，`begin()` 不传色保留上一帧。
+独立的 `<canvas screen={s}>` 是一条绘图语句，不会自动开屏、清屏或提交。可与手写绘图循环交替，不能将它作为 `View` 或在同一屏同时租用 LVGL View 和 Screen。`rect`、`pad` 可以排进布局；`text` 使用绝对坐标。`pad` 的 `insetX/Y` 为文字偏移。色值支持 `#rgb`、`#rrggbb`、`rgb(r, g, b)` 三种不透明字面量（十进制整数通道 0..255），编译时转换；条件表达式可选色。动态调色板先用 `rgb(...)` 得到数值，不在板上解析字符串。原数字颜色语义不变，`begin()` 不传色保留上一帧。
 
 [Motion Lab](../typescript/examples/motion-lab/scripts/main.tsx) 的 `controls` 同时定义绘制和点击。仅在 `releases` 变化时传入 `touch` 并令 `hitTest={true}`，此时不绘制、不执行文字表达式，按下和抬起都在同一 `pad` 才运行第一个命中的 `onTap`。命中区域是左闭右开的静态矩形，不包括网格间隙。正常绘制传 `hitTest={false}`，此时不触发动作。
 

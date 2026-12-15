@@ -34,8 +34,10 @@ declare global {
       row: Layout;
       column: Layout;
       grid: Layout & { columns: number; rowGap?: number };
-      /** Run a hit-only pass for a new release, or draw into the open frame. */
-      canvas: { screen: Screen } & ({ touch: Touch; hitTest: boolean } | { touch?: never; hitTest?: never });
+      /** Standalone: draw into an open screen. Inside view: passive local RGB565 layer, ≤32 rects. */
+      canvas:
+        | ({ screen: Screen; key?: never; clear?: never } & ({ touch: Touch; hitTest: boolean } | { touch?: never; hitTest?: never }))
+        | (Control & { clear: Color; screen?: never; touch?: never; hitTest?: never });
       /** A complete Canvas frame, used only as the argument to await screen.present(...). */
       scene: { clear: Color; redraw?: "auto" | "full" };
       rect: Tile;

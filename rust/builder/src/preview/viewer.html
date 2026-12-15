@@ -49,6 +49,11 @@ function node(n){
  const r=n.radius===255?8:n.radius;
  g.save();g.beginPath();g.rect(x,y,a,b);g.clip();
  switch(n.kind){
+ case 'Canvas':{
+   g.fillStyle=rgb(n.canvas.clear);g.fillRect(x,y,a,b);
+   for(const [l,t,rw,rh,c] of n.canvas.rects){g.fillStyle=rgb(c);g.fillRect(x+l,y+t,rw,rh)}
+   break
+ }
  case 'Image':{const [iw,ih,...pixels]=n.image;for(let i=0;i<iw*ih;i++){g.fillStyle=rgb(pixels[i*2]|(pixels[i*2+1]<<8));g.fillRect(x+i%iw*a/iw,y+Math.floor(i/iw)*b/ih,Math.ceil(a/iw),Math.ceil(b/ih))}break}
  case 'Button':box(x,y,a,b,r,accent);break;
  case 'Switch':{const d=Math.min(b,a/2),t=y+(b-d)/2;box(x,t,2*d,d,d/2,n.value?accent:'#485966');box(x+d*(n.value+.12),t+d*.12,d*.76,d*.76,d/2,ink);break}

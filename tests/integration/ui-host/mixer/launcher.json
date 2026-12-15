@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "ts-mixer",
+  "entry": "scripts/main.tsx",
+  "display_name": "Pulse · Mixer",
+  "visible": true
+}

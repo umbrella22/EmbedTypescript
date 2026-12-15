@@ -35,11 +35,22 @@ $escope -d "$addr" display capture target/count.png
 $escope -d "$addr" logs --count 2
 ```
 
+### 同屏实验
+
+```sh
+rust/target/debug/embedts dev tests/integration/ui-host/mixer/scripts/main.tsx \
+  --scope --watch --port 0 --inspector ../EmbedScope/target/debug/escope-desktop
+```
+
+在 Inspector 中选择「发送点击」。[Mixer](../tests/integration/ui-host/mixer/scripts/main.tsx) 是图形交互示例，不驱动音频。先点画布空白处，步数不变；点画布和 **Next** 重叠处 `(350, 302)`，步数从 1 变 2。橙色游标在画布内从 `x=15` 移到 `47`，在屏幕上则从 `47` 移到 `79`。点滑条 `(144, 428)`，Gain 变成 25%，第三、第七和第十根柱子改变高度。树上只有一个 `canvas` 子节点，矩形不会各自创建一个控件。
+
+离线回放时用 `--out` 替换实时选项并传 `--steps 32`，输入 JSON `{"view":[[0,3,0],[2,5,25]]}` 对应同一组动作。离线按控件索引注入，不做坐标命中。`nodes[].canvas` 保存 `clear` 和矩形列表，控件示意与真实 LVGL 截图要区分。
+
 ### 读懂实时模式的结果
 
 - **程序**：`--watch` 每 250 ms 检查编译器读到的本地源码和显式 `--input` 文件。后台重新检查并复用 Cargo 增量缓存；新进程通过输入解析后替换旧进程。不是保留变量的热替换，也不保证运行出错后回滚。启动后超过 15 秒无宿主交互的进程会被终止，显式等待的时间除外。`--steps` 只用于离线模式。
 - **View**：子进程发出 ABI 4 请求，由模拟器线程的 [LVGL 适配器](../rust/ui-rslvgl/src/lib.rs) 绘制，导出实际对象几何、文本、状态。使用桌面 LVGL 配置和 Montserrat 字体，不承诺设备字库、中文覆盖或主题逐像素相同。点击在一次调用中产生按下和释放，`hold_ms` 推进 LVGL 时钟；回复最多等 120 ms 给应用更新机会，不代表业务一定成功。卸载后不再有可点控件。
-- **Canvas**：用 `tests/integration/ui-host/pulse/scripts/main.tsx` 替换入口，观察随时间变化的 RGB565 图像。只传已提交的矩形脏区，保留最后一帧；树只有 `canvas` 根，不伪造控件或触摸能力。跨 View / Canvas 切换后需要重新连接才能刷新握手时协商的输入能力。没有开放同屏合成。文字、圆角等未支持指令仍显式报错。
+- **全屏 Canvas**：用 `tests/integration/ui-host/pulse/scripts/main.tsx` 替换入口，观察随时间变化的 RGB565 图像。只传已提交的矩形脏区，保留最后一帧；树只有 `canvas` 根，不伪造控件或触摸能力。跨 View / Canvas 切换后需要重新连接才能刷新握手时协商的输入能力。同屏合成走上面的 View 子节点，不是两个全屏所有者。文字、圆角等未支持指令仍显式报错。
 - **诊断**：仅监听 `127.0.0.1`，最多 4 个本机连接，没有鉴权；只运行可信项目，不传私人数据。每个客户端独立冻结一份截图，启动日志回放最近 16 条。`frame_ms` 是最近两次桌面画面发布的墙钟间隔，包含空闲等待；Inspector 自动刷新是抽样，不是逐帧播放。未测的堆、PSRAM 等保留空值。`embedts.dev` 记录 Future 自身大小和一张 RGB565 图像的大小，不代表应用总占用。`nowMs` 和应用内统计来自虚拟时钟，不能作为真机性能。
 - **输入**：实时模式接受与下文相同的 `--size`、启动参数、模拟电量和 IMU 样本。非空 `view` 脚本仅用于离线模式。用 Ctrl+C 结束服务。回归测试：完整检出后在 `rust/` 运行 `cargo test --locked -p embedts-builder --features scope --test scope`（Unix）。
 

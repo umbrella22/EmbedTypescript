@@ -58,6 +58,18 @@ class DesktopPreview(unittest.TestCase):
         self.assertEqual(data['meta']['logs'], ['leases blocked=40 frames=20'])
         self.assertEqual([frame['kind'] for frame in data['frames']], ['mount', 'unmount', 'canvas'] * 20)
 
+    def test_mixed_list_updates_only_for_changed_signals(self):
+        source = UI / 'mixer/scripts/main.tsx'
+        data = self.dev(source, 'mix', {'view': [[0, 3, 0], [2, 5, 25]]}, steps=32)
+        self.assertEqual(data['meta']['unused_view'], 0)
+        start, step, gain = [frame['nodes'] for frame in data['frames'] if frame['kind'] in ('mount', 'render')]
+        self.assertEqual(start[2]['kind'], 'Canvas')
+        self.assertEqual(start[2]['canvas']['rects'][-3][0], 15)
+        self.assertEqual(step[2]['canvas']['rects'][-3][0], 47)
+        self.assertEqual(gain[2]['canvas']['rects'][4][3], 65)
+        self.assertEqual(gain[4]['text'], 'Gain  25%')
+        self.dev(source, 'bad-target', {'view': [[0, 2, 0]]}, failure='inert widget')
+
     def test_isolated_native_motion_and_literal_log_text(self):
         (self.root / 'motion.ts').write_text('''
         import {readMotion} from "@embedts/sdk/device";

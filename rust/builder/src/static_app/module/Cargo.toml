@@ -11,6 +11,7 @@ crate-type = ["staticlib"]
 
 [features]
 scene = []
+view-canvas = []
 default = ["local-capabilities"]
 local-capabilities = []
 

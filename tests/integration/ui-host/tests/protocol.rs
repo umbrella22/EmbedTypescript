@@ -5,6 +5,7 @@ use embedts_device::view_wire::{
 #[test]
 fn legacy_bytes_are_stable_and_extended_mount_rejects_partial_data() {
     let node = |kind, image| WidgetSpec {
+        canvas: None,
         appearance: Appearance {
             kind,
             image,
@@ -54,6 +55,7 @@ fn legacy_bytes_are_stable_and_extended_mount_rejects_partial_data() {
 #[test]
 fn upper_half_indices_are_unique_and_bounded() {
     let change = |index| Change {
+        canvas: None,
         index,
         value: Some(71),
         text: None,
@@ -63,5 +65,72 @@ fn upper_half_indices_are_unique_and_bounded() {
     for (ids, ok) in [([0, 31], true), ([31, 31], false), ([0, 32], false)] {
         let bytes = wire::encode_render(ids.map(change)).unwrap().unwrap();
         assert_eq!(Request::decode(&bytes).is_ok(), ok);
+    }
+}
+
+#[test]
+fn embedded_display_lists_are_bounded_and_self_delimiting() {
+    use std::rc::Rc;
+    let rect = wire::Rect {
+        x: -1,
+        y: 2,
+        width: 3,
+        height: 4,
+        rgb565: 0xf800,
+    };
+    let list = |n| {
+        Rc::new(wire::Canvas {
+            clear: 0x1234,
+            rects: vec![rect; n],
+        })
+    };
+    let mount = |n| {
+        wire::encode_mount(
+            [WidgetSpec {
+                appearance: Appearance {
+                    kind: Kind::Canvas,
+                    ..Default::default()
+                },
+                position: [1, 2],
+                size: [32, 32],
+                text: "",
+                value: 0,
+                canvas: Some(list(n)),
+            }]
+            .into_iter(),
+        )
+    };
+    let render = |n| {
+        wire::encode_render([Change {
+            index: 0,
+            position: None,
+            size: None,
+            value: None,
+            text: None,
+            canvas: Some(list(n)),
+        }])
+    };
+    assert_eq!(
+        render(1).unwrap().unwrap(),
+        [
+            2, 1, 0, 16, 1, 0x34, 0x12, 255, 255, 2, 0, 3, 0, 4, 0, 0, 248
+        ]
+    );
+    assert!(mount(33).is_err() && render(33).is_err());
+    for n in [0, 1, 32] {
+        for (mut packet, offset) in [(mount(n).unwrap(), 3), (render(n).unwrap().unwrap(), 4)] {
+            let list_on_host = match Request::decode(&packet).unwrap() {
+                Request::Mount(mut v) => v.pop().unwrap().canvas,
+                Request::Render(mut v) => v.pop().unwrap().canvas,
+                _ => unreachable!(),
+            };
+            for len in 0..packet.len() {
+                assert!(Request::decode(&packet[..len]).is_err());
+            }
+            packet[offset] = 33;
+            assert!(Request::decode(&packet).is_err());
+            packet.fill(0);
+            assert_eq!(list_on_host.unwrap(), list(n));
+        }
     }
 }

@@ -83,6 +83,15 @@ fn call(tag: u8, bytes: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
+fn canvas(list: &view_wire::Canvas) -> Value {
+    let rects: Vec<_> = list
+        .rects
+        .iter()
+        .map(|r| json!([r.x, r.y, r.width, r.height, r.rgb565]))
+        .collect();
+    json!({ "clear": list.clear, "rects": rects })
+}
+
 struct Desktop {
     live: bool,
     mounted: Cell<bool>,
@@ -117,7 +126,7 @@ impl Desktop {
                         "kind": format!("{:?}",a.kind), "position":n.position, "size":n.size,
                         "text":n.text, "value":n.value, "color":a.style.color,
                         "accent":a.style.accent, "font":a.style.font, "radius":a.style.radius,
-                        "image":a.image
+                        "image":a.image, "canvas": n.canvas.as_deref().map(canvas)
                     })
                 });
                 *state = Some(widgets.collect());
@@ -125,10 +134,24 @@ impl Desktop {
             }
             Request::Render(edits) => {
                 let nodes = state.as_mut().ok_or("view not mounted")?;
+                for e in &edits {
+                    let node = nodes.get(usize::from(e.index)).ok_or("bad widget index")?;
+                    if node["kind"] == "Canvas" {
+                        view_wire::Canvas::bounds(e.position, e.size)?;
+                        if e.text.is_some() || e.value.is_some() {
+                            return Err("invalid canvas edit".into());
+                        }
+                    } else if e.canvas.is_some() {
+                        return Err("expected canvas target".into());
+                    }
+                }
                 for e in edits {
                     let node = nodes
                         .get_mut(usize::from(e.index))
                         .ok_or("bad widget index")?;
+                    if let Some(c) = e.canvas {
+                        node["canvas"] = canvas(&c);
+                    }
                     if let Some(p) = e.position {
                         node["position"] = json!(p);
                     }
@@ -207,9 +230,8 @@ impl sdk::Host for Desktop {
         Some(
             v == 1
                 && match op {
-                    "view" | "view.controls" | "view.unmount" | "view.widgets32" | "display" => {
-                        true
-                    }
+                    "view" | "view.canvas" | "view.controls" | "view.unmount"
+                    | "view.widgets32" | "display" => true,
                     "sensor.motion" => {
                         self.sequence.get() != 0 || !self.fixture.borrow().motion.is_empty()
                     }

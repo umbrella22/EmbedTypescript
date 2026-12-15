@@ -27,6 +27,8 @@ pub struct Node {
     scope: Option<Rc<Scope>>,
     appearance: Option<&'static Appearance<'static>>,
     value: u8,
+    #[cfg(feature = "view-canvas")]
+    canvas: Option<Rc<wire::Canvas>>,
 }
 
 impl Node {
@@ -45,6 +47,8 @@ impl Node {
             scope: None,
             appearance: None,
             value: 0,
+            #[cfg(feature = "view-canvas")]
+            canvas: None,
         })
     }
     // Literal style and pixel tables reside in the application image, not in
@@ -58,6 +62,32 @@ impl Node {
         self.appearance = Some(appearance);
         Ok(self)
     }
+    #[cfg(feature = "view-canvas")]
+    pub fn painted(mut self, list: Paint) -> Result<Self> {
+        wire::Canvas::bounds(Some(self.position), Some(self.size))?;
+        self.appearance = Some(&Appearance {
+            kind: Kind::Canvas,
+            style: Style {
+                color: 0,
+                accent: 0,
+                font: 0,
+                radius: 255,
+            },
+            image: &[],
+        });
+        self.canvas = Some(Rc::new(list.0));
+        Ok(self)
+    }
+    fn canvas(&self) -> Option<&Rc<wire::Canvas>> {
+        #[cfg(feature = "view-canvas")]
+        {
+            self.canvas.as_ref()
+        }
+        #[cfg(not(feature = "view-canvas"))]
+        {
+            None
+        }
+    }
     fn appearance(&self) -> Appearance<'static> {
         self.appearance.copied().unwrap_or_else(|| Appearance {
             kind: if self.click.is_some() {
@@ -67,6 +97,41 @@ impl Node {
             },
             ..Default::default()
         })
+    }
+}
+
+/// Build a bounded local display list, never a second pixel plane. AOT emits
+/// one append per rectangle, avoiding a large temporary array on the stack.
+#[cfg(feature = "view-canvas")]
+pub struct Paint(wire::Canvas);
+#[cfg(feature = "view-canvas")]
+impl Paint {
+    fn rgb565(v: f64) -> Result<u16> {
+        let c = super::u32_value(v)?;
+        Ok((((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x1f)) as u16)
+    }
+    pub fn new(clear: f64, count: usize) -> Result<Self> {
+        if count > wire::RECTS_MAX {
+            return Err("too many canvas rectangles".into());
+        }
+        Ok(Self(wire::Canvas {
+            clear: Self::rgb565(clear)?,
+            rects: Vec::with_capacity(count),
+        }))
+    }
+    pub fn rect(&mut self, x: f64, y: f64, w: f64, h: f64, color: f64) -> Result<()> {
+        if self.0.rects.len() >= wire::RECTS_MAX {
+            return Err("too many canvas rectangles".into());
+        }
+        let err = "canvas rectangle requires i16 coordinates and u16 extents";
+        self.0.rects.push(wire::Rect {
+            x: i32_value(x)?.try_into().map_err(|_| err)?,
+            y: i32_value(y)?.try_into().map_err(|_| err)?,
+            width: i32_value(w)?.try_into().map_err(|_| err)?,
+            height: i32_value(h)?.try_into().map_err(|_| err)?,
+            rgb565: Self::rgb565(color)?,
+        });
+        Ok(())
     }
 }
 
@@ -115,6 +180,7 @@ pub async fn mount<H: Host>(sdk: &Context<'_, H>, view: Array<Node>) -> Result<M
 async fn mount_nodes<H: Host>(sdk: &Context<'_, H>, nodes: Vec<Node>) -> Result<Mounted> {
     let request = wire::encode_mount(nodes.iter().map(|node| WidgetSpec {
         appearance: node.appearance(),
+        canvas: node.canvas().cloned(),
         value: node.value,
         position: node.position,
         size: node.size,
@@ -202,6 +268,7 @@ fn updates<'a>(
         let old = &current[index];
         Change {
             index: index as u8,
+            canvas: new.canvas().filter(|c| Some(*c) != old.canvas()).cloned(),
             value: (old.value != new.value).then_some(new.value),
             position: (old.position != new.position).then_some(new.position),
             size: (old.size != new.size).then_some(new.size),
