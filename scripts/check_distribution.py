@@ -18,6 +18,26 @@ def run(args, cwd, env):
     return result.stdout
 
 
+def build_environments(root, env):
+    rust_bin = root / 'rust-bin'
+    rust_bin.mkdir()
+    for tool in ('cargo', 'rustc', 'rustup'):
+        path = shutil.which(tool, path=env['PATH'])
+        if path:
+            (rust_bin / tool).symlink_to(path)
+    rust_path = {**env, 'PATH': str(rust_bin)}
+    # Cold Cargo builds can link host build.rs programs. Supply a native host
+    # linker, but no JS, Python or cross-C tools. Then repeat on Rust-only PATH.
+    link_bin = root / 'host-linker'
+    link_bin.mkdir()
+    for tool in ('cc', 'as', 'ld'):
+        path = shutil.which(tool, path=env['PATH'])
+        if path:
+            (link_bin / tool).symlink_to(path)
+    cold_path = {**env, 'PATH': os.pathsep.join([str(rust_bin), str(link_bin)])}
+    return rust_path, cold_path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--distribution', type=Path, required=True)
@@ -73,24 +93,13 @@ def main():
         ''')
         native = run([node, toolchain, 'path'], project, env).strip()
         empty_path = {**env, 'PATH': ''}
+        # Use the native CLI, not the wrapper, with no interpreters on PATH.
+        starter = root / 'standalone starter'
+        run([native, 'init', starter, '--id', 'first-app'], project, empty_path)
+        run([native, 'check', 'scripts/main.tsx'], starter, empty_path)
         run([node, launcher, 'check', 'main.tsx'], project, empty_path)
         run([native, 'check', 'main.tsx'], project, empty_path)
-        rust_bin = root / 'rust-bin'
-        rust_bin.mkdir()
-        for tool in ('cargo', 'rustc', 'rustup'):
-            path = shutil.which(tool, path=env['PATH'])
-            if path:
-                (rust_bin / tool).symlink_to(path)
-        rust_path = {**env, 'PATH': str(rust_bin)}
-        # Cold Cargo builds can link host build.rs programs. Supply a native host
-        # linker, but no JS, Python or cross-C tools. Then repeat on Rust-only PATH.
-        link_bin = root / 'host-linker'
-        link_bin.mkdir()
-        for tool in ('cc', 'as', 'ld'):
-            path = shutil.which(tool, path=env['PATH'])
-            if path:
-                (link_bin / tool).symlink_to(path)
-        cold_path = {**env, 'PATH': os.pathsep.join([str(rust_bin), str(link_bin)])}
+        rust_path, cold_path = build_environments(root, env)
         (project / 'timer.ts').write_text('''
             import {sleep, print} from "@embedts/sdk/system";
             export async function main():Promise<void> { await sleep(10); print("ready"); }
@@ -102,6 +111,7 @@ def main():
         run([*static, root / 'initial'], project, cold_path)
         run([*static, bundle, '--offline'], project, rust_path)
         capabilities = json.loads((bundle / 'capabilities.json').read_text())
+        assert json.loads(run([native, 'inspect', bundle], project, empty_path))['capabilities'] == capabilities
         assert capabilities['target'] == triple and capabilities['c_abi'] == 1
         assert capabilities['core'] == ['clock', 'log', 'sleep'] and capabilities['requires'] == {}
         archive = (bundle / 'libembedts_app.a').read_bytes()
@@ -127,6 +137,9 @@ def main():
         data = payload.read_bytes()
         assert data == (initial / 'distribution-check/main.etapp').read_bytes()
         assert data == (wrapped_output / 'distribution-check/main.etapp').read_bytes()
+        inspected = json.loads(run([native, 'inspect', payload.parent], project, empty_path))
+        assert inspected['sha256'] == hashlib.sha256(data).hexdigest()
+        assert inspected['app']['requires'] == {'input.wait': 1}
         assert data[:8] == b'DGTSAOT\0'
         abi, entry, initialized, memory, text_start, text_end, relocations = struct.unpack_from('<7I', data, 8)
         assert abi == identity['profile']['abi'] == report['sdk']['contract']['abi']

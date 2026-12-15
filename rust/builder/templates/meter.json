@@ -1,0 +1,13 @@
+{
+  "name": "@example/meter",
+  "version": "1.0.0",
+  "exports": { "./io": "./index.d.ts" },
+  "embedts": {
+    "services": {
+      "./io": {
+        "read": { "service": "meter.read", "version": 3 },
+        "mark": { "service": "meter.mark", "version": 2, "optional": true }
+      }
+    }
+  }
+}

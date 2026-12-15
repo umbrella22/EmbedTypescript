@@ -67,6 +67,10 @@ jobs:
           cargo fmt --all --check
           cargo test --locked --offline
       - run: python3 scripts/build_examples.py artifacts/apps --compiler rust/target/debug/embedts
+      - name: Rehearse the detached SDK, desktop preview and C and Rust hosts
+        run: |
+          python3 scripts/package_toolchain.py --standalone --binary rust/target/debug/embedts --out "$RUNNER_TEMP/kit"
+          python3 scripts/check_standalone.py --distribution "$RUNNER_TEMP/kit" --receipt artifacts/standalone-check.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: embedts-linux-x64

@@ -3,6 +3,7 @@ mod image;
 use crate::{aot, native, BuildOptions, Result, TargetInstall};
 #[cfg(feature = "mosaico-usb")]
 pub(crate) use image::validate_abi;
+pub(crate) use image::{inspect, MAX_IMAGE};
 use std::path::PathBuf;
 pub const RUST_TARGET: &str = "riscv32imafc-unknown-none-elf";
 pub use crate::profile::HOST_ABI as ABI_VERSION;

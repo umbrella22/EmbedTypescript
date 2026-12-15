@@ -81,6 +81,24 @@ struct Console {
 }
 
 impl Console {
+    fn open(port: &str, follow: bool) -> Result<Self> {
+        let device = serialport::new(port, 115_200)
+            .timeout(POLL)
+            .dtr_on_open(false)
+            .open()
+            .map_err(|e| format!("could not open USB console {port}: {e}"))?;
+        let mut console = Console {
+            port: device,
+            input: Vec::new(),
+            follow,
+        };
+        console
+            .port
+            .write_data_terminal_ready(true)
+            .map_err(|e| e.to_string())?;
+        Ok(console)
+    }
+
     fn line_until(&mut self, deadline: Option<Instant>) -> Result<Option<String>> {
         loop {
             if let Some(end) = self.input.iter().position(|&b| b == b'\n') {
@@ -109,6 +127,16 @@ impl Console {
                 return Err("oversized USB console line".into());
             }
         }
+    }
+
+    fn stream(&mut self, deadline: Option<Instant>, mut output: impl Write) -> Result<()> {
+        while let Some(line) = self.line_until(deadline)? {
+            writeln!(output, "{line}").map_err(|e| e.to_string())?;
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn write(&mut self, data: &[u8]) -> Result<()> {
@@ -185,6 +213,13 @@ impl Drop for Console {
     }
 }
 
+/// Passive CDC stream. No greeting, reset, probe or installation commands.
+pub fn monitor(port: &str, seconds: Option<u32>) -> Result<()> {
+    let mut console = Console::open(port, true)?;
+    let deadline = seconds.map(|n| Instant::now() + Duration::from_secs(n.into()));
+    console.stream(deadline, io::stdout().lock())
+}
+
 /// Install a built package over USB, optionally start it and stream device logs.
 pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> {
     let mut files = Vec::new();
@@ -217,20 +252,7 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
         return Err("set launcher visible to true to run this app".into());
     }
 
-    let device = serialport::new(port, 115_200)
-        .timeout(POLL)
-        .dtr_on_open(false)
-        .open()
-        .map_err(|e| format!("could not open USB console {port}: {e}"))?;
-    let mut console = Console {
-        port: device,
-        input: Vec::new(),
-        follow,
-    };
-    console
-        .port
-        .write_data_terminal_ready(true)
-        .map_err(|e| e.to_string())?;
+    let mut console = Console::open(port, follow)?;
     console.command("hello", "hello mosaico-push 1")?;
     for name in services.probes() {
         let reply = console.capability(id, name, Instant::now() + REPLY_TIMEOUT)?;
@@ -269,9 +291,7 @@ pub fn push_app(root: &Path, port: &str, run: bool, follow: bool) -> Result<()> 
         started.elapsed().as_secs_f64()
     );
     if follow {
-        while let Some(line) = console.line_until(None)? {
-            println!("{line}");
-        }
+        console.stream(None, io::stdout().lock())?;
     }
     Ok(())
 }
@@ -311,6 +331,27 @@ impl Services {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(unix)]
+    #[test]
+    fn monitor_stream_is_passive_and_observes_an_idle_deadline() {
+        let (mut peer, mut port) = serialport::TTYPort::pair().unwrap();
+        port.set_timeout(Duration::from_millis(20)).unwrap();
+        let mut console = Console {
+            port: Box::new(port),
+            input: b"[IN".to_vec(),
+            follow: true,
+        };
+        peer.write_all(b"FO] ready\r\n@err update busy\nlast partial")
+            .unwrap();
+        let mut output = Vec::new();
+        let end = Instant::now() + Duration::from_millis(150);
+        console.stream(Some(end), &mut output).unwrap();
+        assert!(Instant::now() >= end);
+        assert_eq!(output, b"[INFO] ready\n@err update busy\n");
+        assert_eq!(console.input, b"last partial");
+        assert_eq!(peer.bytes_to_read().unwrap(), 0);
+    }
+
     #[cfg(unix)]
     #[test]
     fn update_busy_retries_only_the_read_only_probe() {

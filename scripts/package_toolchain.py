@@ -12,10 +12,33 @@ import tempfile
 import os
 
 
+def standalone(stage):
+    """Explicit allowlist: no checked-out assets, build caches or local settings."""
+    root = Path(__file__).resolve().parents[1]
+    sdk = root / 'typescript/packages/sdk'
+    files = {root / 'LICENSE': 'LICENSE', root / 'docs/first-app.md': 'README.md',
+             root / 'rust/builder/src/preview/ascii.md': 'CANVAS-FONTS.md'}
+    for relative in ('package.json', 'LICENSE', 'src/api/jsx.d.ts', *json.loads((sdk / 'package.json').read_text())['exports'].values()):
+        src = sdk / relative
+        if not src.resolve().is_relative_to(sdk.resolve()) or src.is_symlink():
+            raise ValueError('invalid SDK file')
+        files[src] = Path('sdk') / src.relative_to(sdk)
+    for relative in ('launcher.json', 'scripts/main.ts'):
+        files[root / 'typescript/examples/headless' / relative] = Path('examples/headless') / relative
+    for relative in ('host.c', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/src/main.rs'):
+        files[root / 'tests/integration/static' / relative] = Path('examples') / relative
+    for source, name in files.items():
+        target = stage / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    (stage / 'examples/headless/embedts.workspace.json').write_text('{"sdk":"../../sdk"}\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new distribution directory')
+    parser.add_argument('--standalone', action='store_true', help='also stage the SDK, example hosts and first-app guide')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     output = args.out.absolute()
@@ -38,7 +61,11 @@ def main():
         manifest = {'format': 'embedts-toolchain-v1', 'platform': host, 'arch': arch,
                     'binary': filename, 'sha256': digest, 'identity': identity}
         (stage / f'{name}.json').write_text(json.dumps(manifest, indent=2) + '\n')
-        (stage / 'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(stage.iterdir())))
+        if args.standalone:
+            standalone(stage)
+        (stage / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(stage).as_posix()}\n'
+            for p in sorted(stage.rglob('*')) if p.is_file()))
         os.rename(stage, output)
     except BaseException:
         shutil.rmtree(stage)

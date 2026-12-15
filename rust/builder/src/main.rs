@@ -7,6 +7,9 @@ use std::{
 
 const USAGE: &str = "\
 usage:
+  embedts init NEW_DIRECTORY [--id ID] [--template counter|headless|extension] [--sdk SDK_DIR]
+  embedts inspect APP_DIRECTORY|IMAGE.etapp|STATIC_BUNDLE
+  embedts monitor --port PORT [--seconds N] [--transport mosaico-usb-v1]
   embedts dev INPUT.ts[x] --out NEW_DIRECTORY [--size WIDTHxHEIGHT] [--steps N]
                      [--input FIXTURE.json] [--locked] [--offline] [source options]
   embedts dev INPUT.ts[x] --scope [--port TCP_PORT] [--watch] [--inspector EXECUTABLE]
@@ -202,6 +205,53 @@ fn run() -> Result<()> {
         return Err(USAGE.into());
     };
     match command {
+        "init" if options.workspace.is_none() && options.rust_root.is_none() => {
+            let id = value(&mut args, "--id")?
+                .map(|v| v.into_string().map_err(|_| "expected UTF-8 id"))
+                .transpose()?;
+            let template = value(&mut args, "--template")?.unwrap_or_else(|| "counter".into());
+            let [_, out] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            if out.to_string_lossy().starts_with("--") {
+                return Err(USAGE.into());
+            }
+            let entry = embedts_builder::init(
+                Path::new(out),
+                id.as_deref(),
+                template.to_str().ok_or("invalid template")?,
+                options.sdk.as_deref(),
+            )?;
+            println!("created and checked {}", entry.display());
+        }
+        "inspect" if !source_options => {
+            let [_, path] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            println!("{:#}", embedts_builder::inspect(Path::new(path))?);
+        }
+        "monitor" if !source_options => {
+            let seconds = value(&mut args, "--seconds")?
+                .map(|s| {
+                    s.to_str()
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or("--seconds must be positive")
+                })
+                .transpose()?;
+            let device = DeviceOptions::parse(&mut args)?;
+            if args.len() != 1 || device.run || device.follow {
+                return Err(USAGE.into());
+            }
+            let port = device.port.ok_or("monitor requires --port PORT")?;
+            #[cfg(feature = "mosaico-usb")]
+            embedts_builder::monitor(&port, seconds)?;
+            #[cfg(not(feature = "mosaico-usb"))]
+            {
+                let _ = (port, seconds);
+                return Err("this compiler was built without USB deployment support".into());
+            }
+        }
         "dev" => {
             options.offline = switch(&mut args, "--offline");
             options.locked = switch(&mut args, "--locked");

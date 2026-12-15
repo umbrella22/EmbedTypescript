@@ -2,6 +2,20 @@
 
 `embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/host-abi.md)。
 
+## 独立工具包
+
+从[第一个工程](../../docs/first-app.md)开始。`init` 创建 TSX 计数器、无屏定时器或第三方仪表扩展；`inspect` 检查裸 `.etapp`、应用目录或静态导出；`monitor --port PORT --seconds 10` 只监听完整串口行，不发控制台命令。`init` 模板以 `@embedts/sdk` 为准，复制 SDK 的 `package.json`、`LICENSE`、`src` 下的 TypeScript 文件并生成相对路径；自定义 SDK 仍可直接配置工作区。
+
+维护者在仓库根目录打包和自测（以下按 macOS / Linux，预装 Rust、S31 目标、宿主 C 工具链并准备 Cargo 离线缓存）：
+
+```sh
+(cd rust && cargo build --release --features scope --locked -p embedts-builder)
+python3 scripts/package_toolchain.py --standalone --binary rust/target/release/embedts --out target/kit
+python3 scripts/check_standalone.py --distribution target/kit --receipt target/kit-check.json
+```
+
+演练在独立临时目录检查完整清单、移走初始 SDK 后运行模板，再用同一份无屏程序链接 C 与 Rust 宿主。只对可信包执行，SHA-256 不是签名。Python 仅用于维护者自测，不是最终用户 CLI 的依赖。省略 `--standalone` 可保留单独分发编译器、由包管理器安装 SDK 的流程。
+
 ## 桌面调试与回放
 
 构建 `cargo build -p embedts-builder --features scope --locked` 后可用 `embedts dev scripts/main.tsx --scope --watch [--port 0] [--inspector EXECUTABLE]`，让 EmbedScope 连接桌面原生应用。该功能使用主机 LVGL 与 libclang，默认关闭。见[启动与输入](../../docs/preview.md)。

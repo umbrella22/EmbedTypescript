@@ -3,7 +3,7 @@ use super::ABI_VERSION;
 use crate::Result;
 use std::{collections::BTreeMap, ops::Range};
 
-const MAX_IMAGE: usize = 256 * 1024;
+pub(crate) const MAX_IMAGE: usize = 256 * 1024;
 const MAGIC: &[u8; 8] = b"DGTSAOT\0";
 const ELF_HEADER: usize = 52;
 const PROGRAM_HEADER: usize = 32;
@@ -18,7 +18,6 @@ const RELA_SIZE: u32 = 8;
 const RELA_ENTRY: u32 = 9;
 const RELATIVE: u32 = 3;
 
-#[cfg(feature = "mosaico-usb")]
 pub(crate) fn validate_abi(header: &[u8; 12]) -> Result<()> {
     if !header.starts_with(MAGIC) {
         return Err("invalid S31 App image".into());
@@ -30,6 +29,49 @@ pub(crate) fn validate_abi(header: &[u8; 12]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Same bounds as the ABI 4 dynamic loader; no trust or signature claim.
+pub(crate) fn inspect(file: &[u8]) -> Result<serde_json::Value> {
+    validate_abi(file.first_chunk().ok_or("truncated S31 header")?)?;
+    if !(36..=MAX_IMAGE).contains(&file.len()) {
+        return Err("invalid S31 image length".into());
+    }
+    let [entry, init, memory, start, end, count] =
+        [12, 16, 20, 24, 28, 32].map(|i| word(file, i) as usize);
+    if memory > MAX_IMAGE
+        || init > memory
+        || init > file.len() - 36
+        || start > entry
+        || !entry.is_multiple_of(2)
+        || entry.checked_add(2).is_none_or(|pos| pos > end)
+        || end > init
+    {
+        return Err("invalid S31 image layout".into());
+    }
+    let (data, fixups) = file[36..].split_at(init);
+    if count.checked_mul(4) != Some(fixups.len()) {
+        return Err("invalid S31 relocation table".into());
+    }
+    let mut previous = None;
+    for record in fixups.as_chunks::<4>().0 {
+        let offset = word(record, 0) as usize;
+        let field = range(offset, 4, init).ok_or("S31 relocation outside data")?;
+        if !offset.is_multiple_of(4)
+            || (offset < end && field.end > start)
+            || previous.is_some_and(|last| offset <= last)
+            || word(data, offset) as usize > memory
+        {
+            return Err("invalid S31 relocation".into());
+        }
+        previous = Some(offset);
+    }
+    Ok(serde_json::json!({
+        "format": "etapp", "target": "s31", "abi": ABI_VERSION,
+        "image_bytes": file.len(), "loaded_bytes": memory, "initialized_bytes": init,
+        "zero_fill_bytes": memory - init, "entry_offset": entry,
+        "text_bytes": end - start, "relocations": count,
+    }))
 }
 
 fn half(bytes: &[u8], start: usize) -> u16 {

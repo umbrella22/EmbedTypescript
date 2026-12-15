@@ -3,6 +3,10 @@ mod aot;
 mod app;
 mod extensions;
 mod frontend;
+mod inspect;
+mod starter;
+pub use inspect::inspect;
+pub use starter::init;
 mod native;
 mod preview;
 #[cfg(feature = "scope")]
@@ -180,4 +184,4 @@ pub use profile::AppTarget;
 pub use s31::{check_toolchain as check_s31_toolchain, ABI_VERSION as S31_ABI};
 pub use static_app::{build_static, StaticEmit, StaticTarget};
 #[cfg(feature = "mosaico-usb")]
-pub use usb::push_app;
+pub use usb::{monitor, push_app};

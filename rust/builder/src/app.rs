@@ -9,6 +9,13 @@ use std::path::{Component, Path, PathBuf};
 const APP_ID_MAX_BYTES: usize = 63;
 pub(crate) const NATIVE_APP_EXTENSION: &str = "etapp";
 
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 pub(crate) fn identity(manifest: &Value) -> Result<&str> {
     let id = manifest["id"].as_str().ok_or("launcher requires an id")?;
     if id.is_empty()
@@ -207,8 +214,7 @@ pub fn build_app_for_target_with_install(
         ),
     )
     .map_err(|e| e.to_string())?;
-    let digest = Sha256::digest(&bytes);
-    let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let sha256 = digest(&bytes);
     let report = json!({
         "target":target.name(), "toolchain":toolchain_identity(), "sdk":checked.sdk,
         "applications":[{
