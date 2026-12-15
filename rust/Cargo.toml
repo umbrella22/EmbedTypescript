@@ -1,5 +1,6 @@
 [workspace]
 members = ["builder", "device", "runtime"]
+exclude = ["ui-rslvgl"]
 resolver = "2"
 
 [workspace.package]

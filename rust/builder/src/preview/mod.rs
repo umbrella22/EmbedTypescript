@@ -31,52 +31,9 @@ pub fn preview(
     if output.symlink_metadata().is_ok() {
         return Err(format!("output already exists: {}", output.display()));
     }
-    let input = match config.input {
-        Some(path) => {
-            if fs::metadata(path).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
-                return Err("preview input exceeds 1 MiB".into());
-            }
-            fs::read_to_string(path).map_err(|e| e.to_string())?
-        }
-        None => "{}".to_owned(),
-    };
-    let checked = aot::check(entry, options, Delivery::Preview)?;
-    if !checked.lowered.rust_modules.is_empty() {
-        return Err("dev does not run rust: imports".into());
-    }
-    let version = Command::new("rustc")
-        .arg("-vV")
-        .output()
-        .map_err(|e| format!("rustc: {e}"))?;
-    let info = String::from_utf8_lossy(&version.stdout);
-    let triple = info
-        .lines()
-        .find_map(|line| line.strip_prefix("host: "))
-        .ok_or("cannot determine Rust host triple")?;
-    let binary = format!("embedts-app{}", std::env::consts::EXE_SUFFIX);
-    let project = native::Project {
-        name: "preview-v1",
-        target: triple,
-        artifact: &binary,
-        flags: &[],
-        manifest: include_str!("Cargo.toml.in"),
-        lock: include_str!("../static_app/module/Cargo.lock"),
-        files: &[
-            ("src/main.rs", include_str!("host.rs")),
-            ("src/surface.rs", include_str!("surface.rs")),
-        ],
-    };
-    let program = project.build(&checked.lowered, options, TargetInstall::CheckOnly)?;
-    let run = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = run.path().join(binary);
-    fs::write(&path, program).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    }
-    fs::write(run.path().join("input.json"), input).map_err(|e| e.to_string())?;
-    let mut child = Command::new(&path)
+    let app = prepare(entry, options, config.input)?;
+    let run = &app.dir;
+    let mut child = Command::new(&app.path)
         .current_dir(run.path())
         .args([
             config.width.to_string(),
@@ -114,3 +71,74 @@ pub fn preview(
     fs::rename(stage.path(), &output).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+struct Program {
+    dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+    #[cfg(feature = "scope")]
+    sources: Vec<std::path::PathBuf>,
+}
+
+fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Result<Program> {
+    let input = match fixture {
+        Some(path) => {
+            if fs::metadata(path).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
+                return Err("preview input exceeds 1 MiB".into());
+            }
+            fs::read_to_string(path).map_err(|e| e.to_string())?
+        }
+        None => "{}".to_owned(),
+    };
+    let checked = aot::check(entry, options, Delivery::Preview)?;
+    if !checked.lowered.rust_modules.is_empty() {
+        return Err("dev does not run rust: imports".into());
+    }
+    let version = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .map_err(|e| format!("rustc: {e}"))?;
+    let info = String::from_utf8_lossy(&version.stdout);
+    let triple = info
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .ok_or("cannot determine Rust host triple")?;
+    let binary = format!("embedts-app{}", std::env::consts::EXE_SUFFIX);
+    let project = native::Project {
+        name: "preview-v1",
+        target: triple,
+        artifact: &binary,
+        flags: &[],
+        manifest: include_str!("Cargo.toml.in"),
+        lock: include_str!("../static_app/module/Cargo.lock"),
+        files: &[
+            ("src/main.rs", include_str!("host.rs")),
+            ("src/pipe.rs", include_str!("pipe.rs")),
+            ("src/surface.rs", include_str!("surface.rs")),
+        ],
+    };
+    let program = project.build(&checked.lowered, options, TargetInstall::CheckOnly)?;
+    let run = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = run.path().join(binary);
+    fs::write(&path, program).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    fs::write(run.path().join("input.json"), input).map_err(|e| e.to_string())?;
+    Ok(Program {
+        dir: run,
+        path,
+        #[cfg(feature = "scope")]
+        sources: checked
+            .build_inputs
+            .into_iter()
+            .filter(|p| p.is_file())
+            .collect(),
+    })
+}
+
+#[cfg(feature = "scope")]
+mod pipe;
+#[cfg(feature = "scope")]
+pub mod scope;

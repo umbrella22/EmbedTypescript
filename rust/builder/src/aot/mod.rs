@@ -1298,16 +1298,24 @@ pub(crate) fn check(
     options: &BuildOptions,
     delivery: crate::profile::Delivery,
 ) -> Result<CheckedModule> {
-    crate::with_workspace(input, options, delivery, |workspace, input, temporary| {
-        Ok(CheckedModule {
-            lowered: crate::frontend::lower(workspace, input, temporary)?,
-            sdk: workspace.sdk.clone(),
-            build_inputs: workspace
+    crate::with_workspace(
+        input,
+        options,
+        delivery,
+        move |workspace, input, temporary| {
+            let mut build_inputs = workspace
                 .rust_modules
                 .values()
                 .map(|module| module.directory.clone())
                 .chain(workspace.package_inputs.iter().cloned())
-                .collect(),
-        })
-    })
+                .collect();
+            let sources =
+                matches!(delivery, crate::profile::Delivery::Preview).then_some(&mut build_inputs);
+            Ok(CheckedModule {
+                lowered: crate::frontend::lower(workspace, input, temporary, sources)?,
+                sdk: workspace.sdk.clone(),
+                build_inputs,
+            })
+        },
+    )
 }

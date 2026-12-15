@@ -47,6 +47,11 @@ jobs:
           cargo test --locked --offline
           cargo tree --locked --offline > dependencies.txt
           if grep -E 'serialport |rs_lvgl|embedts-ui-rslvgl' dependencies.txt; then exit 1; fi
+      - name: Inspect a live AOT app, then restore the regular CLI
+        working-directory: rust
+        run: |
+          cargo test -p embedts-builder --locked --offline --features scope --test scope
+          cargo build -p embedts-builder --locked --offline
       - name: Check real SDK and integration protocols
         env:
           EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts

@@ -5,6 +5,8 @@ mod extensions;
 mod frontend;
 mod native;
 mod preview;
+#[cfg(feature = "scope")]
+pub use preview::scope::serve as simulate;
 pub use preview::{preview, Preview};
 mod profile;
 mod s31;

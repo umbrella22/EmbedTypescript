@@ -9,6 +9,9 @@ const USAGE: &str = "\
 usage:
   embedts dev INPUT.ts[x] --out NEW_DIRECTORY [--size WIDTHxHEIGHT] [--steps N]
                      [--input FIXTURE.json] [--locked] [--offline] [source options]
+  embedts dev INPUT.ts[x] --scope [--port TCP_PORT] [--watch] [--inspector EXECUTABLE]
+                     [--size WIDTHxHEIGHT]
+                     [--input FIXTURE.json] [--locked] [--offline] [source options]
   embedts check INPUT.ts[x] [--target s31] [source options]
   embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
@@ -202,13 +205,46 @@ fn run() -> Result<()> {
         "dev" => {
             options.offline = switch(&mut args, "--offline");
             options.locked = switch(&mut args, "--locked");
-            let out = value(&mut args, "--out")?.ok_or("dev requires --out NEW_DIRECTORY")?;
             let input = value(&mut args, "--input")?.map(PathBuf::from);
             let size = value(&mut args, "--size")?.unwrap_or_else(|| "480x480".into());
             let (w, h) = size
                 .to_str()
                 .and_then(|s| s.split_once('x'))
                 .ok_or("expected --size WIDTHxHEIGHT")?;
+            let width = w.parse().map_err(|_| "invalid preview width")?;
+            let height = h.parse().map_err(|_| "invalid preview height")?;
+            if switch(&mut args, "--scope") {
+                #[cfg(not(feature = "scope"))]
+                return Err("this CLI was built without EmbedScope; build embedts-builder with --features scope".into());
+                #[cfg(feature = "scope")]
+                {
+                    let watch = switch(&mut args, "--watch");
+                    let inspector = value(&mut args, "--inspector")?.map(PathBuf::from);
+                    let port = value(&mut args, "--port")?.unwrap_or_else(|| "9337".into());
+                    let port = port
+                        .to_str()
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .ok_or("expected --port 0..65535")?;
+                    let [_, entry] = args.as_slice() else {
+                        return Err(USAGE.into());
+                    };
+                    // SAFETY: this command owns the process. No other command,
+                    // signal handler or LVGL host is active.
+                    return unsafe {
+                        embedts_builder::simulate(
+                            Path::new(entry),
+                            &options,
+                            [width, height],
+                            input.as_deref(),
+                            port,
+                            watch,
+                            inspector.as_deref(),
+                        )
+                    };
+                }
+            }
+            let out =
+                value(&mut args, "--out")?.ok_or("dev requires --out NEW_DIRECTORY or --scope")?;
             let steps = value(&mut args, "--steps")?.unwrap_or_else(|| "256".into());
             let [_, entry] = args.as_slice() else {
                 return Err(USAGE.into());
@@ -218,8 +254,8 @@ fn run() -> Result<()> {
                 Path::new(&out),
                 &options,
                 embedts_builder::Preview {
-                    width: w.parse().map_err(|_| "invalid preview width")?,
-                    height: h.parse().map_err(|_| "invalid preview height")?,
+                    width,
+                    height,
                     steps: steps
                         .to_str()
                         .and_then(|s| s.parse().ok())

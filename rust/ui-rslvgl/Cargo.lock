@@ -101,18 +101,18 @@ dependencies = [
 
 [[package]]
 name = "escope-lvgl"
-version = "0.2.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df8c2f416037a111364610b22fc507b1c6a5738ef2147f7a3cbe49ded1c0e27d"
+checksum = "145e53c6c356096d98f8fe10ff68e38e42a84050c10fdf427d34e62c14e3bbfa"
 dependencies = [
  "escope-protocol",
 ]
 
 [[package]]
 name = "escope-protocol"
-version = "0.2.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "921569b9da224cf35e38e0b580f6b864125300324de965c6899565337ffb601d"
+checksum = "68c02f958ff5569ed1bafda393ca18b2d12ff29cbb1e7fe2657e3d7c62155e92"
 dependencies = [
  "minicbor",
 ]

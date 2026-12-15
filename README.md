@@ -16,7 +16,7 @@ EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器
 
 [从一个可点击的计数器开始](docs/tsx.md)。用 TSX 写函数组件、布局和点击事件，用 Canvas 写游戏、曲线或局部重绘。颜色可以写 `#abc`、`#65d7fa` 或 `rgb(124, 232, 192)`。布局与颜色字面量在构建机处理，设备端不需要前端框架。
 
-[在电脑上回放 TSX](docs/preview.md)：`embedts dev` 使用桌面原生宿主执行生成的程序，可离线单步查看控件树和 Canvas 脏区，不用先刷板。
+[在电脑上调试 TSX](docs/preview.md)：`embedts dev --scope --watch` 用 EmbedScope 查看真实 LVGL 控件、点击和截图，保存源码后重启应用（可选 `scope` 功能）。`--out` 保留离线单步回放和 Canvas 脏区对照。两者都不要求刷板。
 
 ## 原生命令
 

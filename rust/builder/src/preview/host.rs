@@ -7,6 +7,7 @@ mod abi;
 mod app;
 mod device_wire;
 mod number;
+mod pipe;
 mod sdk;
 mod surface;
 mod view_wire;
@@ -74,7 +75,17 @@ impl Fixture {
         })
     }
 }
+fn call(tag: u8, bytes: &[u8]) -> Result<Vec<u8>> {
+    pipe::write(std::io::stdout().lock(), tag, bytes).map_err(|e| e.to_string())?;
+    match pipe::read(std::io::stdin().lock()).map_err(|e| e.to_string())? {
+        (pipe::OK, bytes) => Ok(bytes),
+        (_, error) => Err(String::from_utf8_lossy(&error).into_owned()),
+    }
+}
+
 struct Desktop {
+    live: bool,
+    mounted: Cell<bool>,
     size: [u16; 2],
     clock: Cell<u64>,
     surface: RefCell<Option<Surface>>,
@@ -174,6 +185,11 @@ impl Desktop {
 }
 impl sdk::Host for Desktop {
     fn print(&self, text: &str) {
+        if self.live {
+            let line: String = text.chars().take(512).collect();
+            let _ = call(pipe::LOG, line.as_bytes());
+            return;
+        }
         let mut lines = self.logs.borrow_mut();
         if lines.len() < 512 {
             lines.push(text.chars().take(512).collect());
@@ -245,12 +261,26 @@ impl sdk::Host for Desktop {
         sdk::device::Reply::decode(cmd, &bytes[..cmd.reply_bytes()])
     }
     async fn request_view(&self, b: &[u8]) -> Result<Vec<u8>> {
-        let result = self.view(b)?;
+        let result = if self.live {
+            if self.surface.borrow().is_some() {
+                return Err("screen already leased".into());
+            }
+            let reply = call(pipe::VIEW, b)?;
+            match b.first() {
+                Some(&view_wire::MOUNT) => self.mounted.set(true),
+                Some(&view_wire::UNMOUNT) => self.mounted.set(false),
+                _ => (),
+            }
+            reply
+        } else {
+            self.view(b)?
+        };
         suspend().await;
         Ok(result)
     }
     fn open(&self) -> Result<sdk::Info> {
-        if self.widgets.borrow().is_some() || self.surface.borrow().is_some() {
+        if self.mounted.get() || self.widgets.borrow().is_some() || self.surface.borrow().is_some()
+        {
             return Err("screen already leased".into());
         }
         let [w, h] = self.size;
@@ -311,19 +341,36 @@ impl sdk::Host for Desktop {
             } else {
                 s.damage
             };
-            if let Some([x, y, right, bottom]) = damage {
-                for row in s.pixels.chunks_exact(s.width).take(bottom).skip(y) {
-                    for &p in &row[x..right] {
-                        let n = runs.len();
-                        if n != 0 && runs[n - 1] == u32::from(p) {
-                            runs[n - 2] += 1;
-                        } else {
-                            runs.extend([1, u32::from(p)]);
+            if self.live {
+                if let Some([x, y, right, bottom]) = damage {
+                    let mut patch = Vec::with_capacity(8 + (right - x) * (bottom - y) * 2);
+                    for coordinate in [x, y, right, bottom] {
+                        patch.extend((coordinate as u16).to_le_bytes());
+                    }
+                    for row in s.pixels.chunks_exact(s.width).take(bottom).skip(y) {
+                        for &pixel in &row[x..right] {
+                            patch.extend(pixel.to_le_bytes());
+                        }
+                    }
+                    call(pipe::PATCH, &patch)?;
+                }
+            } else {
+                if let Some([x, y, right, bottom]) = damage {
+                    for row in s.pixels.chunks_exact(s.width).take(bottom).skip(y) {
+                        for &p in &row[x..right] {
+                            let n = runs.len();
+                            if n != 0 && runs[n - 1] == u32::from(p) {
+                                runs[n - 2] += 1;
+                            } else {
+                                runs.extend([1, u32::from(p)]);
+                            }
                         }
                     }
                 }
+                self.publish(
+                    json!({"kind":"canvas","damage":damage,"writes":s.writes,"runs":runs}),
+                );
             }
-            self.publish(json!({"kind":"canvas","damage":damage,"writes":s.writes,"runs":runs}));
             damage.is_some()
         };
         self.clock.set(self.clock.get() + 16);
@@ -340,8 +387,14 @@ fn main() -> Result<()> {
     let steps: u32 = args.next().unwrap().parse().unwrap();
     let mut fixture =
         Fixture::parse(&std::fs::read_to_string("input.json").map_err(|e| e.to_string())?)?;
+    let live = steps == 0; // private mode selected by the supervisor only
+    if live && !fixture.view.is_empty() {
+        return Err("use --out for scripted view events, or remove view for live input".into());
+    }
     let args = fixture.args.take();
     let host = Desktop {
+        live,
+        mounted: Cell::new(false),
         size,
         clock: Cell::new(0),
         surface: RefCell::new(None),
@@ -360,6 +413,22 @@ fn main() -> Result<()> {
     };
     let mut program = pin!(app::main(&ctx));
     let mut cx = Context::from_waker(Waker::noop());
+    if live {
+        call(
+            pipe::START,
+            &(std::mem::size_of_val(&*program) as u64).to_le_bytes(),
+        )?;
+        loop {
+            let before = host.clock.get();
+            if let Poll::Ready(result) = program.as_mut().poll(&mut cx) {
+                return result;
+            }
+            let delay = host.clock.get() - before;
+            if delay != 0 {
+                call(pipe::WAIT, &delay.to_le_bytes())?;
+            }
+        }
+    }
     let mut done = false;
     let mut polls = 0;
     let mut frames = String::new();

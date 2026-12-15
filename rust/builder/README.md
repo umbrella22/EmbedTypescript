@@ -2,7 +2,9 @@
 
 `embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/host-abi.md)。
 
-## 桌面回放
+## 桌面调试与回放
+
+构建 `cargo build -p embedts-builder --features scope --locked` 后可用 `embedts dev scripts/main.tsx --scope --watch [--port 0] [--inspector EXECUTABLE]`，让 EmbedScope 连接桌面原生应用。该功能使用主机 LVGL 与 libclang，默认关闭。见[启动与输入](../../docs/preview.md)。
 
 `embedts dev scripts/main.tsx --out NEW_DIR [--size 480x480] [--steps 256] [--input FILE.json]` 编译并运行可信应用，输出离线 `index.html` 和机器可读 `trace.json`。复用原生运行时和协议，不依赖产品目录。[输入、实验和限制](../../docs/preview.md)。
 

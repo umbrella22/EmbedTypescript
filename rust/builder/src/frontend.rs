@@ -68,6 +68,7 @@ pub(crate) fn lower(
     workspace: &Workspace,
     input: &Path,
     temporary: &Path,
+    sources: Option<&mut Vec<std::path::PathBuf>>,
 ) -> Result<crate::aot::Lowered> {
     with_program(
         workspace,
@@ -80,6 +81,17 @@ pub(crate) fn lower(
             subset::check_directives(file, &mut diagnostics);
             if !diagnostics.is_empty() {
                 return Err(diagnostics.join("\n"));
+            }
+            // Copy owned paths before the compiler arena is released. Never
+            // scan neighboring projects or watch tsrs's bundled virtual files.
+            if let Some(sources) = sources {
+                sources.extend(
+                    program
+                        .source_files()
+                        .iter()
+                        .map(|file| std::path::PathBuf::from(file.file_name()))
+                        .filter(|path| path.is_file()),
+                );
             }
             let mut checker = program.get_type_checker_for_file(ctx, file);
             crate::aot::lower(file, &mut checker, workspace, program)
