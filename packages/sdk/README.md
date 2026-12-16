@@ -2,6 +2,17 @@
 
 `@embedts/sdk` 提供通用的宿主声明和应用帮助代码。构建器读取包导出并使用 tsrs 检查这些源文件。项目通过 `embedts.workspace.json` 的 `sdk` 或 CLI 的 `--sdk` 选择 SDK。包的 `embedts.contract.abi` 标识目标固件 ABI。
 
+## 从 npm 安装
+
+```sh
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
+embedts check counter/scripts/main.tsx
+```
+
+- 已发布的 CLI 模板、示例和 dangoOS 工厂应用使用 `@embedts/sdk/…`。给 `--sdk` 传上面的 **`abi4` 子目录**；这也是原生工具包内 `sdk/` 的内容。安装别名不会改变编译器读取的包名。
+- 若新工程直接导入 `@embed-typescript/sdk/view` 等新名称，改在工程根的 `embedts.workspace.json` 里写 `{"sdk":"node_modules/@embed-typescript/sdk"}`。两个清单指向同一份源文件，单个工程只用一种导入名。SDK 不提供 Node.js 运行时。
+
 ## 标准能力
 
 | 入口 | 支持的原生接口 |

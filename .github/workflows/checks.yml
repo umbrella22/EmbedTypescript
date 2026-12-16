@@ -111,6 +111,8 @@ jobs:
           pnpm check:apps
       - run: rustup target add riscv32imafc-unknown-none-elf
       - run: pnpm build:apps
+      - name: Check the standalone npm SDK with the native CLI
+        run: python3 scripts/pack_sdk.py --compiler .toolchain/embedts --out artifacts/npm-sdk
       - name: Check standalone distribution installation
         run: |
           python3 scripts/package_toolchain.py --binary .toolchain/embedts --out artifacts/distribution

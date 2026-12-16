@@ -12,17 +12,30 @@ import tempfile
 import os
 
 
+def sdk_files(sdk):
+    """Use the same public contract and sources in the native kit and npm tarball."""
+    exports = json.loads((sdk / 'package.json').read_text())['exports']
+    paths = {Path('package.json'), Path('LICENSE'), Path('src/api/jsx.d.ts')}
+    for target in exports.values():
+        path = Path(target)
+        if path.parent != Path('src/api') or path.suffix != '.ts':
+            raise ValueError(f'invalid SDK export: {target}')
+        paths.add(path)
+    for relative in sorted(paths):
+        src = sdk / relative
+        if src.resolve(strict=True) != sdk.resolve() / relative or not src.is_file():
+            raise ValueError(f'invalid SDK file: {relative}')
+        yield relative
+
+
 def standalone(stage):
     """Explicit allowlist: no checked-out assets, build caches or local settings."""
     root = Path(__file__).resolve().parents[1]
     sdk = root / 'packages/sdk'
     files = {root / 'LICENSE': 'LICENSE', root / 'docs/first-app.md': 'README.md',
              root / 'crates/builder/src/preview/ascii.md': 'CANVAS-FONTS.md'}
-    for relative in ('package.json', 'LICENSE', 'src/api/jsx.d.ts', *json.loads((sdk / 'package.json').read_text())['exports'].values()):
-        src = sdk / relative
-        if not src.resolve().is_relative_to(sdk.resolve()) or src.is_symlink():
-            raise ValueError('invalid SDK file')
-        files[src] = Path('sdk') / src.relative_to(sdk)
+    for relative in sdk_files(sdk):
+        files[sdk / relative] = Path('sdk') / relative
     for relative in ('launcher.json', 'scripts/main.ts'):
         files[root / 'examples/headless' / relative] = Path('examples/headless') / relative
     for relative in ('host.c', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/src/main.rs'):

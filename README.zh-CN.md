@@ -8,7 +8,15 @@
 
 ## 不接开发板，先跑一个计数器
 
-无需检出源码时，可用 `cargo install embedts-builder --version 0.6.0-dev.1 --locked` 安装。实时模拟器加 `--features scope`；创建项目时指定解包后的 `--sdk /path/to/sdk`。见[独立安装](crates/builder/README.md)。
+无需检出源码时，可用 `cargo install embedts-builder --version 0.6.0-dev.1 --locked` 安装。实时模拟器加 `--features scope`。可以用独立工具包的 `sdk/` 目录，也可以只从 npm 获取 SDK：
+
+```sh
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
+embedts check counter/scripts/main.tsx
+```
+
+`abi4` 子目录保留模板的 `@embedts/sdk` 导入名。`init` 会把 SDK 复制到工程，后续编译无需 npm。见[独立安装](crates/builder/README.md)。
 
 在仓库根目录执行以下命令。需要 Rust 1.100 及以上版本、Cargo 和本机链接器。原生 CLI 不依赖 Node.js 或 Python，首次构建可能需要下载 Cargo 依赖。
 

@@ -1,0 +1,94 @@
+name: Publish npm SDK
+
+on:
+  push:
+    tags: ['sdk-v*']
+  workflow_dispatch: # Rehearse packing and installation only.
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24.23.0'
+      - name: Check version and install the matching CLI from crates.io
+        run: |
+          version=$(jq -er .version packages/sdk/package.json)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF" = "refs/tags/sdk-v$version"
+            git merge-base --is-ancestor HEAD origin/main
+          fi
+          cargo install embedts-builder --version "=$version" --locked --debug --root "$RUNNER_TEMP/cli"
+      - name: Pack and exercise the npm tarball outside the repository
+        id: package
+        run: |
+          python3 scripts/pack_sdk.py --compiler "$RUNNER_TEMP/cli/bin/embedts" --out dist
+          echo "digest=$(sha512sum dist/*.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: npm-sdk
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: github.repository == 'umbrella22/EmbedTypescript' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/sdk-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npmjs
+    concurrency: npm-sdk-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24.23.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: npm-sdk
+      - name: Publish only the tested bytes via npm Trusted Publishing
+        shell: bash
+        env:
+          DIGEST: ${{ needs.verify.outputs.digest }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+        run: |
+          version=${GITHUB_REF_NAME#sdk-v}
+          archive="embed-typescript-sdk-$version.tgz"
+          echo "$DIGEST  $archive" | sha512sum --check
+          tar -xOf "$archive" package/package.json | jq -e --arg v "$version" \
+            '.name == "@embed-typescript/sdk" and .version == $v and .embedts.contract.abi == 4'
+          channel=latest
+          if [[ "$version" == *-* ]]; then channel=next; fi
+          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          metadata="https://registry.npmjs.org/@embed-typescript%2fsdk/$version"
+          code=$(curl -sS --retry 3 -o version.json -w '%{http_code}' "$metadata")
+          case "$code" in
+            200)
+              jq -e --arg hash "$integrity" '.dist.integrity == $hash' version.json
+              echo "Already published with identical integrity."
+              exit 0 ;;
+            404) ;;
+            *) echo "Unexpected registry status: $code" >&2; exit 1 ;;
+          esac
+          npm publish "./$archive" --ignore-scripts --access public --tag "$channel" --provenance
+          for _ in {1..12}; do
+            if curl -fsS "$metadata" -o version.json &&
+               jq -e --arg hash "$integrity" '.dist.integrity == $hash and .dist.attestations.provenance != null' version.json; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Could not verify npm integrity and provenance" >&2
+          exit 1

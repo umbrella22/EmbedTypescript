@@ -8,7 +8,15 @@ Use TSX for native controls, Canvas for custom graphics, or the same SDK without
 
 ## Run a counter without a board
 
-Without a checkout, install with `cargo install embedts-builder --version 0.6.0-dev.1 --locked`. Add `--features scope` for live simulation and pass `--sdk /path/to/sdk` to `embedts init` with the unpacked SDK. See [standalone installation](crates/builder/README.md).
+Without a checkout, install with `cargo install embedts-builder --version 0.6.0-dev.1 --locked`. Add `--features scope` for live simulation. Use the standalone kit's `sdk/` or fetch just the SDK with npm:
+
+```sh
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
+embedts check counter/scripts/main.tsx
+```
+
+The `abi4` directory preserves the templates’ `@embedts/sdk` imports. After `init`, the project has its own SDK copy. See [standalone installation](crates/builder/README.md).
 
 From the repository root, use Rust 1.100+ with Cargo and a host linker. The native CLI does not require Node.js or Python. The first build may download Cargo dependencies.
 
