@@ -1,0 +1,48 @@
+[package]
+name = "embedts-builder"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "TypeScript compiler and application packager for embedded hosts"
+repository.workspace = true
+exclude = ["tests/scope.rs"]
+rust-version = "1.100"
+
+[features]
+default = ["mosaico-usb"]
+scope = [
+    "dep:signal-hook", "dep:embedts-ui-rslvgl", "dep:escope-agent",
+    "dep:escope-protocol", "dep:escope-lvgl", "dep:rs_lvgl_sys",
+]
+mosaico-usb = ["dep:serialport", "dep:crc32fast"]
+
+[[bin]]
+name = "embedts"
+path = "src/main.rs"
+
+[dependencies]
+embedts-ui-rslvgl = { path = "../ui-rslvgl", version = "0.1.0", optional = true, features = ["escope"] }
+escope-agent = { version = "0.6", optional = true }
+escope-protocol = { version = "0.6", optional = true }
+escope-lvgl = { version = "0.6", optional = true }
+rs_lvgl_sys = { version = "0.8.1", optional = true, default-features = false, features = ["use-vendored-config"] }
+embedts-device = { path = "../device", version = "0.1.0", features = ["view"] }
+embedts-runtime = { path = "../runtime", version = "=0.6.0-dev.1", default-features = false, features = ["codegen"] }
+crc32fast = { version = "1", optional = true }
+serialport = { version = "4.10.1", optional = true, default-features = false }
+serde_json = "1"
+object = { version = "0.40", default-features = false, features = ["read"] }
+tempfile = "3"
+regex = "1"
+sha2 = "0.11"
+tsrs_ast = "=7.1.0-rc.1"
+tsrs_checker = "=7.1.0-rc.1"
+tsrs_compiler = "=7.1.0-rc.1"
+tsrs_core = "=7.1.0-rc.1"
+tsrs_scanner = "=7.1.0-rc.1"
+tsrs_tsoptions = "=7.1.0-rc.1"
+tsrs_vfs = "=7.1.0-rc.1"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.4", optional = true, default-features = false }

@@ -1,8 +1,8 @@
-import { open, rgb, type Screen } from "@dango/sdk/display";
-import { at, boolArg } from "@dango/sdk/game";
-import { f32, f32Buffer, numberArray, u32, type F32, type F32Buffer, type U32 } from "@dango/sdk/numeric";
-import { nowMs, print, sleep } from "@dango/sdk/system";
-import { exists, readText } from "@dango/sdk/storage";
+import { open, rgb, type Screen } from "@embedts/sdk/display";
+import { at, boolArg } from "@embedts/sdk/game";
+import { f32, f32Buffer, numberArray, u32, type F32, type F32Buffer, type U32 } from "@embedts/sdk/numeric";
+import { nowMs, print, sleep } from "@embedts/sdk/system";
+import { exists, readText } from "@embedts/sdk/storage";
 import {
   decode_samples as decodeSamples, fir_decimate as rustFir,
   sigma_envelopes as sigmaEnvelopes, welch as rustWelch,

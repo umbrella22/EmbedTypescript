@@ -1,4 +1,4 @@
-import type { F32, F32Buffer, U32 } from "@dango/sdk/numeric";
+import type { F32, F32Buffer, U32 } from "@embedts/sdk/numeric";
 
 export function decode_samples(encoded: string, frames: U32): number[];
 

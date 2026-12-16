@@ -14,7 +14,7 @@ use std::{
     pin::pin,
     task::{Context, Poll, Waker},
 };
-#[path = "../../../../rust/builder/src/preview/surface.rs"]
+#[path = "../../../../crates/builder/src/preview/surface.rs"]
 mod surface;
 use surface::Surface;
 mod pulse {

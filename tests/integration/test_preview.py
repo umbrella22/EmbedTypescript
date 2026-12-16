@@ -16,9 +16,9 @@ class DesktopPreview(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='embedts-preview-')
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'rust/target/debug/embedts'))
+        compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'target/debug/embedts'))
         self.cli = shutil.copy2(compiler, self.root / 'embedts')
-        shutil.copytree(ROOT / 'typescript/packages/sdk', self.root / 'sdk',
+        shutil.copytree(ROOT / 'packages/sdk', self.root / 'sdk',
                         ignore=shutil.ignore_patterns('node_modules'))
 
     def dev(self, entry, output, fixture=None, steps=256, failure=None):

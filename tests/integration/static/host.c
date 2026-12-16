@@ -1,4 +1,4 @@
-/* C11 conformance host for typescript/examples/headless. Only the generated
+/* C11 conformance host for examples/headless. Only the generated
  * header and archive are needed. Drive time deterministically, without an OS timer. */
 #include "embedts_app.h"
 #include <assert.h>

@@ -1,6 +1,6 @@
 # 第一个 EmbedTS 工程
 
-这是一套原生编译工具，不需要把 Node、Python 或 JS 虚拟机放到目标机上。以下示例在独立工具包根目录执行。核对 `SHA256SUMS` 后将清单中 `binary` 指向的文件重命名为 `embedts`（Windows 为 `embedts.exe`），保留同级 `sdk/`。若从源码构建，使用 `rust/target/debug/embedts`，并在 `init` 时加 `--sdk typescript/packages/sdk`。输出目录要用新名字。
+这是一套原生编译工具，不需要把 Node、Python 或 JS 虚拟机放到目标机上。以下示例在独立工具包根目录执行。核对 `SHA256SUMS` 后将清单中 `binary` 指向的文件重命名为 `embedts`（Windows 为 `embedts.exe`），保留同级 `sdk/`。若从源码构建，在仓库根目录将 `./embedts` 换成 `target/debug/embedts`；`init` 会自动找到 `packages/sdk`。输出目录要用新名字。
 
 ## 无板上手
 
@@ -14,7 +14,7 @@
 
 如果 CLI 启用了 `scope`，也可以使用 `./embedts dev counter/scripts/main.tsx --scope --watch --port 0`。将终端地址交给 EmbedScope Inspector，或加 `--inspector /path/to/escope-desktop`。发送点击要手动启用。只执行可信源码；本地原生执行不提供沙箱。
 
-`init` 不下载包。SDK 查找次序：显式 `--sdk`，二进制同级 `sdk`，再向当前目录的祖先查找 `node_modules/@embedts/sdk` 或 `typescript/packages/sdk`。它会复制当前 SDK 源码、清单和许可到 `.embedts-src/sdk`，并生成编辑器路径、工作区、可见 launcher 和源码。将 `.embedts-src` 和源码一起提交；它不属于设备资源。存在的路径不会覆盖。目录含空格或中文时用 `--id my-app` 指定 1–63 位字母、数字、`_`、`-` 的应用 ID。使用不会覆盖板上其他应用的新 ID。
+`init` 不下载包。SDK 查找次序：显式 `--sdk`，二进制同级 `sdk`，再向当前目录的祖先查找 `node_modules/@embedts/sdk` 或 `packages/sdk`。它会复制当前 SDK 源码、清单和许可到 `.embedts-src/sdk`，并生成编辑器路径、工作区、可见 launcher 和源码。将 `.embedts-src` 和源码一起提交；它不属于设备资源。存在的路径不会覆盖。目录含空格或中文时用 `--id my-app` 指定 1–63 位字母、数字、`_`、`-` 的应用 ID。使用不会覆盖板上其他应用的新 ID。
 
 ## 安装之前先看包
 

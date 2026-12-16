@@ -5,16 +5,13 @@ fn main() {
     for path in [
         "meter",
         "embedts.workspace.json",
-        "../../../typescript/packages/sdk",
-        "../../../typescript/embedts.workspace.json",
+        "../../../packages/sdk",
+        "../../../embedts.workspace.json",
     ] {
         println!("cargo:rerun-if-changed={path}");
     }
     for (name, source) in [
-        (
-            "headless",
-            "../../../typescript/examples/headless/scripts/main.ts",
-        ),
+        ("headless", "../../../examples/headless/scripts/main.ts"),
         ("extension", "extension.ts"),
     ] {
         println!("cargo:rerun-if-changed={source}");

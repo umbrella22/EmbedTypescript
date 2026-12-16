@@ -9,7 +9,7 @@ const tick = signal(0);
 const x = computed(() => 48 + (tick.get() % 96) * 4);
 ```
 
-`@embedts/sdk/view` 给编辑器和类型检查器提供声明。真正决定这些调用做什么的是 [AOT 编译器](../rust/builder/src/aot/reactive.rs) 和 [原生 Runtime](../rust/runtime/src/reactive.rs)。在导出的 `src/app.rs` 中可以找到下面两行（省略冗余括号并换行，临时变量编号可能变化）：
+`@embedts/sdk/view` 给编辑器和类型检查器提供声明。真正决定这些调用做什么的是 [AOT 编译器](../crates/builder/src/aot/reactive.rs) 和 [原生 Runtime](../crates/runtime/src/reactive.rs)。在导出的 `src/app.rs` 中可以找到下面两行（省略冗余括号并换行，临时变量编号可能变化）：
 
 ```rust
 let v8_tick = sdk::reactive::Signal::new(0.0_f64, sdk::reactive::same_number);
@@ -32,11 +32,11 @@ let v9_x = sdk::reactive::memo(
 
 这里缓存的是**上次的输入版本和结果**，不是所有算过的值。第 97 帧回到 48 仍要重新计算。数字比较区分 `+0` 和 `-0`，视两个 `NaN` 为相同。求值报错不更新缓存。嵌套 `computed` 可以追溯到底层信号，条件表达式保守追踪两个分支。普通可变变量、未知调用等无法证明安全时，编译器保留每次计算，不会因为猜错依赖而留下过期值。
 
-**谁让界面更新？** Pulse 自己的 `for` 循环。对于 [原生控件页面](../tests/integration/ui-host/signals.tsx)，则由 [`runPage`](../rust/runtime/src/view.rs) 批量处理输入、等待唤醒，再按依赖和原生控件变化生成更新。两条路径共享 `signal`，但不是同一个渲染循环。`set` 不是 `render`。
+**谁让界面更新？** Pulse 自己的 `for` 循环。对于 [原生控件页面](../tests/integration/ui-host/signals.tsx)，则由 [`runPage`](../crates/runtime/src/view.rs) 批量处理输入、等待唤醒，再按依赖和原生控件变化生成更新。两条路径共享 `signal`，但不是同一个渲染循环。`set` 不是 `render`。
 
 ## 2. TSX 最后变成什么
 
-[编译器的 `jsx_scene`](../rust/builder/src/aot/jsx.rs) 解析 `await screen.present(<scene ...>)`。颜色 `#07121d` 变成带不透明度的 `0xff07121d`，即生成代码里的 `4278653469_f64`。两个 `x.get()` 都变成调用 `v9_x()?`。这份场景符合优化条件，因此它生成一组按原顺序排列的 `Tile`，交给 `screen.scene(...)`。板上没有 JSX 解析器、浏览器、React 或 Vue。
+[编译器的 `jsx_scene`](../crates/builder/src/aot/jsx.rs) 解析 `await screen.present(<scene ...>)`。颜色 `#07121d` 变成带不透明度的 `0xff07121d`，即生成代码里的 `4278653469_f64`。两个 `x.get()` 都变成调用 `v9_x()?`。这份场景符合优化条件，因此它生成一组按原顺序排列的 `Tile`，交给 `screen.scene(...)`。板上没有 JSX 解析器、浏览器、React 或 Vue。
 
 同样写 TSX，三个入口承担不同工作：
 
@@ -50,7 +50,7 @@ let v9_x = sdk::reactive::memo(
 
 ## 3. 亲手算一次第 2 帧
 
-游标由 12×56 的主体和右侧 6×18 的小块组成。第 1 帧覆盖横向 `[48,66)`，第 2 帧覆盖 `[52,70)`。只画新位置，左边就会留残影。[`Snapshot::damage`](../rust/runtime/src/scene.rs) 比较前后两份指令，对变化项取新旧范围、裁剪并合成包围盒。这次是 `[48,70) × [212,268)`。
+游标由 12×56 的主体和右侧 6×18 的小块组成。第 1 帧覆盖横向 `[48,66)`，第 2 帧覆盖 `[52,70)`。只画新位置，左边就会留残影。[`Snapshot::damage`](../crates/runtime/src/scene.rs) 比较前后两份指令，对变化项取新旧范围、裁剪并合成包围盒。这次是 `[48,70) × [212,268)`。
 
 - **几何面积**：22 × 56 = 1,232 像素。先清这一块，再按原顺序重画所有和它相交的层。第 46 帧橙条自己没动，但仍要画在游标上面。
 - **软件写入**：第 2 帧清除 1,232、背景 1,232、横线 44、主体 672、小块 108，共 3,288 次写入。同一位置可被多次覆盖。
@@ -60,7 +60,7 @@ let v9_x = sdk::reactive::memo(
 
 ## 4. `await` 的两边是谁
 
-S31 动态应用把编译好的原生程序封装成 `.etapp`。[ABI 4](host-abi.md) 是程序和固件之间的调用约定。`START` 建立并首次轮询 [应用实例](../rust/runtime/src/instance.rs)。当 [桥接层](../rust/runtime/src/bridge.rs) 请求 `WAIT_PRESENT`，应用可返回 `PENDING` 把执行权让给宿主。宿主处理完请求再 `POLL`。跨边界传的是请求和结果，不是 Rust Future 本身。`STOP` 在代码和分配器仍有效时释放应用状态。强停不能依赖应用自己的正常退出钩子。
+S31 动态应用把编译好的原生程序封装成 `.etapp`。[ABI 4](host-abi.md) 是程序和固件之间的调用约定。`START` 建立并首次轮询 [应用实例](../crates/runtime/src/instance.rs)。当 [桥接层](../crates/runtime/src/bridge.rs) 请求 `WAIT_PRESENT`，应用可返回 `PENDING` 把执行权让给宿主。宿主处理完请求再 `POLL`。跨边界传的是请求和结果，不是 Rust Future 本身。`STOP` 在代码和分配器仍有效时释放应用状态。强停不能依赖应用自己的正常退出钩子。
 
 以下是 **dangoOS 的实现**，不是对所有 EmbedTS 宿主的要求：
 
@@ -101,13 +101,13 @@ UI：                   取帧 → 拷入影子 → 归还应用借用 → 交�
 从仓库根目录运行。编译器和依赖已安装时可追加 `--offline`。先用 `dev` 单步看第 2、46、97 帧，再对照 `src/app.rs`；最后跑逐像素测试。创建单独的临时应用是为了不把仓库的动态 `s31` profile 带进静态导出，不需要改原工程。
 
 ```sh
-(cd rust && cargo build --locked -p embedts-builder)
-cli="$PWD/rust/target/debug/embedts"
+cargo build --locked -p embedts-builder
+cli="$PWD/target/debug/embedts"
 lab=$(mktemp -d)
 cp -R tests/integration/ui-host/pulse "$lab/pulse"
 entry="$lab/pulse/scripts/main.tsx"
-"$cli" dev "$entry" --sdk "$PWD/typescript/packages/sdk" --out "$lab/replay" --locked
-"$cli" build "$entry" --sdk "$PWD/typescript/packages/sdk" --mode static \
+"$cli" dev "$entry" --sdk "$PWD/packages/sdk" --out "$lab/replay" --locked
+"$cli" build "$entry" --sdk "$PWD/packages/sdk" --mode static \
   --target "$(rustc --print host-tuple)" --emit rust --locked \
   --launcher "$lab/pulse/launcher.json" --out "$lab/rust"
 echo "$lab/replay/index.html" "$lab/rust/src/app.rs"

@@ -1,72 +1,89 @@
 # EmbedTS
 
-EmbedTS 将面向嵌入式系统的 TypeScript 编译为原生应用。构建器使用 tsrs 检查源码，将受支持的 TypeScript 转成 Rust，既能生成 ESP32-S31 的动态 **EmbedTS Application（`.etapp`）**，也可将同一份源码[静态链接到 C 或 Rust 工程](docs/freedom.md)。静态应用不需要 dangoOS、显示屏或 USB。见 [Genesis 路线](docs/genesis.md) 和 [Exodus 迁移与最小工程](docs/exodus.md)。
+**English** · [简体中文](README.zh-CN.md) &nbsp; / &nbsp; [Examples](examples/) · [SDK](packages/sdk/) · [CLI](crates/builder/) · [Architecture](docs/architecture.md)
 
-| 目录 | 职责 |
+Write an embedded application in TypeScript or TSX. EmbedTS checks a supported subset of TypeScript, generates Rust, and compiles it ahead of time. The device runs native code without a JavaScript VM, browser, or frontend framework.
+
+Use TSX for native controls, Canvas for custom graphics, or the same SDK without a display. Run a desktop replay, package an ESP32-S31 app for dangoOS, or link the application into a C or Rust host.
+
+## Run a counter without a board
+
+Without a checkout, install with `cargo install embedts-builder --version 0.6.0-dev.1 --locked`. Add `--features scope` for live simulation and pass `--sdk /path/to/sdk` to `embedts init` with the unpacked SDK. See [standalone installation](crates/builder/README.md).
+
+From the repository root, use Rust 1.100+ with Cargo and a host linker. The native CLI does not require Node.js or Python. The first build may download Cargo dependencies.
+
+```sh
+cargo build --locked -p embedts-builder
+cli=./target/debug/embedts
+"$cli" init artifacts/counter
+"$cli" check artifacts/counter/scripts/main.tsx
+"$cli" dev artifacts/counter/scripts/main.tsx \
+  --input artifacts/counter/.embedts-src/input.json --steps 24 --out artifacts/replay
+```
+
+Open `artifacts/replay/index.html` and step through **Add → Add → Reset**. The label reads `Count 0 / Double 0`, then `1 / 2`, `2 / 4`, and `0 / 0`. Use fresh directories for `init` and `--out`. Preview runs native code on your computer; only run trusted projects.
+
+The generated [counter](crates/builder/templates/counter.tsx) binds two native buttons to a signal. The label reads the signal and its cached double:
+
+```tsx
+import { signal, computed, runPage } from "@embedts/sdk/view";
+import { sleep } from "@embedts/sdk/system";
+
+export async function main(): Promise<void> {
+  const count = signal(0);
+  const twice = computed(() => count.get() * 2);
+  await runPage(
+    () => <view theme={{ accent: "#147d73", radius: 14, font: "title" }}>
+      <label key="title" text="EmbedTS" x={48} y={92} width={320} height={48} />
+      <label key="value" text={`Count ${count.get()} / Double ${twice.get()}`}
+        x={48} y={162} width={380} height={56} />
+      <button key="add" text="Add" onClick="add" x={48} y={252} width={180} height={72} />
+      <button key="reset" text="Reset" onClick="reset" x={252} y={252} width={180} height={72} />
+    </view>,
+    action => {
+      if (action === "add") count.set(count.get() + 1);
+      if (action === "reset") count.set(0);
+    },
+    async () => { await sleep(16); return true; },
+  );
+}
+```
+
+Change `* 2` to `* 3` in `artifacts/counter/scripts/main.tsx`, rename `Double` to `Triple`, and repeat `dev` with `--out artifacts/triple`. Compare the two replays with the same input. [How the compiler tracks dependencies →](docs/inside-counter.md)
+
+## Choose a delivery path
+
+| Destination | Command | Output |
+| --- | --- | --- |
+| [Desktop](docs/preview.md) | `dev --out` | A replay and `trace.json`; the optional `scope` feature adds live LVGL inspection with EmbedScope |
+| [ESP32-S31](docs/host-abi.md) | `app` | An installable directory with `launcher.json`, an `.etapp` image, and assets |
+| [C firmware](docs/freedom.md) | `build --mode static --emit staticlib` | A static library and header for headless hosts using C ABI v1 |
+| [Rust firmware](docs/freedom.md) | `build --mode static --emit rust` | A `no_std` Cargo source package for a host that implements `sdk::Host` |
+
+**ESP32-S31.** Install the `riscv32imafc-unknown-none-elf` Rust target. These commands build and inspect the counter locally; they do not write to a device.
+
+```sh
+./target/debug/embedts doctor --target s31
+./target/debug/embedts app artifacts/counter --out artifacts/s31
+./target/debug/embedts inspect artifacts/s31/counter
+```
+
+**C or Rust.** Start with the [headless example](examples/headless/scripts/main.ts). The [host walkthrough](docs/freedom.md) builds the same source for C, Rust, and an ESP32-C3 board. Static hosts supply the platform services; they do not need dangoOS or its app loader.
+
+## Explore the repository
+
+| Task | Start here |
 | --- | --- |
-| [rust/builder](rust/builder/README.md) | 原生 `embedts` 命令，类型检查、Rust AOT、目标检测、USB 安装 |
-| [rust/runtime](rust/runtime/README.md) | `no_std + alloc` 的 SDK 实现、异步实例、借用回复和 ABI 适配 |
-| [rust/device](rust/device/README.md) | 无芯片依赖的 `no_std` 宿主接口、逻辑设备与二进制协议 |
-| [typescript](typescript/README.md) | 可选 pnpm 工作区，包含 SDK、应用源码和命令入口 |
-| [typescript/examples](typescript/examples/README.md) | Hello、Headless、System Demo、Motion Lab 和四个游戏 |
-| [docs](docs/architecture.md) | 构建、应用格式与原生宿主接口 |
-| [tests](tests/README.md) | 脱离源码 checkout 的构建验证与设备显示基准 |
+| Write an app | [First project](docs/first-app.md) · [TSX and Canvas](docs/tsx.md) · [Motion Lab](examples/motion-lab/) · [All examples](examples/) |
+| Trace an update | [Counter internals](docs/inside-counter.md) · [From signal to pixels](docs/inside-a-frame.md) · [Measured S31 resource budgets](docs/budgets.md) |
+| Work on the engine | [Compiler and CLI](crates/builder/) · [AOT lowering](crates/builder/src/aot/) · [Runtime](crates/runtime/) |
+| Integrate a host | [Device contracts](crates/device/) · [LVGL adapter](crates/ui-rslvgl/) · [Typed extensions](docs/exodus.md) |
+| Maintain the toolchain | [SDK](packages/sdk/) · [Optional Node.js wrapper](packages/builder/) · [Build scripts](scripts/) · [Tests](tests/) · [Genesis roadmap](docs/genesis.md) |
 
-## TSX 与 Canvas
+Cargo and pnpm both run from the repository root. For SDK and example development, see the [package workflow](packages/README.md). Run `./scripts/check.sh` after installing the S31 target, pnpm dependencies, and the [host test prerequisites](tests/README.md).
 
-[从一个可点击的计数器开始](docs/tsx.md)。用 TSX 写函数组件、布局和点击事件，用 Canvas 写游戏、曲线或局部重绘。颜色可以写 `#abc`、`#65d7fa` 或 `rgb(124, 232, 192)`。布局与颜色字面量在构建机处理，设备端不需要前端框架。
+## Compatibility and license
 
-[第一个工程](docs/first-app.md)：`embedts init counter` → `check` → `dev`，或用 `--template headless` / `extension`。`inspect` 可离线检查应用与静态导出，`monitor` 只监听串口。另见 [五档 S31 实测预算](docs/budgets.md)。
+`0.6.0-dev.1` is a development build. Pair the matching SDK with dangoOS 0.9.0 for S31 **ABI 4**. Rebuild ABI 3 and older images from source. Keep the app ID to reuse `/data/appdata/<id>`. `push` checks the firmware ABI and requested services before transfer. For a firmware upgrade, use the matching full package and follow its font and asset instructions; a full flash overwrites NOR.
 
-[在电脑上调试 TSX](docs/preview.md)：`embedts dev --scope --watch` 用 EmbedScope 查看真实 LVGL 控件、点击和截图，保存源码后重启应用（可选 `scope` 功能）。`--out` 保留离线单步回放和 Canvas 脏区对照。两者都不要求刷板。
-
-[一帧的旅程](docs/inside-a-frame.md)：用同一个动画读懂 `signal`、`computed`、生成的 Rust、局部重绘和 S31 显示调度，亲手算一次为什么 2,688 B 的更新可能等 52 ms。
-
-## 原生命令
-
-使用预编译的 `embedts`，或从仓库根目录构建。S31 应用编译需要 Rust 和相应目标库。应用构建不需要 Python 或 Node.js；首次编译 Cargo 依赖时可能需要宿主链接器。安装已构建的应用只需 `embedts` 与 USB 端口。
-
-```sh
-(cd rust && cargo build -p embedts-builder --locked)
-rust/target/debug/embedts doctor --target s31
-rust/target/debug/embedts check typescript/examples/hello/scripts/main.ts
-rust/target/debug/embedts build typescript/examples/hello/scripts/main.ts --out artifacts/hello.etapp
-rust/target/debug/embedts app typescript/examples/games/snake --out artifacts/snake
-rust/target/debug/embedts push artifacts/snake/snake --port PORT --run
-```
-
-`doctor` 和构建命令会在交互终端提示安装缺失的 Rust 目标。在 CI 中可显式传入 `--install-target`。应用源码目录使用 `embedts.workspace.json` 选择 SDK，例如 `{"sdk":"node_modules/@embedts/sdk"}`。命令行 `--sdk SDK_DIR` 优先于项目配置。
-
-## C / Rust 静态集成
-
-```sh
-rust/target/debug/embedts build typescript/examples/headless/scripts/main.ts \
-  --mode static --target "$(rustc --print host-tuple)" --emit staticlib \
-  --launcher typescript/examples/headless/launcher.json --out artifacts/headless
-cc -std=c11 -Iartifacts/headless tests/integration/static/host.c \
-  artifacts/headless/libembedts_app.a -o artifacts/host
-artifacts/host
-```
-
-`--emit rust` 生成可移植的 `no_std` Cargo 源码包。静态 C ABI v1 首先支持无屏应用，能力和内存边界、独立 Rust 工程及 RV32 裸机示例见 [Freedom](docs/freedom.md)。
-
-## EmbedTS 0.6.0-dev.1：S31 ABI 4
-
-与 dangoOS 0.9.0 固件和 `@embedts/sdk` 0.6.0-dev.1 配套使用。跨代升级使用匹配的 full ZIP，按包内说明同时安装字体和 v4 团子。**ABI 3 及更早的 `.etapp` 需从源代码重编。** 当前为本地开发版本，不是公开发行；0.5 候选与本版均为 ABI 4，加载仍取决于服务协商。 保留应用 ID 可继续访问 `/data/appdata/<id>`。刷写 full 会覆盖 NOR，安装资源无需格式化已挂载的 NAND。
-
-触摸、运动、逻辑按键、短音、反馈和电池共用二进制设备入口。宿主按需实现 [`Device`](rust/device/README.md)，应用不再传入 GPIO 编号。使用 `@embedts/sdk/device` 的 `readTouch(0)` 读取快照，或 `readMotion(timeoutMs)` 等待采样。`push` 在开始传输前校验固件 ABI 和服务版本。见[宿主接口](docs/host-abi.md)和 [Motion Lab 三轴分析仪](docs/motion-lab.md)。
-
-## 使用 pnpm 工作区
-
-```sh
-pnpm -C typescript install --frozen-lockfile --ignore-scripts
-pnpm -C typescript toolchain:build
-pnpm -C typescript check
-pnpm -C typescript build:apps
-```
-
-`toolchain:build` 将本地编译器安装到 `typescript/.embedts/`。预编译分发的安装方式见[命令入口](typescript/packages/builder/README.md)。`embedts-toolchain.json` 锁定编译器版本、目标和原生 ABI。
-
-## 验证
-
-准备 Rust 目标和 pnpm 依赖后运行 `./scripts/check.sh`。CI 分别验证独立 Rust 源码、无 Rust 源码目录的 pnpm 消费端、发布包安装和使用仅含 Rust 工具的 PATH 构建应用。[工具链工作流](.github/workflows/toolchain.yml) 支持 Linux x64、macOS arm64 和 macOS x64 的构建器分发。
+[MIT](LICENSE). Examples retain their own licenses and source records. See [NOTICE](NOTICE.md).

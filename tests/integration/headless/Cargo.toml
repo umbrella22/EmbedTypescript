@@ -7,9 +7,9 @@ edition = "2024"
 publish = false
 
 [build-dependencies]
-embedts-builder = { path = "../../../rust/builder", default-features = false }
+embedts-builder = { path = "../../../crates/builder", default-features = false }
 
 [dependencies]
-embedts-device = { path = "../../../rust/device" }
-embedts-runtime = { path = "../../../rust/runtime" }
+embedts-device = { path = "../../../crates/device" }
+embedts-runtime = { path = "../../../crates/runtime" }
 serde_json = "1"

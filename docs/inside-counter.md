@@ -1,6 +1,6 @@
 # 为什么第二次 Reset 没有重画？
 
-打开[计数器源码](../rust/builder/templates/counter.tsx)。假设我们依次点 **Add、Add、Reset、Reset**。四次点击都到了应用，那么数字标签会更新几次？
+打开[计数器源码](../crates/builder/templates/counter.tsx)。假设我们依次点 **Add、Add、Reset、Reset**。四次点击都到了应用，那么数字标签会更新几次？
 
 ## 先观察，再读源码
 
@@ -33,10 +33,10 @@ printf '%s\n' '{"view":[[0,2,0],[1,2,0],[2,3,0],[3,3,0]]}' > repeat.json
 rustfmt --edition 2024 --emit stdout native/src/app.rs
 ```
 
-1. **状态在哪？** `signal(0)` 变成 `Signal::new(0.0_f64, …)`，是这个 `main` 持有的值和版本号。Add 的动作把 0 写成 1。看 [Signal::set](../rust/runtime/src/reactive.rs)：只有值真的变了才增加版本。这里没有遍历订阅者，更没有在 `set()` 里画屏幕。
-2. **谁知道两倍数依赖 count？** [编译器](../rust/builder/src/aot/reactive.rs)分析 `computed(() => count.get() * 2)`，生成一个读取 `[v0_count.version()]` 的闭包和一个执行乘法的闭包。[memo](../rust/runtime/src/reactive.rs) 在被读取时比较版本；版本相同复用结果，计算失败不发布缓存。若依赖无法静态确定，编译器保留每次求值，避免过期数据。
-3. **什么时候画？** [run_page](../rust/runtime/src/view.rs) 首次用 `u32::MAX` 请求全部控件。之后先处理动作，再等待应用的异步唤醒，最后求值并提交。两次写入之间如果没有唤醒，用户不一定看见中间值。
-4. **为什么只改一行？** 搜索生成代码里的 `seen_1`。本例的四个槽位是标题、数字、Add、Reset。数字所在槽位 1 记住上次看到的版本，版本变了就置位 `1 << 1` 并生成新节点。`changed` 是宿主侧控件值变化的另一条来源，不是 `count` 的版本。[TSX 生成器](../rust/builder/src/aot/jsx.rs)把候选节点放进 `Frame::Patch(mask, edits)`，运行时再按字段比较，必要时才向宿主提交。**控件位图不是像素脏区**，后者见[一帧的旅程](inside-a-frame.md)。
+1. **状态在哪？** `signal(0)` 变成 `Signal::new(0.0_f64, …)`，是这个 `main` 持有的值和版本号。Add 的动作把 0 写成 1。看 [Signal::set](../crates/runtime/src/reactive.rs)：只有值真的变了才增加版本。这里没有遍历订阅者，更没有在 `set()` 里画屏幕。
+2. **谁知道两倍数依赖 count？** [编译器](../crates/builder/src/aot/reactive.rs)分析 `computed(() => count.get() * 2)`，生成一个读取 `[v0_count.version()]` 的闭包和一个执行乘法的闭包。[memo](../crates/runtime/src/reactive.rs) 在被读取时比较版本；版本相同复用结果，计算失败不发布缓存。若依赖无法静态确定，编译器保留每次求值，避免过期数据。
+3. **什么时候画？** [run_page](../crates/runtime/src/view.rs) 首次用 `u32::MAX` 请求全部控件。之后先处理动作，再等待应用的异步唤醒，最后求值并提交。两次写入之间如果没有唤醒，用户不一定看见中间值。
+4. **为什么只改一行？** 搜索生成代码里的 `seen_1`。本例的四个槽位是标题、数字、Add、Reset。数字所在槽位 1 记住上次看到的版本，版本变了就置位 `1 << 1` 并生成新节点。`changed` 是宿主侧控件值变化的另一条来源，不是 `count` 的版本。[TSX 生成器](../crates/builder/src/aot/jsx.rs)把候选节点放进 `Frame::Patch(mask, edits)`，运行时再按字段比较，必要时才向宿主提交。**控件位图不是像素脏区**，后者见[一帧的旅程](inside-a-frame.md)。
 
 现在回到第二次 Reset：当前值已经是 0，版本不变，数字节点不必再求值，空补丁直接返回。这里有两道独立的优化：**不必更新的控件不求值；需要求值时，派生值也可以命中缓存**。只看回放可以证明没有多提交一帧；要证明缓存真的跳过了计算，还要读 `memo_deduplicates_and_retries_errors` 和[真实生成代码的计数测试](../tests/integration/ui-host/tests/signals.rs)。
 

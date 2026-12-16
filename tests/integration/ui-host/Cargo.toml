@@ -11,13 +11,13 @@ name = "system_demo"
 path = "system_demo.rs"
 
 [build-dependencies]
-embedts-builder = { path = "../../../rust/builder" }
+embedts-builder = { path = "../../../crates/builder" }
 
 [dev-dependencies]
-embedts-runtime = { path = "../../../rust/runtime" }
-embedts-builder = { path = "../../../rust/builder" }
+embedts-runtime = { path = "../../../crates/runtime" }
+embedts-builder = { path = "../../../crates/builder" }
 tempfile = "3"
-embedts-device = { path = "../../../rust/device" }
-embedts-ui-rslvgl = { path = "../../../rust/ui-rslvgl" }
+embedts-device = { path = "../../../crates/device" }
+embedts-ui-rslvgl = { path = "../../../crates/ui-rslvgl" }
 rs_lvgl_sys = { version = "0.8", default-features = false, features = ["use-vendored-config"] }
 serde_json = "1"

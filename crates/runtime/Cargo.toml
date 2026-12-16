@@ -1,0 +1,21 @@
+[package]
+name = "embedts-runtime"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Executor-neutral no_std runtime for compiled EmbedTS applications"
+exclude = ["tests/damage.rs"]
+
+[features]
+default = ["scene", "view-canvas"]
+scene = []
+view-canvas = []
+local-capabilities = []
+codegen = ["embedts-device/codegen"]
+
+[dependencies]
+embedts-device = { path = "../device", version = "0.1.0", features = ["view"] }
+dragonbox_ecma = "0.1.12"
+libm = "0.2"
+serde_json = { version = "1", default-features = false, features = ["alloc"] }

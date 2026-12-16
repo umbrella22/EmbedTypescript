@@ -10,18 +10,17 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            rust
+            crates
             scripts
       - name: Install pinned Rust
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$version" --profile minimal --component rustfmt --target riscv32imafc-unknown-none-elf
       - run: cargo fetch --locked
-        working-directory: rust
-      - name: Check Rust without the TypeScript workspace
-        working-directory: rust
+      - name: Check the compiler without SDK or example sources
         run: |
-          test ! -d ../typescript
+          test ! -d packages
+          test ! -d examples
           cargo fmt --all --check
           cargo test --workspace --locked --offline
           cargo test -p embedts-builder --no-default-features --locked --offline
@@ -31,7 +30,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libclang-dev
       - name: Check the LVGL adapter with and without EmbedScope
-        working-directory: rust/ui-rslvgl
+        working-directory: crates/ui-rslvgl
         run: |
           cargo fetch --locked
           cargo fmt --all --check
@@ -48,13 +47,12 @@ jobs:
           cargo tree --locked --offline > dependencies.txt
           if grep -E 'serialport |rs_lvgl|embedts-ui-rslvgl' dependencies.txt; then exit 1; fi
       - name: Inspect a live AOT app, then restore the regular CLI
-        working-directory: rust
         run: |
           cargo test -p embedts-builder --locked --offline --features scope --test scope
           cargo build -p embedts-builder --locked --offline
       - name: Check real SDK and integration protocols
         env:
-          EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/rust/target/debug/embedts
+          EMBEDTS_TEST_COMPILER: ${{ github.workspace }}/target/debug/embedts
         run: |
           python3 -m unittest discover -s tests/integration -p 'test_*.py'
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
@@ -66,15 +64,15 @@ jobs:
           cargo fetch --locked
           cargo fmt --all --check
           cargo test --locked --offline
-      - run: python3 scripts/build_examples.py artifacts/apps --compiler rust/target/debug/embedts
+      - run: python3 scripts/build_examples.py artifacts/apps --compiler target/debug/embedts
       - name: Rehearse the detached SDK, desktop preview and C and Rust hosts
         run: |
-          python3 scripts/package_toolchain.py --standalone --binary rust/target/debug/embedts --out "$RUNNER_TEMP/kit"
+          python3 scripts/package_toolchain.py --standalone --binary target/debug/embedts --out "$RUNNER_TEMP/kit"
           python3 scripts/check_standalone.py --distribution "$RUNNER_TEMP/kit" --receipt artifacts/standalone-check.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: embedts-linux-x64
-          path: rust/target/debug/embedts
+          path: target/debug/embedts
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -91,7 +89,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            typescript
+            packages
+            examples
             scripts
             tests/integration/benchmarks/particle-display
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
@@ -103,21 +102,21 @@ jobs:
           name: embedts-linux-x64
           path: .toolchain
       - run: chmod +x .toolchain/embedts
-      - run: pnpm -C typescript install --frozen-lockfile --ignore-scripts
-      - name: Check TypeScript with the prebuilt compiler
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check the packages without native sources
         run: |
-          test ! -d rust
-          pnpm -C typescript test
-          pnpm -C typescript typecheck
-          pnpm -C typescript check:apps
+          test ! -d crates
+          pnpm test
+          pnpm typecheck
+          pnpm check:apps
       - run: rustup target add riscv32imafc-unknown-none-elf
-      - run: pnpm -C typescript build:apps
+      - run: pnpm build:apps
       - name: Check standalone distribution installation
         run: |
           python3 scripts/package_toolchain.py --binary .toolchain/embedts --out artifacts/distribution
           mkdir -p artifacts/packages
-          pnpm -C typescript/packages/builder pack --pack-destination ../../../artifacts/packages
-          pnpm -C typescript/packages/sdk pack --pack-destination ../../../artifacts/packages
+          pnpm -C packages/builder pack --pack-destination ../../artifacts/packages
+          pnpm -C packages/sdk pack --pack-destination ../../artifacts/packages
           python3 scripts/check_distribution.py --distribution artifacts/distribution --packages artifacts/packages --receipt artifacts/distribution-check.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

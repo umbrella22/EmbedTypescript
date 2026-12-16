@@ -8,7 +8,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-CLI = os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'rust/target/debug/embedts')
+CLI = os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'target/debug/embedts')
 
 
 class BudgetTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class BudgetTests(unittest.TestCase):
                 with self.subTest(name=name):
                     out = Path(tmp) / (Path(name).stem + '.etapp')
                     subprocess.run([CLI, 'build', HERE / name, '--out', out, '--offline', '--locked',
-                                    '--sdk', ROOT / 'typescript/packages/sdk'], check=True)
+                                    '--sdk', ROOT / 'packages/sdk'], check=True)
                     image = out.read_bytes()
                     self.assertEqual(image[:8], b'DGTSAOT\0')
                     abi, _, init, loaded, _, _, fixups = struct.unpack_from('<7I', image, 8)

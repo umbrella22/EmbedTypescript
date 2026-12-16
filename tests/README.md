@@ -1,6 +1,22 @@
 # 测试
 
-`./scripts/check.sh` 从仓库根目录运行构建器、实际 SDK、Node 入口及 S31 示例的检查。Rust 构建测试需要安装 S31 目标。
+`./scripts/check.sh` 检查原生引擎、无屏宿主、LVGL 适配器、生成代码、SDK、命令入口和八个示例。它会交叉编译 S31 应用，不访问开发板。
+
+## 首次准备
+
+使用 Rust 1.100+（含 `rustfmt`）、Python 3.11+、C 工具链、libclang，以及 [package.json](../package.json) 指定的 Node.js 和 pnpm。从仓库根目录预取依赖；适配器和两个测试宿主各有独立锁文件。
+
+```sh
+rustup target add riscv32imafc-unknown-none-elf
+cargo fetch --locked
+for project in crates/ui-rslvgl tests/integration/headless tests/integration/ui-host; do
+  cargo fetch --locked --manifest-path "$project/Cargo.toml"
+done
+pnpm install --frozen-lockfile --ignore-scripts
+./scripts/check.sh
+```
+
+## 单独验证
 
 [test_static.py](integration/test_static.py) 复制 CLI、SDK 和入口到独立目录，实链 C11、运行 Rust 宿主、验证等待与失败路径，并对照动态清单。需要 `cc`。`python3 -m unittest discover -s tests/integration -p test_static.py` 单独运行。可选的 [RV32 裸机验证](../docs/freedom.md) 另需 Spike 与交叉工具，不纳入无硬件默认检查。
 

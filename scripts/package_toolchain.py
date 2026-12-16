@@ -15,16 +15,16 @@ import os
 def standalone(stage):
     """Explicit allowlist: no checked-out assets, build caches or local settings."""
     root = Path(__file__).resolve().parents[1]
-    sdk = root / 'typescript/packages/sdk'
+    sdk = root / 'packages/sdk'
     files = {root / 'LICENSE': 'LICENSE', root / 'docs/first-app.md': 'README.md',
-             root / 'rust/builder/src/preview/ascii.md': 'CANVAS-FONTS.md'}
+             root / 'crates/builder/src/preview/ascii.md': 'CANVAS-FONTS.md'}
     for relative in ('package.json', 'LICENSE', 'src/api/jsx.d.ts', *json.loads((sdk / 'package.json').read_text())['exports'].values()):
         src = sdk / relative
         if not src.resolve().is_relative_to(sdk.resolve()) or src.is_symlink():
             raise ValueError('invalid SDK file')
         files[src] = Path('sdk') / src.relative_to(sdk)
     for relative in ('launcher.json', 'scripts/main.ts'):
-        files[root / 'typescript/examples/headless' / relative] = Path('examples/headless') / relative
+        files[root / 'examples/headless' / relative] = Path('examples/headless') / relative
     for relative in ('host.c', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/src/main.rs'):
         files[root / 'tests/integration/static' / relative] = Path('examples') / relative
     for source, name in files.items():

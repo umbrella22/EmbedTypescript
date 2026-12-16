@@ -13,9 +13,9 @@
 以下命令从仓库根目录执行。使用预编译 CLI 时把 `cli` 换成其路径。需要 Cargo、rustc、目标的 `core`/`alloc` 和项目依赖；冷构建的 Cargo `build.rs` 可能需要**构建机**的 C 链接器。构建应用不依赖 Node.js、Python 或本仓库。脱离仓库时用 `--sdk /path/to/sdk` 或配置 `embedts.workspace.json`。预装依赖后可加 `--offline --locked`。安装缺失目标可显式用 `--install-target`。
 
 ```sh
-(cd rust && cargo build --locked -p embedts-builder)
-cli="$PWD/rust/target/debug/embedts"
-app=typescript/examples/headless
+cargo build --locked -p embedts-builder
+cli="$PWD/target/debug/embedts"
+app=examples/headless
 hosts=tests/integration/static
 out=$(mktemp -d)
 triple=$(rustc --print host-tuple)
@@ -36,7 +36,7 @@ cargo run --locked --manifest-path "$out/rust/Cargo.toml"
 "$cli" app "$app" --target s31 --out "$out/dynamic"
 ```
 
-[应用](../typescript/examples/headless/scripts/main.ts) 等待 25 ms、读取主逻辑键，仅在按下且支持 `output.feedback` v1 时输出反馈，然后记录时间和键状态。[C 宿主](../tests/integration/static/host.c) 还检查取消、重入、错误、缺失回调和回收；保留 `assert`，不要设置 `NDEBUG`。[Rust 宿主](../tests/integration/static/rust/src/main.rs) 使用逻辑时钟。两者都应出现 `elapsed=25 pressed=true`。真实主循环允许晚于请求时间恢复。
+[应用](../examples/headless/scripts/main.ts) 等待 25 ms、读取主逻辑键，仅在按下且支持 `output.feedback` v1 时输出反馈，然后记录时间和键状态。[C 宿主](../tests/integration/static/host.c) 还检查取消、重入、错误、缺失回调和回收；保留 `assert`，不要设置 `NDEBUG`。[Rust 宿主](../tests/integration/static/rust/src/main.rs) 使用逻辑时钟。两者都应出现 `elapsed=25 pressed=true`。真实主循环允许晚于请求时间恢复。
 
 ## 能力与交付边界
 
@@ -44,11 +44,11 @@ cargo run --locked --manifest-path "$out/rust/Cargo.toml"
 - 两种静态产物都含 `capabilities.json` 与 `memory.json`。`core` 按调用收集，不按 import 收集；`requires` 与 `optional` 复用应用服务版本规则。SDK 的 `contract.abi` 是 SDK 输入兼容性，不是 C 表版本。`--launcher` 只读取同入口服务策略，不复制 ID、资源或参数；省略时按编译器推导，标准服务默认必需。可选服务必须由应用主动 `supports()` 判断。
 - C v1 只实现日志、时钟、异步休眠、能力查询、`input.button` v1 与 `output.feedback` v1。无时钟调用的程序不要求时钟槽。声明了不支持的服务（包括可选）、调用原始 JSON、使用启动参数等会在构建时失败。需显示、存储、扩展等服务可选 Rust 宿主并实现相应接口，不会自动生成驱动。TSX 和 Canvas 的现有动态路径不变。
 - `--emit rust` 先为目标构建 `rlib`，交付可再编译的源码包，不把 Rust 编译器内部 ABI 当作稳定二进制接口。包不导出 C 符号，也不安装 `#[global_allocator]` 或 `#[panic_handler]`。`run(&host, &args)` 在业务入口前检查 `REQUIRED`，`OPTIONAL` 供宿主检查。默认启用 `local-capabilities`，`local_supports()` 的 `Some(false)` 表示不支持，`None` 才回退至 `system.supports` 通道。通道出错不能当作 `false`。携带本地 `rust:` 源依赖的工程暂不支持可移植源码导出。
-- `embedts-builder --no-default-features` 可构建没有串口依赖的 CLI，`--version` 中 `transports` 为空，拒绝 USB 部署。构建方式为 `(cd rust && cargo build --locked -p embedts-builder --no-default-features)`。
+- `embedts-builder --no-default-features` 可构建没有串口依赖的 CLI，`--version` 中 `transports` 为空，拒绝 USB 部署。构建方式为 `cargo build --locked -p embedts-builder --no-default-features`。
 
 ## C ABI v1
 
-以生成的[头文件](../rust/builder/src/static_app/module/embedts_app.h)为准。引入一个应用归档；单实例、单任务，不能从多个线程或中断并发进入。宿主初始化 `abi = EMBEDTS_APP_ABI`、`size = sizeof(embedts_host)`，不用的槽置 `NULL`。结构前缀至少可读两个 `uint32_t`，整表对齐且有效，`wait_ms` 必须指向可写的独立 `uint32_t`。启动时复制表，`context`、回调及分配器在 STOP 返回前有效。日志是只在调用内借用的 UTF-8 字节，不含尾零。回调不得抛异常、跨边界跳转或重入。按键编号 0–3 为主、次、左、右；按键与反馈仅允许返回 0/1，其他值按错误处理。
+以生成的[头文件](../crates/builder/src/static_app/module/embedts_app.h)为准。引入一个应用归档；单实例、单任务，不能从多个线程或中断并发进入。宿主初始化 `abi = EMBEDTS_APP_ABI`、`size = sizeof(embedts_host)`，不用的槽置 `NULL`。结构前缀至少可读两个 `uint32_t`，整表对齐且有效，`wait_ms` 必须指向可写的独立 `uint32_t`。启动时复制表，`context`、回调及分配器在 STOP 返回前有效。日志是只在调用内借用的 UTF-8 字节，不含尾零。回调不得抛异常、跨边界跳转或重入。按键编号 0–3 为主、次、左、右；按键与反馈仅允许返回 0/1，其他值按错误处理。
 
 ```c
 uint32_t delay;
@@ -87,8 +87,8 @@ if (rc == EMBEDTS_COMPLETE || rc == EMBEDTS_FAILED || rc == EMBEDTS_PENDING)
 
 ```sh
 out=$(mktemp -d)
-app=typescript/examples/headless
-rust/target/debug/embedts build "$app/scripts/main.ts" --mode static --emit staticlib \
+app=examples/headless
+target/debug/embedts build "$app/scripts/main.ts" --mode static --emit staticlib \
   --target riscv32imc-unknown-none-elf --launcher "$app/launcher.json" --out "$out/app" \
   --offline --locked
 idf.py -C "$PWD/tests/integration/static/esp32c3" -B "$out/build" \

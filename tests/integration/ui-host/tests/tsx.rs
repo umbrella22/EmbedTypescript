@@ -9,9 +9,7 @@ fn check(files: &[(&str, &str)]) -> Result<String, String> {
     check_with_options(
         root.path().join(files[0].0),
         &BuildOptions {
-            sdk: Some(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../typescript/packages/sdk"),
-            ),
+            sdk: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/sdk")),
             ..Default::default()
         },
     )

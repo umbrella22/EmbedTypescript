@@ -1,4 +1,4 @@
-/* Physical conformance host for typescript/examples/headless. app_main is the
+/* Physical conformance host for examples/headless. app_main is the
  * sole owner. Neither an ISR nor a FreeRTOS timer enters the application. */
 #include "embedts_app.h"
 #include "indicator.h"

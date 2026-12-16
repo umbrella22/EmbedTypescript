@@ -2,7 +2,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../..");
-    let sdk = root.join("typescript/packages/sdk");
+    let sdk = root.join("packages/sdk");
     println!("cargo:rerun-if-changed={}", sdk.display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -14,14 +14,14 @@ fn main() {
         ..Default::default()
     };
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let motion = root.join("typescript/examples/motion-lab/scripts");
+    let motion = root.join("examples/motion-lab/scripts");
     println!("cargo:rerun-if-changed={}", motion.display());
     println!("cargo:rerun-if-changed=recovery.ts");
     println!("cargo:rerun-if-changed=Counter.tsx");
     for (name, entry) in [
         (
             "system_demo",
-            root.join("typescript/examples/system-demo/scripts/main.tsx"),
+            root.join("examples/system-demo/scripts/main.tsx"),
         ),
         ("inline", PathBuf::from("inline.tsx")),
         ("reactive", PathBuf::from("reactive.tsx")),

@@ -37,11 +37,11 @@ eeg-dsp = { path = "$dango_root/firmware/eeg-dsp" }
 EOF
 cargo run --release --manifest-path "$eeg_run/prepare/Cargo.toml" -- \
   "$dango_root/resources/eeg/seg9-first20s.eeg" "$eeg_run/app"
-cargo build --locked --manifest-path rust/Cargo.toml -p embedts-builder --bin embedts
-rust/target/debug/embedts app "$eeg_run/app" \
-  --workspace "$eeg_bench/app" --sdk "$embedts_root/typescript/packages/sdk" \
+cargo build --locked -p embedts-builder --bin embedts
+target/debug/embedts app "$eeg_run/app" \
+  --workspace "$eeg_bench/app" --sdk "$embedts_root/packages/sdk" \
   --out "$eeg_run/dist"
-rust/target/debug/embedts push "$eeg_run/dist/eeg-replay-ts" \
+target/debug/embedts push "$eeg_run/dist/eeg-replay-ts" \
   --port /dev/cu.usbmodemmosaico_s31_r11 --run --follow
 ```
 

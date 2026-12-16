@@ -9,14 +9,15 @@ EmbedTS 把 TypeScript / TSX 编译成可嵌入现有固件的原生应用。dan
 | 字段 | 当前记录 |
 | --- | --- |
 | 路线起点 | 2026-12-14，Phase 0 为冻结的候选基线，Phase 1 于 2026-12-15 完成 |
-| 当前任务 | GEN-001 至 GEN-030 开发验收 30/30：Exodus 12/12、Freedom 6/6、Bloom 4/4、Pulse 5/5、Ecosystem 3/3。Motion Lab 操作专项完成。未发布。 |
-| 下一项 | 开发清单已闭合。发行前另行确认 Photo 安全实测条件、其他桌面平台、EEG 公开范围与物理测量；下次讲解从[计数器](inside-counter.md)开始。 |
+| 当前任务 | GEN-001 至 GEN-030 开发验收 30/30：Exodus 12/12、Freedom 6/6、Bloom 4/4、Pulse 5/5、Ecosystem 3/3。Motion Lab 操作专项完成。完整工具链及固件未发版。 |
+| Rust 包首发 | 2026-12-15，crates.io：`embedts-device` / `embedts-ui-rslvgl` 0.1.0，`embedts-builder` / `embedts-runtime` 0.6.0-dev.1。ABI 4 不变。已从注册表安装带 `scope` 的 CLI，核对五个工厂载荷并通过本机实时输入和显示捕获；本轮未刷板。见[分包边界](../crates/README.md)。 |
+| 下一项 | 开发清单已闭合。发行前另行确认 Photo 安全实测条件、其他桌面平台与物理测量；下次讲解从[计数器](inside-counter.md)开始。 |
 | 验收资料 | 本地 `genesis-20261215-dc38ee6/`：独立工具包、可单步的计数器与 Ink、实机报告、镜像读回、回归日志。CLI `dc38ee6`，应用至 `8f022f4`。 |
 | 当前实机 | dangoOS `1538a83` 默认固件，S31 代次 47 / Ready，主应用回读一致，原清单与 Photo 条目保留。EmbedTS `dc38ee6` / EmbedScope `182d670`。以下记录为分阶段对照。 |
 | 显示调度 | EmbedTS `6d35a93`，dangoOS `0592290` 生产固件，S31 代次 37 / Ready。诊断对照：局部上一帧上传返回到 UI 取下一帧 P95 5.584 → 1.731 ms，首张全图仍有慢间隔。见[一帧的旅程](inside-a-frame.md)，`target/gen026.NUXx6A/` 和独立归档 `canvas-s31-20261215-0592290`。 |
 | 同屏证据 | EmbedTS `797b9fc` / dangoOS `ddf0d50`，S31 代次 22 / Ready，ABI 4 `view.canvas` v1。`target/gen025.wI3clX/`、独立本地归档 `mixed-s31-20261215-797b9fc`。[Mixer 实验](preview.md#同屏实验)。 |
 | 模拟器证据 | EmbedTS `b55ed2a` / EmbedScope `4a52592` / dangoOS `536e80f`。`--scope --watch` 实时调试，`--out` 离线回放。`target/scope.eeJY7E/` 与独立本地归档 `scope-desktop-20261215-b55ed2a`。见[启动与验证](preview.md)。 |
-| 未解决的发行决策 | 待发布历史中已有 EEG 功能代码，公开范围未定；私人资源不入仓、不分发。此项不阻塞本地引擎开发 |
+| EEG 公开范围 | 2026-12-16 已确认：保留两仓历史中的功能代码、回放示例与现有板测汇总；原始录音和私人资源不入仓、不分发。 |
 | Pulse 证据 | `1f165f3` / 板上 `281dac4`，S31 同源动画 30.02 → 59.10 次提交/s，局部仍有两次超 40 ms。`target/pulse.KqKXST/`、独立归档 `pulse-s31-20261215-8b4d503`。该轮未刷入的 CDC 长回复修复 `010e03c` 已随 GEN-025 上板。 |
 | Bloom 证据 | EmbedTS 9a9d557 / dangoOS 281dac4。S31 代次 17 / Ready。全量与局部对照 2,245 → 70 次应用分配，峰值 +160 B。`target/bloom.RpEvI7/`、独立本地归档 `bloom-s31-20261215-9a9d557`。 |
 | C3 证据 | EmbedTS 20d1f13 / dangoOS 49f7de2。`target/gen018.Bkn5LZ/`、独立归档 `gen018-c3-20261215-20d1f13`：同源 headless 在 RV32IMC 真板静态运行，复位后 1,000 轮 25–26 ms，GPIO9 三次低/高，峰值 240 B、STOP 0。见 [C3 构建与验收](freedom.md#立创实战派-esp32-c3-真板验证)。 |
@@ -95,7 +96,7 @@ FPS 统计 `present()` 成功返回；操作负载含主动 Hold、录制、读�
 - [x] 操作负载优化：分开测量录制写入、校验和回放再次读取；保留持久化校验，消除成功录制后的重复读与解析。见[同板对照](motion-lab.md#录制与回放的开销)。
 - [ ] Photo 新版独立实机验收。宿主按应用 ID 授权，不能靠改 ID 假定可测；保护已有应用与相册数据，不放宽生产权限。
 - [ ] 其他桌面平台发行 CI、独立安装和校验。起点仅有 macOS arm64 本地分发验证。
-- [ ] 确认 EEG 功能代码的公开范围。决定前不推送、不改写历史；不将私人数据加入源码或安装包。
+- [x] 2026-12-16 确认 EEG 功能代码和现有汇总可以公开，保持原历史，不将原始录音或私人资源加入源码或安装包。
 - [ ] 触摸到光子、撕裂、功耗单独实测，缺仪器时明确未测，不阻塞与这些指标无关的开发。
 
 ## Phase 1 · Exodus — 0.6.0 引擎独立化（开发验收完成）
@@ -151,12 +152,12 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 
 | 路径（相对各自仓库） | 核查内容 |
 | --- | --- |
-| `typescript/packages/sdk/`、`rust/builder/src/workspace.rs`、`rust/builder/tests/sdk.rs` | SDK 元数据、任意包名能力解析、当前 `s31` 锁定 |
-| `rust/builder/src/aot/`（原 `s31/lower/`）、`rust/runtime/`、`rust/builder/src/s31/module/` | TSX 降级、通用服务与实例生命周期、动态入口 |
-| `rust/device/`、`rust/ui-rslvgl/`、`tests/integration/ui-host/` | 复用已有设备协议、View 适配及生成代码测试，不重复建设 |
-| `rust/builder/src/app.rs`、`s31/image.rs` 与 `usb.rs`（后两者同属 `rust/builder/src/`） | 封装、S31 载荷验证、Mosaico 安装过程 |
+| `packages/sdk/`、`crates/builder/src/workspace.rs`、`crates/builder/tests/sdk.rs` | SDK 元数据、任意包名能力解析、当前 `s31` 锁定 |
+| `crates/builder/src/aot/`（原 `s31/lower/`）、`crates/runtime/`、`crates/builder/src/s31/module/` | TSX 降级、通用服务与实例生命周期、动态入口 |
+| `crates/device/`、`crates/ui-rslvgl/`、`tests/integration/ui-host/` | 复用已有设备协议、View 适配及生成代码测试，不重复建设 |
+| `crates/builder/src/app.rs`、`s31/image.rs` 与 `usb.rs`（后两者同属 `crates/builder/src/`） | 封装、S31 载荷验证、Mosaico 安装过程 |
 | dangoOS `firmware/os/src/apps/ts/` | `capabilities.rs`、`peripherals.rs`、`photos.rs`、加载、宿主和授权 |
-| dangoOS `vendor/embedts-device/`、`vendor/embedts-ui-rslvgl/`、`tools/build_apps.py` | 发行时宿主依赖来源、工厂应用版本约束 |
+| dangoOS `firmware/os/Cargo.toml`、`Cargo.lock`、`tools/build_apps.py` | 发行时宿主依赖来源、工厂应用版本约束 |
 
 起点全量入口：EmbedTS `./scripts/check.sh`，dangoOS `./tools/check.sh`。按各自仓库当前文档核对环境；测试工具依赖与最终用户的原生构建、部署依赖分开验收。参见 [Exodus 迁移与验证](exodus.md)、[架构](architecture.md)、[宿主 ABI](host-abi.md)、[TSX](tsx.md)、[测试](../tests/README.md)。
 
@@ -290,7 +291,7 @@ S31 只经 Recovery 更新主镜像至 `49f7de2`，整镜像读回通过，gener
 ### 2026-12-15 · GEN-029a · EmbedTS × EmbedScope
 
 - 本地提交 EmbedTS `b55ed2a`、EmbedScope `4a52592`、dangoOS `536e80f`。执行命令见[实时调试](preview.md)。仅 `embedts-builder --features scope` 链接主机 LVGL 与 Agent。Inspector `--live` 只自动连接显式回环端点，不自动开启点击。协议仍为 v1；不需要在 Inspector 内链接 EmbedTS。dangoOS 只同步 vendor 适配器可选依赖，不升级产品自己的 Agent，不刷板。
-- [桌面宿主](../rust/builder/src/preview/scope/mod.rs) 在所有者线程调度 LVGL、真实 ABI 4 View 请求、成对指针样本和独立截图租约。应用进程独立执行 AOT 结果；全屏互斥，Canvas 传递 RGB565 脏区，不伪造可点节点。启动输入解析成功才切换应用，不迁移信号状态。初版 macOS 连接继承非阻塞模式导致断连，已显式恢复阻塞读；首轮点按后立即读树收到旧文案，现允许应用在提交或 120 ms 上限前更新，超时仍只表示已接收输入。
+- [桌面宿主](../crates/builder/src/preview/scope/mod.rs) 在所有者线程调度 LVGL、真实 ABI 4 View 请求、成对指针样本和独立截图租约。应用进程独立执行 AOT 结果；全屏互斥，Canvas 传递 RGB565 脏区，不伪造可点节点。启动输入解析成功才切换应用，不迁移信号状态。初版 macOS 连接继承非阻塞模式导致断连，已显式恢复阻塞读；首轮点按后立即读树收到旧文案，现允许应用在提交或 120 ms 上限前更新，超时仍只表示已接收输入。
 - `target/scope.eeJY7E/`：实际 CLI 和 Inspector 同时连入。`live.log` 验证 Add 0/0 → 25/50、暂停和 Step 25 → 75；`reload.log`、`canvas.log` 显示原 Inspector 连接跨过无效源码、改乘数得到 25/75、切换到 Pulse。`extra.log` 验证 479×357、输入文件与导入组件分别触发重启，非法输入保留旧应用。`final.log` 最终一键启动后重新取图，初始 PNG 与早期 `view0.png` 字节一致。独立归档 `scope-desktop-20261215-b55ed2a` 与 Pulse 归档同级，20 份文件 SHA-256 自检通过。
 - `scope-final.log`、`regression.log`：`cargo test -p embedts-builder --locked --offline --features scope --test scope` 含带/不带默认 USB 的两种配置；覆盖错误帧、过期 revision、并发会话与断线、跨重启截图、旧像素恢复、拒绝 Canvas 点击。Clippy、无默认 feature 测试及 `./scripts/check.sh` 通过。`cargo tree -e normal,build` 默认 CLI 不含 LVGL 或诊断栈；实时版为单一 `rs_lvgl_sys 0.8.1` 和 EmbedScope 0.6。`inspector-all.log` 五个包 55 项测试通过；`vendor.log` vendor 配对、OS 默认依赖树与 4 项 UI 回归通过。
 - 证据限于 macOS arm64 主机。Inspector 自动刷新是定时取样；协议切换输入能力后需重新握手。日志中的桌面 Future 和单张 RGB565 大小不是应用堆或整机内存。未验收物理输入、显示、Linux/Windows GUI 或跨设备性能。下一项仍为 GEN-025；不要以桌面交替租约当作同屏合成。
@@ -338,7 +339,7 @@ I²C0 和 IMU 计数未见排满或读取错误；忙组两个窗口的准入峰
 
 ### 2026-12-15 · GEN-030 · 独立工程
 
-EmbedTS `dc38ee6`，`target/genesis-end.oms4g0/kit/`，macOS arm64，开发版 `0.6.0-dev.1`，动态 ABI 4 / C ABI 1。见[第一个工程](first-app.md)及[打包命令](../rust/builder/README.md#独立工具包)。`scripts/check_standalone.py` 在含空格的临时路径复核清单后用空 PATH 初始化三份工程，移走初始 SDK 后检查，离线构建只提供 Rust 和宿主链接工具，复用已安装目标和 Cargo 缓存。计数器三次操作 0/0 → 1/2 → 2/4 → 0/0；定时器 Tick 1–3；扩展 `meter.read@3` 必需、`meter.mark@2` 可选。S31 计数器包仅清单和 64,464 B 应用，裸映像与目录摘要相同。无屏 C / Rust 均为 `elapsed=25 pressed=true`，C 取消 100 次，峰值 368 B、结束 0 B。可选 npm 包离线安装后，原生和包装器产物逐字节一致。证据 `kit-receipt.json`、`kit-npm-receipt.json`。编辑器配置由同一份导出映射产生，三模板均通过 `tsrs --noEmit`。Linux CI 已加演练，未宣称远端通过。
+EmbedTS `dc38ee6`，`target/genesis-end.oms4g0/kit/`，macOS arm64，开发版 `0.6.0-dev.1`，动态 ABI 4 / C ABI 1。见[第一个工程](first-app.md)及[打包命令](../crates/builder/README.md#独立工具包)。`scripts/check_standalone.py` 在含空格的临时路径复核清单后用空 PATH 初始化三份工程，移走初始 SDK 后检查，离线构建只提供 Rust 和宿主链接工具，复用已安装目标和 Cargo 缓存。计数器三次操作 0/0 → 1/2 → 2/4 → 0/0；定时器 Tick 1–3；扩展 `meter.read@3` 必需、`meter.mark@2` 可选。S31 计数器包仅清单和 64,464 B 应用，裸映像与目录摘要相同。无屏 C / Rust 均为 `elapsed=25 pressed=true`，C 取消 100 次，峰值 368 B、结束 0 B。可选 npm 包离线安装后，原生和包装器产物逐字节一致。证据 `kit-receipt.json`、`kit-npm-receipt.json`。编辑器配置由同一份导出映射产生，三模板均通过 `tsrs --noEmit`。Linux CI 已加演练，未宣称远端通过。
 
 `monitor --seconds 2` 在 S31 正常结束、无日志、释放端口，代次 47 / Ready，应用清单摘要不变。macOS 伪终端不能当 CDC 设备打开；直接将成对 PTY 接入同一串流实现，验证分片拼行、CRLF、错误文本、无反向命令和空闲到期。`inspect` 不执行代码；检查重定位、服务冲突和静态包结构不代表校验来源或最终链接成功。`./scripts/check.sh`、无 USB 测试、Scope 协议测试、workspace Clippy 和 dangoOS vendored 副本核对通过。开发清单闭合，Phase 0 发行及专项证据另列，不改版本号、不推送。
 

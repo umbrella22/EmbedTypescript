@@ -1,6 +1,5 @@
 /target/
-/rust/target/
-/rust/ui-rslvgl/target/
+/crates/ui-rslvgl/target/
 /tests/integration/ui-host/target/
 /artifacts/
 node_modules/

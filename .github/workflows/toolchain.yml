@@ -29,24 +29,23 @@ jobs:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - name: Install pinned Rust
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$version" --profile minimal --target riscv32imafc-unknown-none-elf
       - name: Check tag version
         if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag
         env:
           EMBEDTS_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          python3 -c 'import os,tomllib; version=tomllib.load(open("rust/Cargo.toml","rb"))["workspace"]["package"]["version"]; assert os.environ["EMBEDTS_RELEASE_TAG"] == "embedts-v" + version'
+          python3 -c 'import os,tomllib; version=tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"]; assert os.environ["EMBEDTS_RELEASE_TAG"] == "embedts-v" + version'
       - run: cargo build -p embedts-builder --release --locked
-        working-directory: rust
-      - run: python3 scripts/package_toolchain.py --binary rust/target/release/embedts --out artifacts/toolchain
+      - run: python3 scripts/package_toolchain.py --binary target/release/embedts --out artifacts/toolchain
       - name: Compile an SDK app with the distribution
         run: |
           python3 - <<'PY'
           import json, pathlib, subprocess
           directory = pathlib.Path('artifacts/toolchain')
           manifest = json.loads(next(directory.glob('*.json')).read_text())
-          subprocess.run([str((directory / manifest['binary']).resolve()), 'build', 'typescript/examples/hello/scripts/main.ts', '--out', 'artifacts/hello.etapp'], check=True)
+          subprocess.run([str((directory / manifest['binary']).resolve()), 'build', 'examples/hello/scripts/main.ts', '--out', 'artifacts/hello.etapp'], check=True)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -64,14 +63,14 @@ jobs:
         with:
           node-version: '24.23.0'
       - run: npm install --global pnpm@12.26.0 --ignore-scripts --no-audit --no-fund
-      - run: pnpm -C typescript install --frozen-lockfile --ignore-scripts
-      - run: pnpm -C typescript test
-      - run: pnpm -C typescript typecheck
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm test
+      - run: pnpm typecheck
       - name: Package command entry and SDK
         run: |
           mkdir -p artifacts/packages
-          pnpm -C typescript/packages/builder pack --pack-destination ../../../artifacts/packages
-          pnpm -C typescript/packages/sdk pack --pack-destination ../../../artifacts/packages
+          pnpm -C packages/builder pack --pack-destination ../../artifacts/packages
+          pnpm -C packages/sdk pack --pack-destination ../../artifacts/packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: embedts-source-packages

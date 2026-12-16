@@ -1,10 +1,9 @@
 {
-  "sdk": "typescript/packages/sdk",
+  "sdk": "packages/sdk",
   "packages": [
-    "typescript/examples/games/2048",
-    "typescript/examples/games/dino",
-    "typescript/examples/games/flappy",
-    "typescript/examples/games/snake"
-  ],
-  "profile": "s31"
+    "examples/games/2048",
+    "examples/games/dino",
+    "examples/games/flappy",
+    "examples/games/snake"
+  ]
 }

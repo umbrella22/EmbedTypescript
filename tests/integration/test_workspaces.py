@@ -8,15 +8,30 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SDK = ROOT / 'typescript/packages/sdk'
+SDK = ROOT / 'packages/sdk'
 
 
 class Workspaces(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'rust/target/debug/embedts')).resolve()
+        cls.compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'target/debug/embedts')).resolve()
         if not cls.compiler.is_file():
             raise RuntimeError('Build embedts first or set EMBEDTS_TEST_COMPILER')
+
+    def test_checkout_supports_init_and_static_export_without_sdk_flags(self):
+        with tempfile.TemporaryDirectory(prefix='embedts-layout-') as temporary:
+            root = Path(temporary)
+            project = root / 'counter'
+            subprocess.run([self.compiler, 'init', project], cwd=ROOT, check=True, capture_output=True)
+            self.assertEqual((project / '.embedts-src/sdk/package.json').read_bytes(),
+                             (SDK / 'package.json').read_bytes())
+            # A dynamic profile in the shared workspace would reject this example.
+            host = subprocess.check_output(['rustc', '--print', 'host-tuple'], text=True).strip()
+            subprocess.run([self.compiler, 'build', 'examples/headless/scripts/main.ts',
+                            '--mode', 'static', '--emit', 'rust', '--target', host,
+                            '--launcher', 'examples/headless/launcher.json', '--offline',
+                            '--locked', '--out', root / 'native'], cwd=ROOT, check=True)
+            self.assertTrue((root / 'native/src/app.rs').is_file())
 
     def test_real_sdk_type_only_async_native_and_helpers(self):
         sources = [

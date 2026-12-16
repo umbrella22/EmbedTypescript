@@ -1,13 +1,13 @@
 # Motion Lab：S31 三轴分析仪
 
-[入口](../typescript/examples/motion-lab/scripts/main.tsx)使用 EmbedTS 0.6.0-dev.1 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion`、`display.waveform` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
+[入口](../examples/motion-lab/scripts/main.tsx)使用 EmbedTS 0.6.0-dev.1 构建器、SDK 和支持 `ts-capabilities`、`input.wait`、`sensor.motion`、`display.waveform` 的 dangoOS 固件。请用配套的 ABI 4 固件；v0.8.0 不能加载本版应用。安装前，构建器会对每个声明的服务查询设备；缺少必需服务时不发送 `begin`。
 
 在仓库根目录构建和上传；输出目录必须不存在。不要让另一个串口监视器占用同一设备。
 
 ```sh
-(cd rust && cargo build --locked -p embedts-builder)
-cli=rust/target/debug/embedts
-$cli app typescript/examples/motion-lab --sdk typescript/packages/sdk --out artifacts/motion
+cargo build --locked -p embedts-builder
+cli=target/debug/embedts
+$cli app examples/motion-lab --sdk packages/sdk --out artifacts/motion
 $cli push artifacts/motion/ts-motion-lab --port PORT --run --follow
 ```
 

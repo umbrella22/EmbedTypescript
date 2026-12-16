@@ -19,10 +19,10 @@ def main():
     output = args.output.absolute()
     if output.exists(): raise ValueError(f"output already exists: {output}")
     compiler = args.compiler.resolve() if args.compiler else Path(subprocess.check_output(
-        ["node", str(ROOT / "typescript/packages/builder/bin/toolchain.mjs"), "path"],
-        cwd=ROOT / "typescript", text=True).strip())
+        ["node", str(ROOT / "packages/builder/bin/toolchain.mjs"), "path"],
+        cwd=ROOT, text=True).strip())
     manifests = [args.app.resolve() / "launcher.json"] if args.app else [
-        ROOT / "typescript/examples" / name / "launcher.json"
+        ROOT / "examples" / name / "launcher.json"
         for name in ("hello", "games/2048", "games/dino", "games/flappy", "games/snake",
                      "headless", "system-demo", "motion-lab")
     ]
@@ -40,7 +40,7 @@ def main():
                 identity = item["id"]
                 if identity in identities: raise ValueError(f"duplicate application id: {identity}")
                 identities.add(identity)
-                source_relative = manifest.parent.relative_to(ROOT / "typescript/examples") if not args.app else None
+                source_relative = manifest.parent.relative_to(ROOT / "examples") if not args.app else None
                 relative = Path(identity) if args.app else (
                     Path(*source_relative.parts[:-1]) / identity if len(source_relative.parts) > 1
                     else Path("examples") / identity

@@ -14,7 +14,7 @@ HOSTS = ROOT / 'tests/integration/static'
 class StaticDelivery(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'rust/target/debug/embedts')).resolve()
+        cls.compiler = Path(os.environ.get('EMBEDTS_TEST_COMPILER', ROOT / 'target/debug/embedts')).resolve()
         cls.triple = subprocess.check_output(['rustc', '--print', 'host-tuple'], text=True).strip()
 
     def setUp(self):
@@ -22,9 +22,9 @@ class StaticDelivery(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.cli = shutil.copy2(self.compiler, self.root / 'embedts')
-        shutil.copytree(ROOT / 'typescript/packages/sdk', self.root / 'sdk',
+        shutil.copytree(ROOT / 'packages/sdk', self.root / 'sdk',
                         ignore=shutil.ignore_patterns('node_modules'))
-        shutil.copytree(ROOT / 'typescript/examples/headless', self.root / 'source',
+        shutil.copytree(ROOT / 'examples/headless', self.root / 'source',
                         ignore=shutil.ignore_patterns('node_modules', 'dist'))
         self.source = 'source/scripts/main.ts'
 
