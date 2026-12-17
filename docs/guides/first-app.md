@@ -15,7 +15,9 @@ sdk=node_modules/@embed-typescript/sdk/abi4
 
 模板导入 `@embedts/sdk/*`，所以指向保留此包名的 `abi4` 子目录。自建工程若导入 `@embed-typescript/sdk/*`，工作区的 `sdk` 应指向 npm 包根目录。不要在同一个工程混用两种导入名。
 
-**已拿到独立工具包**。跳过上述安装，在工具包根目录核对 `SHA256SUMS`，把清单中 `binary` 指向的文件重命名为 `embedts`（Windows 为 `embedts.exe`），保留同级 `sdk/`。设置：
+**使用独立工具包**。跳过上述安装。在 GitHub Actions 的 **Toolchain distributions** 中选择对应 `embedts-v*` 标签的成功构建，下载本机对应的 `embedts-linux-x64`、`embedts-darwin-arm64` 或 `embedts-darwin-x64`。解开下载的 ZIP，再把其中的 `.tar.gz` 解到空目录。工具包的版本来自标签，不代表同版本已发布到 Cargo 或 npm。
+
+在工具包根目录核对 `SHA256SUMS`（Linux 用 `sha256sum -c SHA256SUMS`，macOS 用 `shasum -a 256 -c SHA256SUMS`），将清单中 `binary` 指向的文件**复制**为 `embedts`，保留同级 `sdk/` 和原文件。设置：
 
 ```sh
 cli=./embedts
