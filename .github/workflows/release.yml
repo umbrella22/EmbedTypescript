@@ -1,0 +1,38 @@
+name: Publish toolchain release
+on:
+  workflow_run:
+    workflows: ['Toolchain distributions']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Publish artifacts from a successful embedts-v tag push (Toolchain distributions run ID)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'umbrella22/EmbedTypescript' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+        startsWith(github.event.workflow_run.head_branch, 'embedts-v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency: toolchain-release-${{ github.event.workflow_run.id || inputs.run_id }}
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # Use the publisher from main, never code from the triggering tag or its artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Verify tag, tests and build digests, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: python3 scripts/release_toolchain.py "$BUILD_RUN_ID" --publish

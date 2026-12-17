@@ -15,7 +15,9 @@
 - `embedts-builder` 和 `embedts-runtime` 的首发为 `0.6.0-dev.1`。构建器精确依赖同版 Runtime，发布新版本时同步更新 `builder/Cargo.toml`。运行模拟器见[独立安装](../docs/guides/preview.md)。
 - 内部依赖同时声明 `path` 和 `version`，仓库内联调走本地，Cargo 打包后只保留版本。模板从各自 crate 内嵌入；`Cargo.toml.in` 和 `Cargo.lock.in` 只在生成应用工程时才使用原文件名，避免 Cargo 把模板目录当作嵌套包排除。
 
-**工具包与注册表分开发布。** `embedts-v<版本>` 触发 [Toolchain distributions](../.github/workflows/toolchain.yml)，仅在构建副本中同步编译器、Runtime、版本锁和配套内部包，产出[独立工具包](../docs/guides/first-app.md)和两个本地安装包。不改写分支，不向 crates.io 或 npm 发布。要复现该版本，在一次性源码副本中先执行 `python3 scripts/stamp_toolchain.py embedts-v<版本>`，再用 `cargo build --release --locked -p embedts-builder` 构建。
+**工具包与注册表分开发布。** 在 `main` 已包含的提交上推送 `embedts-v<版本>`，由 [Toolchain distributions](../.github/workflows/toolchain.yml) 在构建副本中同步版本，不改写分支。同一标签的检查和构建都通过后，[Publish toolchain release](../.github/workflows/release.yml) 将三个平台的[独立工具包](../docs/guides/first-app.md)、两个本地安装包和 `SHA256SUMS` 附到 GitHub Release。带预发布后缀的版本不替换 Latest。此流程不向 crates.io 或 npm 发布；[npm SDK](../packages/README.md) 仅由 `sdk-v*` 标签发布。
+
+手动执行构建不会发布。若需补发，在原产物过期前从 `main` 运行 **Publish toolchain release**，输入原标签推送触发的 **Toolchain distributions** 运行 ID。它只复用该次构建，不覆盖不同内容的同名附件。仓库外复现时，在一次性源码副本中执行 `python3 scripts/stamp_toolchain.py embedts-v<版本>`，再用 `cargo build --release --locked -p embedts-builder` 构建。
 
 发布 crate 时先检查 `cargo package --list`，按 **device → ui-rslvgl / runtime → builder** 的依赖顺序对有变化的包执行 `cargo publish --locked --dry-run`，确认后再发布并等待索引可用。适配器用 `--manifest-path crates/ui-rslvgl/Cargo.toml`；构建器增加 `--features scope` 验证可选依赖。发布后在仓库外用 `cargo install embedts-builder --version <版本> --locked --features scope` 复测，不使用路径补丁。
 
