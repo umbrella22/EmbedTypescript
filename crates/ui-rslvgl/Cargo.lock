@@ -87,11 +87,11 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embedts-device"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "embedts-ui-rslvgl"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "embedts-device",
  "escope-lvgl",

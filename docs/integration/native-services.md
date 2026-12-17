@@ -2,7 +2,7 @@
 
 **源码版**。用 `embedts --help` 确认有 `contract` 和 `--native-services`。已有工程如果依赖字符串、数组或通用 JSON，继续使用 [Rust JSON 扩展](service-extensions.md)。下面的定长绑定只用于[静态接入](static-host.md)，不修改 S31 动态 ABI。
 
-第一次尝试可先跑[温度分类模板](../guides/first-app.md#源码版同一份-ts-接模拟服务c-和-rust-宿主)。本页用[无屏水表](../../examples/water-meter/README.md)演示如何把已审核的服务声明交给固件团队。所有命令从仓库根目录执行。
+第一次尝试可先跑[温度分类模板](../guides/first-app.md#同一份-ts-接模拟服务c-和-rust-宿主)。本页用[无屏水表](../../examples/water-meter/README.md)演示如何把已审核的服务声明交给固件团队。所有命令从仓库根目录执行。
 
 ## 提取并检查契约
 

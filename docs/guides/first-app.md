@@ -24,7 +24,7 @@ cli=./embedts
 sdk=./sdk
 ```
 
-**从源码构建**。要试文末的定长服务模板，在仓库根目录执行：
+**从源码构建**。若要改动引擎，在仓库根目录执行：
 
 ```sh
 cargo build --locked -p embedts-builder
@@ -81,7 +81,7 @@ sdk=./packages/sdk
 |`check` / `init` / `inspect`|本机 CLI，前两项需要 SDK|无需设备、Node、Python、交叉工具或 Cargo；不执行应用|
 |`dev --out` / `--scope`|本机 Rust、链接器，Scope 为可选构建|原生应用、屏幕、输入与传感器夹具；不是设备时序或完整产品服务|
 |S31 动态 `app` / `build`|`riscv32imafc-unknown-none-elf`，dangoOS ABI 4|View、Canvas、逻辑按键、触摸、IMU、电量和反馈按宿主协商；USB 推送是工具特性，不是目标 ISA|
-|静态 `--emit staticlib`|本机或受支持的 Rust 裸机目标；C ABI 1|时钟、日志、计时器、主按键/反馈；主表无 JSON 和图形，源码版可另生成必需的定长扩展。RV32IMC C3 为已有静态板测目标，不是 S31 映像加载器|
+|静态 `--emit staticlib`|本机或受支持的 Rust 裸机目标；C ABI 1|时钟、日志、计时器、主按键/反馈；主表无 JSON 和图形，`dev.2` 可另生成必需的定长扩展。RV32IMC C3 为已有静态板测目标，不是 S31 映像加载器|
 |静态 `--emit rust`|应用源码作为独立 Cargo 依赖，宿主实现 `sdk::Host`|按实现提供请求、扩展和图形；最终链接、分配器、栈与设备初始化由宿主负责|
 
 首次构建需匹配的 Rust 工具链、目标库、Cargo 依赖及宿主链接器。缓存齐全后再加 `--offline --locked`。
@@ -111,9 +111,9 @@ cargo run --manifest-path examples/rust/Cargo.toml --locked
 
 从 `meter/.embedts-src/meter/index.d.ts` 看签名，同目录的 `package.json` 把 `@example/meter/io` 的 `read` 映射到 `meter.read` v3，`mark` 到可选 `meter.mark` v2。导出报告应显示前者在 `requires`，后者在 `optional`。宿主必须实现读取，标记能力可缺省；没有扩展的桌面和产品固件不应冒充仪表。GPIO、裸 I²C、SPI、PWM、UART、ADC 或网络也应由需要它们的宿主定义访问范围，不把具体引脚塞进标准 SDK。原生应用和固件同信任级。
 
-## 源码版：同一份 TS 接模拟服务、C 和 Rust 宿主
+## 同一份 TS 接模拟服务、C 和 Rust 宿主
 
-以下命令不适用于已发布的 `0.6.0-dev.1` CLI。请使用包含 `contract` 和 `--native-services` 的源码构建或对应工具包。可用 `"$cli" --help` 确认；不必替换现有 SDK。示例只做温度分类，不驱动硬件。先运行到桌面回放，再按需选择 C 或 Rust 路径。需要 Rust 工具链，C 路径另需 C11 编译器。
+以下命令需要 `0.6.0-dev.2` 或包含 `contract` 和 `--native-services` 的更新版本。可直接用上面的独立工具包，也可用 `cargo install embedts-builder --version '=0.6.0-dev.2' --locked` 安装 CLI，设置 `cli=embedts` 并将 `sdk` 指向同版工具包的 `sdk/`。这与开头 Cargo + npm 的 `dev.1` 组合不同。示例只做温度分类，不驱动硬件。先运行到桌面回放，再按需选择 C 或 Rust 路径。需要 Rust 工具链，C 路径另需 C11 编译器。
 
 ```sh
 "$cli" init room --template native --sdk "$sdk"

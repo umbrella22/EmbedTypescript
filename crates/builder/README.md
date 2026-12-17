@@ -7,13 +7,12 @@
 需要 Rust 1.100+、Cargo 和系统链接器。标准 CLI 保留 USB 部署；实时模拟器额外需要 C 工具链和 libclang。只做模拟时可加 `--no-default-features`。不需要检出 EmbedTypescript、dangoOS 或 EmbedScope。
 
 ```sh
-cargo install embedts-builder --version 0.6.0-dev.1 --locked --features scope
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
-embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
+cargo install embedts-builder --version '=0.6.0-dev.2' --locked --features scope
+embedts init counter --sdk /path/to/embedts-kit/sdk
 embedts dev counter/scripts/main.tsx --scope --port 0
 ```
 
-模板导入 `@embedts/sdk`，因此使用 npm 包的 `abi4` 子目录。不用 npm 时，也可以让 `--sdk` 指向独立工具包的 `sdk/` 目录（包含 `package.json`、`LICENSE` 和 `src/`）。SDK 不是 Rust 编译依赖。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
+将示例路径替换为[同版工具包](https://github.com/umbrella22/EmbedTypescript/releases/tag/embedts-v0.6.0-dev.2)解压后的 `sdk/` 目录。SDK 不是 Rust 编译依赖。若 npm 已发布同版本，也可使用 `--sdk node_modules/@embed-typescript/sdk/abi4`，模板导入的是 `@embedts/sdk`。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
 
 ## 独立工具包
 
@@ -37,7 +36,7 @@ python3 scripts/check_standalone.py --distribution target/kit --receipt target/k
 
 ## 独立静态应用
 
-**源码版**：`embedts init room --template native` 创建可在仓库外运行的温度分类示例。`embedts contract room/scripts/main.ts` 导出实际使用的定长扩展签名；静态构建加 `--native-services` 可生成 C 回调声明或 Rust trait。见[从模板跑通 C 和 Rust 宿主](../../docs/guides/first-app.md)和[契约边界](../../docs/integration/native-services.md)。
+`embedts init room --template native` 创建可在仓库外运行的温度分类示例。`embedts contract room/scripts/main.ts` 导出实际使用的定长扩展签名；静态构建加 `--native-services` 可生成 C 回调声明或 Rust trait。见[从模板跑通 C 和 Rust 宿主](../../docs/guides/first-app.md)和[契约边界](../../docs/integration/native-services.md)。
 
 `embedts build src/main.ts --mode static --target TRIPLE --emit staticlib --out NEW_DIR` 生成 C 归档、头文件、能力与内存报告。换成 `--emit rust` 生成独立 Cargo 源码包。可传 `--launcher PATH` 复用同一入口的服务策略。`--no-default-features` 也可编译 CLI（无串口传输）。[完整示例和 ABI](../../docs/integration/static-host.md)。
 

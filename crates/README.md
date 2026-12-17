@@ -19,7 +19,12 @@
 
 手动执行构建不会发布。若需补发，在原产物过期前从 `main` 运行 **Publish toolchain release**，输入原标签推送触发的 **Toolchain distributions** 运行 ID。它只复用该次构建，不覆盖不同内容的同名附件。仓库外复现时，在一次性源码副本中执行 `python3 scripts/stamp_toolchain.py embedts-v<版本>`，再用 `cargo build --release --locked -p embedts-builder` 构建。
 
-发布 crate 时先检查 `cargo package --list`，按 **device → ui-rslvgl / runtime → builder** 的依赖顺序对有变化的包执行 `cargo publish --locked --dry-run`，确认后再发布并等待索引可用。适配器用 `--manifest-path crates/ui-rslvgl/Cargo.toml`；构建器增加 `--features scope` 验证可选依赖。发布后在仓库外用 `cargo install embedts-builder --version <版本> --locked --features scope` 复测，不使用路径补丁。
+### 发布 Rust 包
+
+1. 更新有变化的 crate 版本和用到新接口的最低依赖版本，提交相关锁文件。Builder 与 Runtime 保持同版，同时同步工具链及内部 SDK 的版本；这不发布 npm。Device 和 UI 可独立升级。注册表版本取自清单，不由 CI 猜测兼容级别。
+2. 用 `python3 scripts/release_crates.py --tag crates-v<版本>` 或手动运行 [Publish Rust crates](../.github/workflows/crates.yml) 演练。检查输出的包名、版本和 SHA-256。脚本比较 crates.io 实包的源码、有效清单和 CLI 锁文件。同版不同内容、版本倒退或无意义的升版会报错。只在仓库外的临时副本中合并工作区，让 Cargo 同时验证尚未上线的依赖及 `scope`。
+3. 确认发布后，在 `main` 已包含的提交上推送 `crates-v<本批次某个待发版本>`。一个标签发布**这批所有待发包**。只有标签自身的检查和演练都通过才会申请 crates.io 短期凭据。四个包的 Trusted Publisher 均需绑定 `umbrella22/EmbedTypescript`、`crates.yml`、环境 `crates-io`，该环境只允许 `crates-v*` 标签。
+4. 按 **device → runtime → ui-rslvgl → builder** 发布，逐包核对演练摘要及索引。失败时检查日志，修复临时问题后重跑原任务，已确认的包不会重复上传；不要移动标签。发布后用 [仓库外验证](../scripts/check_crates.sh) 安装标准和 `scope` 版 CLI，测试原生模板和无屏宿主。
 
 ## 本地开发
 

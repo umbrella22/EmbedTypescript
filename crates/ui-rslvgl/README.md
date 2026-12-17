@@ -8,7 +8,7 @@
 
 启用 `escope` 后，`Adapter` 实现 `escope_lvgl::TreeSource`。布局变化刷新节点 revision，外部布局或样式更新后由宿主调用 `layout_changed`。节点读取得在 LVGL 线程上执行，宿主保留 EmbedScope 传输和画面采集。
 
-通过 `embedts-ui-rslvgl = "0.1.0"` 接入，不需要检出 EmbedTS。宿主使用 `rs_lvgl_sys 0.8` 的同一套原生配置，启用 label、button、bar、slider、switch、image 控件。`Adapter::new` 默认单屏预算 16；配置 `.with_budget(32)` 后才能声明 `view.widgets32` v1。宿主通过 `unsafe with_fonts([body, title, heading])` 绑定三个字体槽，字体必须活得比适配器久。值事件与样式使用 `view.controls` v1，显式释放使用 `view.unmount` v1。测试使用 vendored LVGL 配置，在主机的内存显示器上检查控件创建、点击、更新和退出。
+通过 `embedts-ui-rslvgl = "0.1.1"` 接入，不需要检出 EmbedTS。宿主使用 `rs_lvgl_sys 0.8` 的同一套原生配置，启用 label、button、bar、slider、switch、image 控件。`Adapter::new` 默认单屏预算 16；配置 `.with_budget(32)` 后才能声明 `view.widgets32` v1。宿主通过 `unsafe with_fonts([body, title, heading])` 绑定三个字体槽，字体必须活得比适配器久。值事件与样式使用 `view.controls` v1，显式释放使用 `view.unmount` v1。测试使用 vendored LVGL 配置，在主机的内存显示器上检查控件创建、点击、更新和退出。
 
 ```sh
 cargo test --manifest-path crates/ui-rslvgl/Cargo.toml --locked --features escope
