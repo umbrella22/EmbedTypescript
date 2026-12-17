@@ -56,7 +56,9 @@ pub fn remainder(value: f64, divisor: f64) -> f64 {
         };
         return f64::from_bits(f64::from(remainder).to_bits() | (bits & SIGN));
     }
-    value % divisor
+    // On Linux, '%' can pull compiler_builtins' fmod and its unwinder
+    // into a no_std C archive. Use the existing pure Rust math dependency.
+    libm::fmod(value, divisor)
 }
 
 #[inline]
@@ -141,6 +143,7 @@ mod tests {
             f64::NAN,
         ] {
             for divisor in [
+                1.0,
                 12.0,
                 -12.0,
                 0.0,

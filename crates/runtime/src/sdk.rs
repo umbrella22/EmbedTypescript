@@ -345,11 +345,26 @@ fn to_uint32(value: f64) -> u32 {
     if !value.is_finite() {
         return 0;
     }
-    (if value < 0.0 {
+    let integer = if value < 0.0 {
         -floor(-value)
     } else {
         floor(value)
-    } % 4_294_967_296.0) as i64 as u32
+    };
+    libm::fmod(integer, 4_294_967_296.0) as i64 as u32
+}
+
+#[test]
+fn uint32_truncates_before_wrapping() {
+    for (input, expected) in [
+        (-0.9, 0),
+        (-1.9, u32::MAX),
+        (4_294_967_297.5, 1),
+        (-4_294_967_297.5, u32::MAX),
+        (f64::NAN, 0),
+        (f64::INFINITY, 0),
+    ] {
+        assert_eq!(to_uint32(input), expected);
+    }
 }
 
 pub fn rgb(value: f64) -> f64 {
