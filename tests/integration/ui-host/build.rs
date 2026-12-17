@@ -27,6 +27,8 @@ fn main() {
         ("reactive", PathBuf::from("reactive.tsx")),
         ("dashboard", PathBuf::from("dashboard/scripts/main.tsx")),
         ("signals", PathBuf::from("signals.tsx")),
+        ("stability", PathBuf::from("stability.tsx")),
+        ("guard_order", PathBuf::from("guard_order.tsx")),
         ("pulse", PathBuf::from("pulse/scripts/main.tsx")),
         ("page", PathBuf::from("page.tsx")),
         ("leases", PathBuf::from("leases.tsx")),
@@ -51,13 +53,18 @@ fn main() {
             assert!(generated.contains(".scene(") && !full.contains(".scene("));
             fs::write(out_dir.join("control.rs"), full).unwrap();
         }
-        if name == "signals" {
+        let mut generated = generated;
+        if name == "stability" {
+            // Instrument the sole string-valued computation *after* purity analysis.
+            let start = "|| -> sdk::Result<&'static str> {";
+            assert_eq!(generated.matches(start).count(), 1);
+            generated = generated.replace(start, &format!("{start} super::count(\"compute\");"));
+        }
+        if matches!(name, "signals" | "stability") {
             // Count actual evaluated nodes in this fixture, not the number of
             // renderer calls. No counters or callbacks are linked on device.
-            let measured = generated.replace("sdk::view::Node::new(", "super::measured_node(");
-            fs::write(out_dir.join("signals.rs"), measured).unwrap();
-        } else {
-            fs::write(out_dir.join(format!("{name}.rs")), generated).unwrap();
+            generated = generated.replace("sdk::view::Node::from_parts(", "super::measured_node(");
         }
+        fs::write(out_dir.join(format!("{name}.rs")), generated).unwrap();
     }
 }

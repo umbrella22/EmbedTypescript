@@ -12,7 +12,7 @@
 ## 独立使用与发布
 
 - 固件只需 `embedts-device` 和 `embedts-ui-rslvgl`（首发均为 `0.1.0`），由消费项目的 `Cargo.lock` 锁定；不要在固件中打开 `codegen`。
-- `embedts-builder` 和 `embedts-runtime` 的首发为 `0.6.0-dev.1`。构建器精确依赖同版 Runtime，发布新版本时同步更新 `builder/Cargo.toml`。运行模拟器见[独立安装](../docs/preview.md)。
+- `embedts-builder` 和 `embedts-runtime` 的首发为 `0.6.0-dev.1`。构建器精确依赖同版 Runtime，发布新版本时同步更新 `builder/Cargo.toml`。运行模拟器见[独立安装](../docs/guides/preview.md)。
 - 内部依赖同时声明 `path` 和 `version`，仓库内联调走本地，Cargo 打包后只保留版本。模板从各自 crate 内嵌入；`Cargo.toml.in` 和 `Cargo.lock.in` 只在生成应用工程时才使用原文件名，避免 Cargo 把模板目录当作嵌套包排除。
 
 发布时先检查 `cargo package --list`，按 **device → ui-rslvgl / runtime → builder** 的依赖顺序对有变化的包执行 `cargo publish --locked --dry-run`，确认后再发布并等待索引可用。适配器用 `--manifest-path crates/ui-rslvgl/Cargo.toml`；构建器增加 `--features scope` 验证可选依赖。发布后在仓库外用 `cargo install embedts-builder --version <版本> --locked --features scope` 复测，不使用路径补丁。
@@ -30,4 +30,4 @@ cargo test --manifest-path crates/ui-rslvgl/Cargo.toml --locked
 
 默认构建产物位于仓库根目录的 `target/`。`cargo clean` 会清除此目录，需保留的发行包和验收记录请放到工作区外。
 
-接入新宿主可从[无屏测试](../tests/integration/headless/)和[宿主 ABI](../docs/host-abi.md)开始。完整的验证步骤见[测试指南](../tests/README.md)。
+接入新宿主可从[无屏测试](../tests/integration/headless/)和[宿主 ABI](../docs/integration/host-abi.md)开始。完整的验证步骤见[测试指南](../tests/README.md)。

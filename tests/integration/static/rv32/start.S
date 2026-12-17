@@ -1,6 +1,10 @@
 .section .text.start,"ax"
 .globl _start
 _start:
+#ifdef __riscv_flen
+    li t0, (1 << 13) /* FS=Initial: allow floating point in the Spike harness. */
+    csrs mstatus, t0
+#endif
     la t0, __bss_start
     la t1, __bss_end
 1:  bgeu t0, t1, 2f

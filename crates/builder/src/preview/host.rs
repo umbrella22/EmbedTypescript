@@ -5,6 +5,7 @@ extern crate alloc;
 mod abi;
 #[allow(unused_parens, unused_variables, non_snake_case)]
 mod app;
+mod damage;
 mod device_wire;
 mod font;
 mod memory;
@@ -12,6 +13,7 @@ mod number;
 mod pipe;
 mod raster;
 mod sdk;
+mod services;
 mod surface;
 mod touch;
 mod view_wire;
@@ -43,6 +45,7 @@ async fn suspend() {
 }
 
 struct Fixture {
+    services: services::Tape,
     args: Value,
     view: VecDeque<[u32; 3]>,
     touch: VecDeque<[u32; 4]>,
@@ -54,6 +57,7 @@ impl Fixture {
         let mut data: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let obj = data.as_object_mut().ok_or("expected a JSON object")?;
         let args = obj.remove("args").unwrap_or(json!({}));
+        let services = services::Tape::parse(obj.remove("services"))?;
         let events: Vec<[u32; 3]> = serde_json::from_value(obj.remove("view").unwrap_or(json!([])))
             .map_err(|_| "expected view: [[poll,index,value], ...]")?;
         let touch: Vec<[u32; 4]> = serde_json::from_value(obj.remove("touch").unwrap_or(json!([])))
@@ -77,6 +81,7 @@ impl Fixture {
             return Err("invalid fixture: check keys, ranges and event order".into());
         }
         Ok(Self {
+            services,
             args,
             view: events.into(),
             motion: samples.into(),
@@ -270,17 +275,25 @@ impl sdk::Host for Desktop {
     }
     fn local_supports(&self, op: &str, v: u16) -> Option<bool> {
         Some(
-            v == 1
-                && match op {
-                    "view" | "view.canvas" | "view.controls" | "view.unmount"
-                    | "view.widgets32" | "display" | "display.waveform" | "input.wait" => true,
-                    "sensor.motion" => {
-                        self.sequence.get() != 0 || !self.fixture.borrow().motion.is_empty()
-                    }
-                    "power.battery" => self.fixture.borrow().battery.is_some(),
-                    _ => false,
-                },
+            self.fixture.borrow().services.supports(op, v)
+                || v == 1
+                    && match op {
+                        "view" | "view.canvas" | "view.controls" | "view.unmount"
+                        | "view.widgets32" | "display" | "display.waveform" | "input.wait" => true,
+                        "sensor.motion" => {
+                            self.sequence.get() != 0 || !self.fixture.borrow().motion.is_empty()
+                        }
+                        "power.battery" => self.fixture.borrow().battery.is_some(),
+                        _ => false,
+                    },
         )
+    }
+    async fn request_json(&self, op: &str, args: &str) -> Result<Value> {
+        let _scope = memory::Scope::enter(false);
+        self.fixture
+            .borrow_mut()
+            .services
+            .request(op, args, self.clock.get(), self.live)
     }
     async fn request_device(&self, cmd: Command) -> Result<sdk::device::Reply> {
         let _scope = memory::Scope::enter(false);
@@ -422,14 +435,30 @@ impl sdk::Host for Desktop {
             let mut runs = Vec::<u32>::new();
             // A new lease must not inherit pixels from the previous owner when
             // replaying forward or seeking backwards in the inspector.
-            let damage = if self.first.replace(false) {
+            let first = self.first.replace(false);
+            let damage = if first {
                 Some([0, 0, s.width, s.height])
             } else {
                 s.damage
             };
+            let regions = damage.into_iter().filter(|_| first).chain(
+                s.windows.regions().iter().filter(|_| !first).map(|r| {
+                    [
+                        r.x as usize,
+                        r.y as usize,
+                        r.end_x as usize,
+                        r.end_y as usize,
+                    ]
+                }),
+            );
             if self.live {
-                if let Some([x, y, right, bottom]) = damage {
-                    let mut patch = Vec::with_capacity(8 + (right - x) * (bottom - y) * 2);
+                // All windows travel as one request and publish exactly once.
+                let bytes = regions
+                    .clone()
+                    .map(|[x, y, r, b]| 8 + (r - x) * (b - y) * 2)
+                    .sum();
+                let mut patch = Vec::with_capacity(bytes);
+                for [x, y, right, bottom] in regions {
                     for coordinate in [x, y, right, bottom] {
                         patch.extend((coordinate as u16).to_le_bytes());
                     }
@@ -438,6 +467,8 @@ impl sdk::Host for Desktop {
                             patch.extend(pixel.to_le_bytes());
                         }
                     }
+                }
+                if !patch.is_empty() {
                     call(pipe::PATCH, &patch)?;
                 }
             } else {
@@ -453,9 +484,13 @@ impl sdk::Host for Desktop {
                         }
                     }
                 }
-                self.publish(
-                    json!({"kind":"canvas","damage":damage,"writes":s.writes,"runs":runs}),
-                );
+                // Keep the self-contained bounding-box RLE for trace readers.
+                let mut frame =
+                    json!({"kind":"canvas","damage":damage,"writes":s.writes,"runs":runs});
+                if !first && s.windows.regions().len() > 1 {
+                    frame["regions"] = json!(regions.collect::<Vec<_>>());
+                }
+                self.publish(frame);
             }
             damage.is_some()
         };
@@ -518,13 +553,16 @@ fn main() -> Result<()> {
             &(std::mem::size_of_val(&*program) as u64).to_le_bytes(),
         )?;
         let mut last = None;
+        let mut max_poll_us = 0;
         loop {
             let before = host.clock.get();
+            let started = Instant::now();
             let result = {
                 let _app = memory::Scope::enter(true);
                 program.as_mut().poll(&mut cx)
             };
             let now = Instant::now();
+            max_poll_us = max_poll_us.max(now.duration_since(started).as_micros());
             if result.is_ready() || last.is_none_or(|t| now.duration_since(t).as_millis() >= 500) {
                 let [live, peak, count] = memory::snapshot();
                 let canvas = host
@@ -534,13 +572,14 @@ fn main() -> Result<()> {
                     .map_or(0, |s| s.pixels.len() * 2);
                 call(
                     pipe::MEMORY,
-                    format!("app live={live} peak={peak} allocations={count} canvas={canvas} B")
+                    format!("app live={live} peak={peak} allocations={count} canvas={canvas} B max_host_poll_us={max_poll_us}")
                         .as_bytes(),
                 )?;
                 last = Some(now);
             }
             if let Poll::Ready(result) = result {
-                return result;
+                result?;
+                return host.fixture.borrow().services.check(true);
             }
             let delay = (host.clock.get() - before).saturating_sub(host.prepaid.take());
             if delay != 0 {
@@ -550,6 +589,7 @@ fn main() -> Result<()> {
     }
     let mut done = false;
     let mut polls = 0;
+    let mut max_poll_us = 0;
     let mut frames = String::new();
     for step in 0..steps {
         let start = Instant::now();
@@ -558,6 +598,7 @@ fn main() -> Result<()> {
             program.as_mut().poll(&mut cx)
         };
         let elapsed = start.elapsed().as_micros() as u64;
+        max_poll_us = max_poll_us.max(elapsed);
         polls += 1;
         if let Some(mut frame) = host.frame.take() {
             frame["step"] = json!(step);
@@ -585,13 +626,16 @@ fn main() -> Result<()> {
         }
     }
     let fixture = host.fixture.borrow();
+    fixture.services.check(done)?;
     let [live, peak, allocations] = memory::snapshot();
-    let meta = json!({
+    let mut meta = json!({
+        "max_host_poll_us":max_poll_us, "virtual_ms":host.clock.get(),
         "app_live_bytes":live,"app_peak_bytes":peak,"app_allocations":allocations,"unused_touch":fixture.touch.len(),
         "size":size, "polls":polls, "done":done,
         "future_bytes":std::mem::size_of_val(&*program), "logs":*host.logs.borrow(),
         "unused_view":fixture.view.len(), "unused_motion":fixture.motion.len()
     });
+    fixture.services.report(&mut meta);
     println!(
         "polls={polls} complete={done} virtual_ms={} unused_view={} unused_motion={}",
         host.clock.get(),

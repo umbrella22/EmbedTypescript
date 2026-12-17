@@ -42,6 +42,7 @@ pub(crate) enum Delivery {
     Dynamic(AppTarget),
     Preview,
     Static,
+    NativeStatic,
 }
 impl Delivery {
     pub fn validate(self, config: &Value) -> Result<()> {
@@ -56,7 +57,7 @@ impl Delivery {
                 "target profile mismatch: requested {pin}, selected {}",
                 target.name()
             )),
-            Self::Static => Err(format!(
+            Self::Static | Self::NativeStatic => Err(format!(
                 "target profile mismatch: remove the dynamic profile {pin} for static delivery"
             )),
         }

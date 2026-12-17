@@ -8,6 +8,8 @@ mod abi;
 #[allow(unused_imports, unused_parens, unused_variables, non_snake_case)]
 mod app;
 mod bridge;
+#[cfg(feature = "scene")]
+mod damage;
 #[allow(dead_code)]
 mod device_wire;
 mod instance;

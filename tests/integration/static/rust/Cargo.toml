@@ -9,3 +9,6 @@ publish = false
 
 [dependencies]
 embedts-app = { path = "app" }
+
+[features]
+native-services = []

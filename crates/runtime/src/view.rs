@@ -5,7 +5,7 @@ use crate::{
     number::i32_value,
     view_wire::{self as wire, Change, WidgetSpec},
 };
-use alloc::{rc::Rc, string::String, vec::Vec};
+use alloc::{borrow::Cow, rc::Rc, string::String, vec::Vec};
 use core::cell::{Ref, RefCell};
 
 // A component is flattened into the page. Only components with hooks need
@@ -19,11 +19,11 @@ struct Scope {
 
 #[derive(Clone)]
 pub struct Node {
-    key: String,
-    text: String,
+    key: Cow<'static, str>,
+    text: Cow<'static, str>,
     position: [i32; 2],
     size: [i32; 2],
-    click: Option<String>,
+    click: Option<Cow<'static, str>>,
     scope: Option<Rc<Scope>>,
     appearance: Option<&'static Appearance<'static>>,
     value: u8,
@@ -33,6 +33,17 @@ pub struct Node {
 
 impl Node {
     pub fn new(key: String, text: String, bounds: [f64; 4], click: Option<String>) -> Result<Self> {
+        Self::from_parts(key.into(), text.into(), bounds, click.map(Cow::Owned))
+    }
+
+    // TSX literals live in the application image. A computed String still
+    // moves into the snapshot, which may outlive both render and host awaits.
+    pub fn from_parts(
+        key: Cow<'static, str>,
+        text: Cow<'static, str>,
+        bounds: [f64; 4],
+        click: Option<Cow<'static, str>>,
+    ) -> Result<Self> {
         let [x, y, width, height] = bounds;
         let size = [i32_value(width)?, i32_value(height)?];
         if size[0] <= 0 || size[1] <= 0 {
@@ -243,7 +254,8 @@ async fn drain<H: Host>(sdk: &Context<'_, H>, mounted: &Mounted) -> Result<Vec<S
         .map(|index| {
             nodes
                 .get(usize::from(index))
-                .and_then(|node| node.click.clone())
+                .and_then(|node| node.click.as_deref())
+                .map(String::from)
                 .ok_or_else(|| "invalid view action index".into())
         })
         .collect::<Result<Vec<_>>>()?;
@@ -272,7 +284,7 @@ fn updates<'a>(
             value: (old.value != new.value).then_some(new.value),
             position: (old.position != new.position).then_some(new.position),
             size: (old.size != new.size).then_some(new.size),
-            text: (old.text != new.text).then_some(new.text.as_str()),
+            text: (old.text != new.text).then_some(new.text.as_ref()),
         }
     }))?)
 }
@@ -361,7 +373,7 @@ async fn dispatch_values<H: Host>(
             changed |= 1u32 << index;
         }
         node.value = value;
-        action(node.click.clone().unwrap(), value.into())?;
+        action(String::from(node.click.as_deref().unwrap()), value.into())?;
     }
     Ok(changed)
 }

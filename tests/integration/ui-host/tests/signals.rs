@@ -5,6 +5,7 @@ use embedts_device::{
 };
 use embedts_runtime::sdk;
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     future::Future,
     pin::pin,
@@ -24,13 +25,13 @@ mod signals {
 
 thread_local! {static COUNT:Cell<usize>=const {Cell::new(0)};}
 fn measured_node(
-    key: String,
-    text: String,
+    key: Cow<'static, str>,
+    text: Cow<'static, str>,
     bounds: [f64; 4],
-    click: Option<String>,
+    click: Option<Cow<'static, str>>,
 ) -> sdk::Result<sdk::view::Node> {
     COUNT.set(COUNT.get() + 1);
-    sdk::view::Node::new(key, text, bounds, click)
+    sdk::view::Node::from_parts(key, text, bounds, click)
 }
 #[derive(Default)]
 struct Host {

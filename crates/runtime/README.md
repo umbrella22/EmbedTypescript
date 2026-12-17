@@ -8,4 +8,4 @@
 
 Rust 宿主通过 `embedts-runtime = "=0.6.0-dev.1"` 接入。`codegen` 仅供构建器读取生成工程所需的模板，固件和普通宿主无需启用。
 
-见[宿主契约](../../docs/host-abi.md)和[无屏实例](../../tests/integration/headless/src/main.rs)。从仓库根执行 `cargo run --locked --offline --manifest-path tests/integration/headless/Cargo.toml`，预期输出 `elapsed=25 pressed=true`。这是开发宿主；独立工程与 `local-capabilities` 的查询语义见 [Freedom 静态宿主](../../docs/freedom.md)。
+见[宿主契约](../../docs/integration/host-abi.md)和[无屏实例](../../tests/integration/headless/src/main.rs)。从仓库根执行 `cargo run --locked --offline --manifest-path tests/integration/headless/Cargo.toml`，预期输出 `elapsed=25 pressed=true`。这是开发宿主；独立工程与 `local-capabilities` 的查询语义见 [静态宿主指南](../../docs/integration/static-host.md)。

@@ -33,6 +33,53 @@ class DesktopPreview(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads((self.root / output / 'trace.json').read_text())
 
+    def test_headless_tape_is_ordered_versioned_and_excludes_payloads(self):
+        meter = ROOT / 'examples/water-meter'
+        source = meter / 'main.ts'
+        fixture = json.loads((meter / 'input.json').read_text())
+        data = self.dev(source, 'meter', fixture)
+        self.assertEqual(data['frames'], [])
+        meta = data['meta']
+        self.assertEqual(meta['logs'], ['queued 12 L'])
+        self.assertEqual(meta['app_live_bytes'], 0)
+        self.assertEqual(meta['unused_services'], 0)
+        self.assertEqual(meta['services'], [
+            dict(name='water.read', version=1, ms=0, status='ok'),
+            dict(name='water.enqueue', version=1, ms=0, status='ok')])
+        read, enqueue = fixture['services']
+        for index, (steps, reason) in enumerate([
+            ([dict(read, version=2)], 'wrong version'),
+            ([dict(read, name='unknown')], 'undeclared service'),
+            ([dict(read, error='extra')], 'invalid service fixture'),
+            ([enqueue, read], 'order or arguments differ'),
+            ([read, dict(enqueue, args=[1000, 1012, 11])], 'differ at index 1'),
+            ([read, enqueue, read], 'unused service responses'),
+        ]):
+            out = f'bad-{index}'
+            self.dev(source, out, {'services': steps}, failure=reason)
+            self.assertFalse((self.root / out).exists())
+        self.dev(source, 'missing', failure='service order or arguments differ')
+
+    def test_headless_scripted_failure_is_catchable_but_mismatch_is_fatal(self):
+        shutil.copytree(ROOT / 'examples/water-meter/port', self.root / 'port')
+        (self.root / 'embedts.workspace.json').write_text('{"packages":["port"]}')
+        (self.root / 'read.ts').write_text('''
+            import { read } from "@example/water/meter";
+            import { print, sleep } from "@embedts/sdk/system";
+            export async function main():Promise<void>{
+              await sleep(25);
+              try { await read(); } catch { print("retry"); }
+            }
+        ''')
+        error = dict(name='water.read', version=1, args=[], error='private host detail')
+        data = self.dev('read.ts', 'read', {'services':[error]})
+        self.assertEqual(data['meta']['logs'], ['retry'])
+        self.assertNotIn('private host detail', json.dumps(data))
+        self.assertEqual(data['meta']['services'][0]['status'], 'error')
+        self.assertEqual(data['meta']['services'][0]['ms'], 25)
+        self.dev('read.ts', 'bad', {'services':[dict(error, args=[1])]},
+                 failure='service order or arguments differ')
+
     def test_view_input_and_bad_event(self):
         fixture = json.loads((UI / 'signals.input.json').read_text())
         source = UI / 'signals.tsx'
@@ -48,15 +95,56 @@ class DesktopPreview(unittest.TestCase):
         self.assertFalse((self.root / 'bad').exists())
 
     def test_rgb565_deltas_and_sequential_leases(self):
-        data = self.dev(UI / 'pulse/scripts/main.tsx', 'pulse', steps=2)
+        data = self.dev(UI / 'pulse/scripts/main.tsx', 'pulse', steps=97)
         self.assertFalse(data['meta']['done'])
         self.assertEqual(data['frames'][1]['damage'], [48, 212, 70, 268])
-        for frame, area in zip(data['frames'], [480 * 480, 22 * 56], strict=True):
+        for frame, area in zip(data['frames'][:2], [480 * 480, 22 * 56], strict=True):
             self.assertEqual(len(frame['runs']) % 2, 0)
             self.assertEqual(sum(frame['runs'][::2]), area)
+        jump = data['frames'][96]
+        self.assertEqual(jump['damage'], [48, 212, 446, 268])
+        self.assertEqual(sum(jump['runs'][::2]), 398 * 56)
+        self.assertEqual(jump['writes'], 3736)
+        self.assertEqual(sorted(jump['regions']), [
+            [48, 212, 60, 268], [60, 231, 66, 249],
+            [428, 212, 440, 268], [440, 231, 446, 249]])
         data = self.dev(UI / 'leases.tsx', 'leases')
         self.assertEqual(data['meta']['logs'], ['leases blocked=40 frames=20'])
         self.assertEqual([frame['kind'] for frame in data['frames']], ['mount', 'unmount', 'canvas'] * 20)
+
+    def test_idle_page_keeps_lifecycle_and_native_bit_31(self):
+        labels = ''.join(f'<label key="k{i}" text={{hot.get() ? "hot" : "cool"}} />'
+                         for i in range(31))
+        (self.root / 'idle.tsx').write_text('''
+        import {runPage, signal, computed} from "@embedts/sdk/view";
+        import {print, sleep} from "@embedts/sdk/system";
+        export async function main(): Promise<void> {
+          const x=signal(50);
+          const hot=computed(()=>x.get()>55);
+          let i=0;
+          await runPage(()=><view onMount="enter" onUnmount="exit">
+            <column x={0} y={0} width={300} height={448}>
+        ''' + labels + '''
+              <switch key="s" checked={hot.get()} onChange="toggle"/>
+            </column>
+          </view>, (action,value)=>{print(action);}, async()=>{
+            await sleep(1); i++;
+            if(i===32)x.set(51);
+            if(i===64)x.set(56);
+            return i<=100;
+          });
+        }''')
+        result = self.dev('idle.tsx', 'idle', {'view': [[12, 31, 1]]}, steps=512)
+        self.assertTrue(result['meta']['done'])
+        self.assertEqual(result['meta']['logs'], ['enter', 'toggle', 'exit'])
+        self.assertEqual(result['meta']['app_live_bytes'], 0)
+        mount, restore, update, end = [f for f in result['frames'] if f['kind'] != 'input']
+        self.assertEqual([f['kind'] for f in (mount, restore, update, end)],
+                         ['mount', 'render', 'render', 'unmount'])
+        self.assertEqual(restore['nodes'], mount['nodes'])
+        self.assertEqual(update['ms'], 64)
+        self.assertEqual(update['nodes'][31]['value'], 1)
+        self.assertEqual([n['text'] for n in update['nodes'][:31]], ['hot'] * 31)
 
     def test_mixed_list_updates_only_for_changed_signals(self):
         source = UI / 'mixer/scripts/main.tsx'

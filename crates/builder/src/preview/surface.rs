@@ -1,5 +1,7 @@
-//! Desktop RGB565 reference surface. Independent from the device damage
-//! planner: clip incoming commands here, then count actual pixel writes.
+//! Desktop RGB565 reference surface. Clip commands and count actual writes
+//! independently of the plan. Track transport windows only after rasterizing.
+use crate::damage::{Bounds, Damage};
+
 #[derive(Debug)]
 pub struct Surface {
     pub width: usize,
@@ -7,6 +9,7 @@ pub struct Surface {
     pub pixels: Vec<u16>,
     pub writes: usize,
     pub damage: Option<[usize; 4]>,
+    pub windows: Damage,
 }
 
 impl Surface {
@@ -18,12 +21,14 @@ impl Surface {
             pixels: vec![0; width * height],
             writes: 0,
             damage: None,
+            windows: Damage::default(),
         }
     }
 
     pub fn begin(&mut self, color: u32) {
         self.writes = 0;
         self.damage = None;
+        self.windows = Damage::default();
         self.fill([0, 0, self.width as i32, self.height as i32], color);
     }
 
@@ -43,6 +48,12 @@ impl Surface {
         self.damage = Some(match self.damage {
             Some([a, b, c, d]) => [left.min(a), top.min(b), right.max(c), bottom.max(d)],
             None => [left, top, right, bottom],
+        });
+        self.windows.add(Bounds {
+            x: left as i32,
+            y: top as i32,
+            end_x: right as i32,
+            end_y: bottom as i32,
         });
         let pixel =
             (((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 31)) as u16;

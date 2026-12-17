@@ -6,6 +6,10 @@ use std::{
 };
 
 #[allow(unused_parens, unused_variables, unused_imports)]
+#[expect(
+    clippy::eq_op,
+    reason = "semantics.ts deliberately serializes 0 / 0 (NaN)"
+)]
 mod language {
     include!(concat!(env!("OUT_DIR"), "/semantics.rs"));
 }

@@ -97,10 +97,14 @@ impl Drop for App {
 }
 
 struct Server {
+    size: [u16; 2],
     device: Device,
     clients: HashMap<u32, Client>,
     session: u32,
     generation: u64,
+    // A watch session can outlive the entire LVGL instance. Never reuse an
+    // earlier screen's tree revision or frame number on reattachment.
+    retired_screen: (u32, u64),
     app: Option<App>,
     events: SyncSender<Event>,
 }
@@ -121,20 +125,31 @@ impl Server {
     }
     fn launch(&mut self, program: Program) -> Result<()> {
         let generation = self.generation + 1;
-        let app = App::launch(
-            program,
-            self.device.display.size,
-            generation,
-            self.events.clone(),
-        )?;
+        let needs_display = program.needs_display;
+        let app = App::launch(program, self.size, generation, self.events.clone())?;
         let future = app.future_bytes;
         self.app = Some(app);
         self.generation = generation;
-        self.device.display.reset();
+        // Allocate a simulated display only for a program that uses it. A
+        // failed rebuild must not tear down the old screen or its captures.
+        if needs_display {
+            // SAFETY: serve owns the only LVGL context on this thread.
+            let screen = self.device.display.get_or_insert_with(|| {
+                let mut screen = unsafe { Display::new(self.size) };
+                (screen.revision, screen.frame) = self.retired_screen;
+                screen
+            });
+            screen.reset();
+        } else if let Some(old) = self.device.display.take() {
+            self.retired_screen = (old.revision, old.frame);
+            for client in self.clients.values_mut() {
+                client.release_capture();
+            }
+        }
         self.device.logs.clear();
         let line = format!(
             "generation={generation} desktop future={future} B RGB565={} B",
-            self.device.display.pixels.len()
+            self.device.display.as_ref().map_or(0, |d| d.pixels.len())
         );
         eprintln!("{line}");
         self.log("embedts.dev", line);
@@ -142,27 +157,33 @@ impl Server {
     }
     fn stop(&mut self, message: String) {
         self.app.take();
-        self.device.display.close_canvas();
-        if self.device.display.mounted {
-            self.device.display.reset();
+        if let Some(display) = &mut self.device.display {
+            display.close_canvas();
+            if display.mounted {
+                display.reset();
+            }
         }
         eprintln!("{message}");
         self.log("embedts.dev", message);
     }
     fn service(&mut self, op: u8, bytes: Vec<u8>) -> Result<Vec<u8>> {
         match op {
-            pipe::VIEW => return self.device.display.view(&bytes),
+            pipe::VIEW => return self.device.screen()?.view(&bytes),
             pipe::PATCH => {
-                self.device.display.patch(&bytes)?;
-                self.device.display.interactive =
-                    self.app.as_ref().is_some_and(|a| a.program.interactive);
+                let screen = self.device.screen()?;
+                screen.patch(&bytes)?;
+                screen.interactive = self.app.as_ref().is_some_and(|a| a.program.interactive);
             }
-            pipe::CLOSED => self.device.display.close_canvas(),
+            pipe::CLOSED => self.device.screen()?.close_canvas(),
             pipe::MEMORY => self.log(
                 "embedts.memory",
                 String::from_utf8_lossy(&bytes).into_owned(),
             ),
             pipe::LOG => self.log("embedts.app", String::from_utf8_lossy(&bytes).into_owned()),
+            pipe::SERVICE => self.log(
+                "embedts.service",
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ),
             _ => return Err("unknown desktop request".into()),
         }
         Ok(Vec::new())
@@ -187,20 +208,26 @@ impl Server {
         }
     }
     fn step(&mut self) -> Duration {
-        self.device.display.advance(false);
+        if let Some(d) = &mut self.device.display {
+            d.advance(false);
+        }
         self.clients.retain(|_, client| {
-            if client.flush_tap(self.device.display.revision, false) {
+            if client.flush_tap(self.device.revision(), false) {
                 return true;
             }
             client.reset(&mut self.device);
             false
         });
-        let delay = Duration::from_millis(8);
+        let delay = Duration::from_millis(if self.device.display.is_some() {
+            8
+        } else {
+            100
+        });
         if let Some(app) = &mut self.app {
             if let Some(wake) = app.wake {
                 let left = wake.saturating_duration_since(Instant::now());
                 let reply = if let Some(started) = app.contact {
-                    self.device.display.contact(started, left.is_zero())
+                    Display::contact(self.device.display.as_mut(), started, left.is_zero())
                 } else {
                     left.is_zero().then(Vec::new)
                 };
@@ -269,12 +296,10 @@ pub unsafe fn serve(
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
     }
-    // SAFETY: only this single-threaded CLI loop owns LVGL. Background workers
-    // perform compilation and byte I/O, not rendering or Agent calls.
-    let display = unsafe { Display::new(size) };
     let mut server = Server {
+        size,
         device: Device {
-            display,
+            display: None,
             started: Instant::now(),
             boot,
             logs: Default::default(),
@@ -282,6 +307,7 @@ pub unsafe fn serve(
         clients: HashMap::new(),
         session: boot,
         generation: 0,
+        retired_screen: (1, 1),
         app: None,
         events: tx.clone(),
     };
@@ -361,7 +387,9 @@ pub unsafe fn serve(
                     .child
                     .wait()
                     .map_err(|e| e.to_string())?;
-                if !announced && !status.success() {
+                // In watch mode a headless program may fail its very first
+                // service call. Keep the log tail and allow a fixture repair.
+                if !announced && !status.success() && (!watch || server.device.display.is_some()) {
                     return Err(format!("desktop program stopped: {status}"));
                 }
                 server.stop(format!("desktop program stopped: {status}"));
@@ -387,8 +415,11 @@ pub unsafe fn serve(
             _ => (), // late messages from a retired process
         }
         if !announced
-            && (server.device.display.mounted
-                || server.device.display.canvas
+            && (server
+                .device
+                .display
+                .as_ref()
+                .is_some_and(|d| d.mounted || d.canvas)
                 || server.app.as_ref().is_none_or(|a| a.wake.is_some()))
         {
             let address = format!("tcp://{endpoint}");

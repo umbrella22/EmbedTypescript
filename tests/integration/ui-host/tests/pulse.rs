@@ -7,6 +7,7 @@
     dead_code
 )]
 extern crate alloc;
+use embedts_device::damage;
 use embedts_runtime::sdk;
 use std::{
     cell::{Cell, RefCell},
@@ -94,6 +95,7 @@ fn same_tsx_same_pixels() {
     let mut cx = Context::from_waker(Waker::noop());
     let mut writes = [0; 2];
     let mut damage = [0; 2];
+    let mut covered = [0; 2];
     for i in 0..192 {
         assert_eq!(auto.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(full.as_mut().poll(&mut cx), Poll::Pending);
@@ -113,6 +115,19 @@ fn same_tsx_same_pixels() {
             writes[j] += s.writes;
             let [x0, y0, x1, y1] = s.damage.unwrap();
             damage[j] += (x1 - x0) * (y1 - y0);
+            for r in s.windows.regions() {
+                covered[j] += (r.end_x - r.x) * (r.end_y - r.y);
+            }
+        }
+        if i == 96 {
+            assert_eq!(left.writes, 3736);
+            assert_eq!(left.windows.regions().len(), 4);
+            assert!(
+                left.windows
+                    .regions()
+                    .iter()
+                    .all(|r| r.end_x <= 66 || r.x >= 428)
+            );
         }
     }
     assert_eq!(auto.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
@@ -127,5 +142,12 @@ fn same_tsx_same_pixels() {
         damage,
         [480 * 480 + 190 * 22 * 56 + 398 * 56, 192 * 480 * 480]
     );
-    println!("frames=192 auto/full writes={writes:?} damage={damage:?}");
+    assert_eq!(
+        covered,
+        [
+            480 * 480 + 190 * 22 * 56 + 2 * (12 * 56 + 6 * 18),
+            192 * 480 * 480
+        ]
+    );
+    println!("frames=192 auto/full writes={writes:?} bounding={damage:?} covered={covered:?}");
 }

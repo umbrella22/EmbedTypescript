@@ -165,6 +165,14 @@ fn partial_updates_match_independent_composition_and_only_invalidate_visible_dam
             let dirty = check(11, 13, 47, 29, x.into(), 9);
             assert_eq!(dirty, [[11, 17, 28, 25]]);
         }
+        // A distant jump must not invalidate the unchanged space in between.
+        // Exercise both directions with the occluding canvas still mounted.
+        for x in [34, -3] {
+            adapter.request(&render(vec![edit(0, list(x, 9))])).unwrap();
+            let mut dirty = check(11, 13, 47, 29, x.into(), 9);
+            dirty.sort_unstable();
+            assert_eq!(dirty, [[11, 17, 16, 25], [45, 17, 53, 25]]);
+        }
         for bad in [
             edit(2, front.clone()),
             Change {

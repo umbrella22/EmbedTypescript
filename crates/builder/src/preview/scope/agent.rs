@@ -13,13 +13,21 @@ use std::{
 };
 
 pub(super) struct Device {
-    pub display: Display,
+    pub display: Option<Display>,
     pub started: Instant,
     pub boot: u32,
     pub logs: VecDeque<(u64, &'static str, String)>,
 }
 
 impl Device {
+    pub fn revision(&self) -> u32 {
+        self.display.as_ref().map_or(0, |display| display.revision)
+    }
+    pub fn screen(&mut self) -> Result<&mut Display, String> {
+        self.display
+            .as_mut()
+            .ok_or_else(|| "no desktop display".into())
+    }
     pub fn uptime(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -58,11 +66,14 @@ impl Backend for Target<'_> {
         }
     }
     fn capabilities(&self) -> u32 {
-        capability::LOGS
-            | capability::METRICS
+        let common = capability::LOGS | capability::METRICS;
+        let Some(display) = &self.device.display else {
+            return common;
+        };
+        common
             | capability::CAPTURE
             | capability::UI_TREE
-            | if self.device.display.input() {
+            | if display.input() {
                 capability::INPUT
             } else {
                 0
@@ -79,13 +90,14 @@ impl Backend for Target<'_> {
             Operation::Metrics if bytes.is_empty() => encode(
                 &p::Metrics {
                     uptime_ms,
-                    frame_ms: display.frame_ms,
+                    frame_ms: display.as_ref().and_then(|d| d.frame_ms),
                     dropped_logs: self.dropped,
                     ..Default::default()
                 },
                 out,
             ),
             Operation::UiTree => {
+                let display = display.as_mut().ok_or(Status::Unsupported)?;
                 let q: p::TreeQuery = decode(bytes)?;
                 if q.revision != 0 && q.revision != display.revision {
                     return Err(Status::Stale);
@@ -93,11 +105,13 @@ impl Backend for Target<'_> {
                 encode(&display.node(q.cursor)?, out)
             }
             Operation::InputTap => {
+                let display = display.as_mut().ok_or(Status::Unsupported)?;
                 display.tap(decode(bytes)?)?;
                 self.tapped = true;
                 Ok(0)
             }
             Operation::CaptureStart if bytes.is_empty() => {
+                let display = display.as_ref().ok_or(Status::Unsupported)?;
                 if capture.pixels.is_some() {
                     return Err(Status::Busy);
                 }
@@ -229,7 +243,7 @@ impl Client {
             return true;
         };
         // Do not hold subsequent (pipelined) requests behind an idle app.
-        if !self.flush_tap(device.display.revision, true) {
+        if !self.flush_tap(device.revision(), true) {
             return false;
         }
         let mut target = Target {
@@ -243,7 +257,7 @@ impl Client {
         };
         if target.tapped {
             self.pending = Some((
-                device.display.revision,
+                device.revision(),
                 Instant::now() + Duration::from_millis(120),
                 out[..n].to_vec(),
             ));
@@ -271,6 +285,9 @@ impl Client {
             dropped: 0,
             tapped: false,
         });
+    }
+    pub fn release_capture(&mut self) {
+        self.capture.pixels = None;
     }
     pub fn log(&mut self, time: u64, target: &str, line: &str) -> bool {
         let _ = self.agent.push_log(time, 3, target, line);

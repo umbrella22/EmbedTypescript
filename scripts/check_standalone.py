@@ -50,11 +50,12 @@ def rehearse(root, env):
 
     assert json.loads(cli('--version')) == info['identity']
     entries = {'counter': 'counter/scripts/main.tsx', 'timer': 'timer/scripts/main.ts',
-               'meter': 'meter/scripts/main.ts'}
+               'meter': 'meter/scripts/main.ts', 'room': 'room/scripts/main.ts'}
     cli('init', 'counter')
     cli('init', 'timer', '--template', 'headless')
     cli('init', 'meter', '--template', 'extension')
-    # The three projects must keep working after removing the installed SDK.
+    cli('init', 'room', '--template', 'native')
+    # All projects must keep working after removing the installed SDK.
     (root / 'sdk').rename(root / 'sdk-hidden')
     for name, entry in entries.items():
         cli('check', entry)
@@ -94,6 +95,23 @@ def rehearse(root, env):
 
     services = export(entries['meter'], 'rust', 'meter-app')
     assert services == ({'meter.read': 3}, {'meter.mark': 2}), services
+    room = export(entries['room'], 'staticlib', 'room-app', '--native-services')
+    assert room == ({'room.note': 1, 'room.sample': 1}, {}), room
+    contract = json.loads(cli('contract', entries['room'], '--against', 'room-app/contract.json'))
+    assert inspect('room-app')['contract'] == contract
+    run(['cc', '-std=c11', '-Iroom-app', 'room/.embedts-src/host.c',
+         'room-app/libembedts_app.a', '-o', 'room-host'], root, build)
+    cli('dev', entries['room'], '--input', 'room/.embedts-src/input.json',
+        '--out', 'room-replay', *flags, tools=True)
+    room_trace = json.loads((root / 'room-replay/trace.json').read_text())
+    assert not room_trace['frames'] and room_trace['meta']['app_live_bytes'] == 0
+    room_c = run([root / 'room-host'], root, empty).splitlines()
+    rust_host = 'room/.embedts-src/rust'
+    assert export(entries['room'], 'rust', f'{rust_host}/app', '--native-services') == room
+    assert inspect(f'{rust_host}/app')['contract'] == contract
+    room_rust = run(['cargo', 'run', '--manifest-path', f'{rust_host}/Cargo.toml', *flags],
+                    root, build).splitlines()
+    assert room_trace['meta']['logs'] == room_c == room_rust == ['warm']
     (root / 'sdk-hidden').rename(root / 'sdk')
     for emit, out in [('staticlib', 'c-app'), ('rust', 'examples/rust/app')]:
         policy = export('examples/headless/scripts/main.ts', emit, out,
@@ -109,6 +127,7 @@ def rehearse(root, env):
             'init_check_inspect_path': 'empty', 'build_path': 'rust-and-host-linker', 'offline': True,
             'counter': labels, 'timer': timer['logs'], 'image': report,
             'meter': {'requires': services[0], 'optional': services[1]},
+            'room': {'contract': contract, 'trace': room_trace['meta'], 'c': room_c, 'rust': room_rust},
             'static_host': host, 'c': c, 'rust': rust, 'device_executed': False}
 
 

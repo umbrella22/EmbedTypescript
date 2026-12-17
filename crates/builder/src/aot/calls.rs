@@ -25,14 +25,17 @@ impl Lower<'_> {
             return Err(self.error(callee, "requires a named call target"));
         }
         let symbol = self.symbol(callee)?;
-        if let Some(op) = self.extension_imports.get(&symbol).cloned() {
+        if let Some((op, declaration)) = self.extension_imports.get(&symbol).cloned() {
             if !awaited || json_cast {
                 return Err(self.error(node, "extension calls require await"));
             }
-            self.services.core.insert("json");
             self.services
                 .extension(op.clone())
                 .map_err(|e| self.error(node, e))?;
+            if self.workspace.native_services {
+                return self.native_service(node, args, &op, declaration);
+            }
+            self.services.core.insert("json");
             return self.service_call(node, args, &op.service);
         }
         let external = self.imports.get(&symbol).copied();

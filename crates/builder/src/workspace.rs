@@ -6,6 +6,7 @@ use std::{
 };
 
 pub(crate) struct Workspace {
+    pub native_services: bool,
     pub root: PathBuf,
     pub extensions: crate::extensions::Extensions,
     pub package_inputs: Vec<PathBuf>,
@@ -427,6 +428,7 @@ impl Workspace {
             &mut modules,
         )?;
         Ok(Self {
+            native_services: matches!(delivery, crate::profile::Delivery::NativeStatic),
             root,
             sdk_files,
             extensions,

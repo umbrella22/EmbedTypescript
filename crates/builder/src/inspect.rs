@@ -26,7 +26,7 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
-fn report(path: &Path) -> Result<Value> {
+pub(crate) fn report(path: &Path) -> Result<Value> {
     serde_json::from_slice(&read(path, 1024 * 1024)?)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -77,6 +77,49 @@ pub fn inspect(path: &Path) -> Result<Value> {
         return Err("inconsistent static reports".into());
     }
     Services::parse(&caps)?;
+    let native = match caps.get("native_services") {
+        Some(Value::Bool(native)) => *native,
+        None => false, // Earlier v1 bundles.
+        _ => return Err("invalid native service flag".into()),
+    };
+    let contract = if native {
+        let mut contract = report(&path.join("contract.json"))?;
+        contract.sort_all_objects();
+        let entries = contract["services"]
+            .as_object()
+            .filter(|_| contract["format"] == "embedts-native-v1")
+            .ok_or("invalid native service contract")?;
+        for (name, entry) in entries {
+            let map = match entry["optional"].as_bool() {
+                Some(true) => "optional",
+                Some(false) => "requires",
+                None => return Err(format!("missing native policy for {name}")),
+            };
+            if entry["version"].as_u64().is_none() || entry["version"] != caps[map][name] {
+                return Err(format!("inconsistent native service {name}"));
+            }
+        }
+        let source = if caps["emit"] == "staticlib" {
+            "embedts_services.h"
+        } else {
+            "src/services.rs"
+        };
+        if !path.join(source).is_file() {
+            return Err(format!("missing native bindings: {source}"));
+        }
+        if caps["contract_sha256"] != app::digest(contract.to_string().as_bytes()) {
+            return Err("native contract digest mismatch".into());
+        }
+        if caps["bindings_sha256"] != app::digest(&read(&path.join(source), 1024 * 1024)?) {
+            return Err("native bindings digest mismatch".into());
+        }
+        Some(contract)
+    } else {
+        if caps.get("contract_sha256").is_some() || caps.get("bindings_sha256").is_some() {
+            return Err("unexpected native service digests".into());
+        }
+        None
+    };
     match caps["emit"].as_str() {
         Some("staticlib")
             if caps["c_abi"] == crate::static_app::ABI && path.join("embedts_app.h").is_file() =>
@@ -97,5 +140,9 @@ pub fn inspect(path: &Path) -> Result<Value> {
         Some("rust") if path.join("Cargo.toml").is_file() && path.join("src/app.rs").is_file() => {}
         _ => return Err("incomplete or unsupported static bundle".into()),
     }
-    Ok(json!({"format":"embedts-static-v1","capabilities":caps,"memory":memory}))
+    let mut report = json!({"format":"embedts-static-v1","capabilities":caps,"memory":memory});
+    if let Some(contract) = contract {
+        report["contract"] = contract;
+    }
+    Ok(report)
 }

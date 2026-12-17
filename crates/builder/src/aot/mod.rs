@@ -11,6 +11,7 @@ mod color;
 mod device;
 mod jsx;
 mod modules;
+mod native_service;
 mod numeric;
 mod reactive;
 mod rust;
@@ -72,13 +73,20 @@ struct Record {
     fields: Vec<(String, String)>,
 }
 
+// Whether a projection needs a revision is only known after lowering its
+// consumers. Resolve the declaration when closing its lexical body.
+enum Line {
+    Rust(String),
+    Projection(Box<reactive::Projection>),
+}
+
 struct Lower<'a> {
     file: P<SourceFile>,
     checker: &'a mut Checker,
     workspace: &'a Workspace,
     sdk_types: HashMap<P<Symbol>, ValueKind>,
     imports: HashMap<P<Symbol>, &'static str>,
-    extension_imports: HashMap<P<Symbol>, crate::extensions::Operation>,
+    extension_imports: HashMap<P<Symbol>, (crate::extensions::Operation, Ast)>,
     rust_imports: HashMap<P<Symbol>, rust::RustFunction>,
     used_rust_modules: BTreeSet<String>,
     services: crate::services::Dependencies,
@@ -86,6 +94,7 @@ struct Lower<'a> {
     bindings: HashMap<P<Symbol>, Binding>,
     functions: HashMap<P<Symbol>, Ast>,
     reactive: HashMap<P<Symbol>, reactive::Reactive>,
+    observed: HashSet<String>,
     aliases: HashMap<P<Symbol>, P<Symbol>>,
     catching: bool,
     has_catch: bool,
@@ -93,7 +102,7 @@ struct Lower<'a> {
     return_type: Option<P<Type>>,
     records: Vec<Record>,
     resolving: HashSet<P<Type>>,
-    body: Vec<String>,
+    body: Vec<Line>,
     indent: usize,
     next_name: usize,
 }
@@ -140,6 +149,7 @@ pub(crate) fn lower(
         bindings: HashMap::new(),
         functions: HashMap::new(),
         reactive: HashMap::new(),
+        observed: HashSet::new(),
         aliases: HashMap::new(),
         catching: false,
         has_catch: false,
@@ -200,7 +210,14 @@ impl Lower<'_> {
 
         self.return_type = Some(result);
         let result = self.rust_type(result, main)?;
-        self.line(format!("pub async fn main<H: sdk::Host>(sdk: &sdk::Context<'_, H>) -> sdk::Result<{result}> {{"));
+        let host = if self.workspace.native_services {
+            "crate::services::Host"
+        } else {
+            "sdk::Host"
+        };
+        self.line(format!(
+            "pub async fn main<H: {host}>(sdk: &sdk::Context<'_, H>) -> sdk::Result<{result}> {{"
+        ));
         self.indent += 1;
         self.declarations(main)?;
         self.asynchronous = true;
@@ -218,7 +235,7 @@ impl Lower<'_> {
             }
             source.push_str("}\n");
         }
-        source.push_str(&self.body.join("\n"));
+        source.push_str(&self.finish_body(0));
         source.push('\n');
         let rust_modules = self
             .used_rust_modules
@@ -240,8 +257,22 @@ impl Lower<'_> {
     }
 
     fn line(&mut self, line: impl AsRef<str>) {
+        self.body.push(Line::Rust(format!(
+            "{}{}",
+            "    ".repeat(self.indent),
+            line.as_ref()
+        )));
+    }
+
+    fn finish_body(&mut self, start: usize) -> String {
         self.body
-            .push(format!("{}{}", "    ".repeat(self.indent), line.as_ref()));
+            .drain(start..)
+            .map(|line| match line {
+                Line::Rust(code) => code,
+                Line::Projection(plan) => plan.emit(&self.observed),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn symbol(&mut self, node: Ast) -> Result<P<Symbol>> {
@@ -298,8 +329,9 @@ impl Lower<'_> {
                         format!("undeclared extension operation {module}::{original}"),
                     )
                 })?;
-                self.validate_operation(import.name(), module)?;
-                self.extension_imports.insert(symbol, operation.clone());
+                let declaration = self.validate_operation(import.name(), module)?;
+                self.extension_imports
+                    .insert(symbol, (operation.clone(), declaration));
                 continue;
             }
             let supported =
@@ -845,7 +877,7 @@ impl Lower<'_> {
         self.indent -= 1;
         self.has_catch = outer_has_catch;
         self.line("}");
-        let output = self.body.split_off(at).join("\n");
+        let output = self.finish_body(at);
         Ok(output.trim_start().to_owned())
     }
 

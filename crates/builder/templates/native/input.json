@@ -1,0 +1,6 @@
+{
+  "services": [
+    { "name": "room.sample", "version": 1, "args": [], "ok": { "valid": true, "celsius": 26.5 } },
+    { "name": "room.note", "version": 1, "args": [true], "ok": null }
+  ]
+}

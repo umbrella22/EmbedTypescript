@@ -1,6 +1,7 @@
 #![cfg(feature = "scene")]
 #[path = "../../builder/src/preview/surface.rs"]
 mod surface;
+use embedts_device::damage;
 use embedts_runtime::sdk::{self, Host, scene::Tile};
 use std::{
     cell::{Cell, RefCell},
@@ -174,4 +175,66 @@ fn unsafe_blending_and_multiple_buffers_repaint() {
     }
     assert!(Tile::new(f64::NAN, 0., 1., 1., 0.).is_err());
     assert!(Tile::new(0., 0., 1., 1., -1.).is_err());
+}
+
+#[test]
+fn distant_jumps_trails_and_overflow_restore_all_layers() {
+    let host = Display::new(1);
+    let screen = host.screen();
+    let mut reference = Surface::new(43, 29);
+    let paint = |xs: &[i32], reference: &mut Surface| {
+        reference.begin(BG);
+        let mut tiles = Vec::new();
+        let mut layer = |r: [i32; 4], c| {
+            reference.fill(r, c);
+            tiles.push(rect(r, c));
+        };
+        layer([0, 3, 43, 16], 0xff003344);
+        for &x in xs {
+            layer([x, 6, 2, 8], 0xffcc9933);
+        }
+        layer([0, 9, 43, 2], 0xff32ff78);
+        ready(screen.scene(BG.into(), &tiles).unwrap()).unwrap();
+        let s = host.surface.borrow();
+        assert_eq!(s.pixels, reference.pixels);
+        assert!(s.windows.regions().len() <= damage::CAPACITY);
+    };
+    // Keep a fixed foreground index across the jump. Clear 32 pixels,
+    // restore 32 background, 16 object and 8 foreground pixels.
+    paint(&[1], &mut reference);
+    paint(&[39], &mut reference);
+    assert_eq!(host.surface.borrow().writes, 88);
+    assert_eq!(host.surface.borrow().windows.regions().len(), 2);
+    // Six separated trail samples move while the foreground keeps its
+    // index, then disappear. The window limit must never lose a sample.
+    for xs in [
+        &[0, 8, 16, 24, 32, 40][..],
+        &[1, 9, 17, 25, 33, 41],
+        &[9, 17, 25, 33, 41],
+        &[41],
+        &[],
+    ] {
+        paint(xs, &mut reference);
+    }
+}
+
+#[test]
+fn dropped_or_rejected_partial_publication_cannot_be_the_next_baseline() {
+    let host = Display::new(1);
+    let screen = host.screen();
+    let paint = |x| {
+        screen
+            .scene(BG.into(), &[rect([x, 2, 3, 7], 0xffffffff)])
+            .unwrap()
+    };
+    assert!(ready(paint(1)).unwrap());
+    drop(paint(39));
+    assert!(ready(paint(1)).unwrap());
+    assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
+    // A host can also decline a dirty publication without returning an error.
+    let pending = paint(39);
+    host.surface.borrow_mut().damage = None;
+    assert!(!ready(pending).unwrap());
+    assert!(ready(paint(1)).unwrap());
+    assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
 }

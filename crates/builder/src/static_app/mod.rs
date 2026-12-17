@@ -1,4 +1,5 @@
 //! Static delivery is independent of the dynamic loader and deployment transport.
+mod bindings;
 use crate::{
     aot, native, profile::Delivery, services::Services, BuildOptions, Result, TargetInstall,
 };
@@ -15,6 +16,8 @@ const LIB: &str = include_str!("module/lib.rs");
 pub enum StaticEmit {
     Staticlib,
     Rust,
+    NativeStaticlib,
+    NativeRust,
 }
 pub struct StaticTarget<'a> {
     pub triple: &'a str,
@@ -52,6 +55,9 @@ fn c_requirements(lowered: &aot::Lowered, services: &Services) -> Result<String>
         return Err("C ABI v1 has no JSON channel or launch arguments; use --emit rust".into());
     }
     for (key, &version) in services.required.iter().chain(&services.optional) {
+        if lowered.services.native.0.contains_key(key) {
+            continue;
+        }
         if !matches!(key.as_str(), "input.button" | "output.feedback") || version != 1 {
             return Err(format!(
                 "C ABI v1 does not support {key} v{version}; use --emit rust"
@@ -145,17 +151,49 @@ pub fn build_static(
     }
     let input = input.as_ref().canonicalize().map_err(|e| e.to_string())?;
     let mut services = policy(&input, target.launcher)?;
-    let checked = aot::check(&input, options, Delivery::Static)?;
+    let native = matches!(
+        target.emit,
+        StaticEmit::NativeStaticlib | StaticEmit::NativeRust
+    );
+    let checked = aot::check(
+        &input,
+        options,
+        if native {
+            Delivery::NativeStatic
+        } else {
+            Delivery::Static
+        },
+    )?;
     let lowered = &checked.lowered;
     services.merge(&lowered.services)?;
-    let c = target.emit == StaticEmit::Staticlib;
+    let c = matches!(
+        target.emit,
+        StaticEmit::Staticlib | StaticEmit::NativeStaticlib
+    );
     let emit = if c { "staticlib" } else { "rust" };
     let mut lib = String::from(LIB);
     let mut manifest = String::from(MANIFEST);
-    let requirements;
+    let mut requirements;
     let mut files = Vec::new();
+    let contracts = &lowered.services.native;
+    let bindings = native.then(|| contracts.rust());
+    let mut service_header = None;
+    if let Some(bindings) = &bindings {
+        lib.push_str("\npub mod services;\nuse services::Host as AppHost;\n");
+        files.push(("src/services.rs", bindings.as_str()));
+    } else {
+        lib.push_str("\nuse sdk::Host as AppHost;\n");
+    }
     if c {
         requirements = c_requirements(lowered, &services)?;
+        if native {
+            let (header, adapter) = contracts.c()?;
+            service_header = Some(header);
+            requirements.push_str("use crate::services::declared as native_supports;\n");
+            requirements.push_str(&adapter);
+        } else {
+            requirements.push_str("fn native_supports(_: &str, _: u16) -> bool { false }\n");
+        }
         lib.push_str("\nmod ffi;\n");
         files.push(("src/ffi.rs", include_str!("module/ffi.rs")));
         files.push(("src/requirements.rs", requirements.as_str()));
@@ -167,6 +205,19 @@ pub fn build_static(
         }
         // Build a real Rust library for the selected target, but export source:
         // final monomorphization, allocator and panic handling belong to the host.
+        if native {
+            lib.push_str(
+                "
+fn check_native(host: &impl AppHost, name: &str, version: u16) -> sdk::Result<bool> {
+    if !services::declared(name, version) { return Ok(false); }
+    services::require(host, name, version)?;
+    Ok(true)
+}
+",
+            );
+        } else {
+            lib.push_str("\nfn check_native(_: &impl AppHost, _: &str, _: u16) -> sdk::Result<bool> { Ok(false) }\n");
+        }
         lib.push_str(include_str!("module/rust.rs"));
         // A consumer rebuilding the exported source must get the same lease layout.
         if lowered.scenes {
@@ -211,6 +262,25 @@ pub const OPTIONAL: &[(&str, u16)] = &{optional:?};
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
     let dir = stage.path();
+    let mut capabilities = json!({
+        "format":"embedts-static-v1", "compiler":env!("CARGO_PKG_VERSION"), "target":triple, "emit":emit,
+        "c_abi": c.then_some(ABI), "core":lowered.services.core,
+        "native_services": native,
+        "sdk": checked.sdk,
+        "requires":services.required, "optional":services.optional,
+    });
+    if let Some(binding) = service_header.as_ref().or(bindings.as_ref()) {
+        // Detect accidental mixing of bundles even when the service versions
+        // match. These hashes are consistency checks, not a package signature.
+        let contract = contracts.report();
+        capabilities["contract_sha256"] =
+            json!(crate::app::digest(contract.to_string().as_bytes()));
+        capabilities["bindings_sha256"] = json!(crate::app::digest(binding.as_bytes()));
+        report(dir, "contract.json", contract)?;
+    }
+    if let Some(header) = service_header {
+        fs::write(dir.join("embedts_services.h"), header).map_err(|e| e.to_string())?;
+    }
     if c {
         fs::write(dir.join("libembedts_app.a"), &archive).map_err(|e| e.to_string())?;
         fs::write(
@@ -222,16 +292,7 @@ pub const OPTIONAL: &[(&str, u16)] = &{optional:?};
         project.write_sources(dir, &manifest, &lowered.source)?;
         fs::write(dir.join("Cargo.lock"), LOCK).map_err(|e| e.to_string())?;
     }
-    report(
-        dir,
-        "capabilities.json",
-        json!({
-            "format":"embedts-static-v1", "compiler":env!("CARGO_PKG_VERSION"), "target":triple, "emit":emit,
-            "c_abi": c.then_some(ABI), "core":lowered.services.core,
-            "sdk": checked.sdk,
-            "requires":services.required, "optional":services.optional,
-        }),
-    )?;
+    report(dir, "capabilities.json", capabilities)?;
     report(
         dir,
         "memory.json",

@@ -3,6 +3,9 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@example/water/meter": [
+        "./examples/water-meter/port/index.d.ts"
+      ],
       "@dango-apps/2048": [
         "./examples/games/2048/scripts/main.tsx"
       ],

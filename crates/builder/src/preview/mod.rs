@@ -79,6 +79,8 @@ struct Program {
     sources: Vec<std::path::PathBuf>,
     #[cfg(feature = "scope")]
     interactive: bool,
+    #[cfg(feature = "scope")]
+    needs_display: bool,
 }
 
 fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Result<Program> {
@@ -105,6 +107,14 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
         .find_map(|line| line.strip_prefix("host: "))
         .ok_or("cannot determine Rust host triple")?;
     let binary = format!("embedts-app{}", std::env::consts::EXE_SUFFIX);
+    let declared: std::collections::BTreeMap<_, _> = checked
+        .lowered
+        .services
+        .extensions
+        .iter()
+        .map(|(name, op)| (name, op.version))
+        .collect();
+    let declared = serde_json::to_string(&declared).map_err(|e| e.to_string())?;
     // Keep the redistributable font in the CLI, never in an app image.
     let font = format!(
         "pub const DATA: &[u8] = &{:?};",
@@ -119,6 +129,8 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
         lock: include_str!("../static_app/module/Cargo.lock.in"),
         files: &[
             ("src/main.rs", include_str!("host.rs")),
+            ("src/services.rs", include_str!("services.rs")),
+            ("src/declared.json", &declared),
             ("src/font.rs", &font),
             ("src/touch.rs", include_str!("touch.rs")),
             ("src/memory.rs", include_str!("memory.rs")),
@@ -140,6 +152,13 @@ fn prepare(entry: &Path, options: &BuildOptions, fixture: Option<&Path>) -> Resu
     Ok(Program {
         dir: run,
         path,
+        #[cfg(feature = "scope")]
+        needs_display: checked
+            .lowered
+            .services
+            .standard
+            .iter()
+            .any(|s| matches!(s.as_str(), "display" | "view")),
         #[cfg(feature = "scope")]
         interactive: checked
             .lowered

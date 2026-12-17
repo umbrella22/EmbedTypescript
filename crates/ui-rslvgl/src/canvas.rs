@@ -6,6 +6,7 @@ use super::{
 };
 use alloc::rc::Rc;
 use core::cell::RefCell;
+use embedts_device::damage::{Bounds, Damage};
 
 pub(super) struct Layer(RefCell<Rc<Canvas>>);
 type Area = lv::lv_area_t;
@@ -23,30 +24,31 @@ fn clip(bounds: &Area, r: &Rect) -> Option<Area> {
     (a.x1 <= a.x2 && a.y1 <= a.y2).then_some(a)
 }
 
-fn damage(bounds: Area, old: &Canvas, new: &Canvas) -> Option<Area> {
-    if old.clear != new.clear {
-        return Some(bounds);
+// Geometry is validated by the wire codec, including the inclusive
+// endpoints. Convert to half-open bounds only at the planner boundary.
+fn window(a: Area) -> Bounds {
+    Bounds {
+        x: a.x1,
+        y: a.y1,
+        end_x: a.x2 + 1,
+        end_y: a.y2 + 1,
     }
-    let mut dirty: Option<Area> = None;
+}
+
+fn damage(bounds: Area, old: &Canvas, new: &Canvas) -> Damage {
+    let mut dirty = Damage::default();
+    if old.clear != new.clear {
+        dirty.add(window(bounds));
+        return dirty;
+    }
     for i in 0..old.rects.len().max(new.rects.len()) {
         let (before, after) = (old.rects.get(i), new.rects.get(i));
-        if before == after {
-            continue;
-        }
-        for a in [before, after]
-            .into_iter()
-            .flatten()
-            .filter_map(|r| clip(&bounds, r))
-        {
-            dirty = Some(match dirty {
-                Some(b) => Area {
-                    x1: b.x1.min(a.x1),
-                    y1: b.y1.min(a.y1),
-                    x2: b.x2.max(a.x2),
-                    y2: b.y2.max(a.y2),
-                },
-                None => a,
-            });
+        if before != after {
+            for r in [before, after].into_iter().flatten() {
+                if let Some(a) = clip(&bounds, r) {
+                    dirty.add(window(a));
+                }
+            }
         }
     }
     dirty
@@ -78,13 +80,19 @@ impl Layer {
 
     pub(super) unsafe fn replace(&self, obj: *mut lv::lv_obj_t, next: Rc<Canvas>) {
         // LVGL independently invalidates old/new object bounds on geometry
-        // changes. For content-only edits invalidate one clipped union.
+        // changes. Content-only edits retain disjoint clipped windows.
         unsafe {
             let mut bounds = Area::default();
             lv::lv_obj_get_coords(obj, &mut bounds);
             let prev = self.0.replace(next);
             let dirty = damage(bounds, &prev, &self.0.borrow());
-            if let Some(a) = dirty {
+            for r in dirty.regions() {
+                let a = Area {
+                    x1: r.x,
+                    y1: r.y,
+                    x2: r.end_x - 1,
+                    y2: r.end_y - 1,
+                };
                 lv::lv_obj_invalidate_area(obj, &a);
             }
         }

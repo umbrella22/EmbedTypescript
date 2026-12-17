@@ -1,6 +1,6 @@
 # embedts-builder
 
-`embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/host-abi.md)。
+`embedts` 使用 tsrs 检查应用入口，通过通用 AOT 检查可编译语法并生成 Rust。S31 后端通过 Cargo 和 rust-lld 生成 RISC-V ELF，再打包为位置无关的 `.etapp`。固件 ABI 的内存布局、重定位和宿主调用见[宿主 ABI](../../docs/integration/host-abi.md)。
 
 ## 从 crates.io 安装
 
@@ -8,15 +8,16 @@
 
 ```sh
 cargo install embedts-builder --version 0.6.0-dev.1 --locked --features scope
-embedts init counter --sdk /path/to/sdk
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts dev counter/scripts/main.tsx --scope --port 0
 ```
 
-`--sdk` 指向解包后的 `@embedts/sdk` 0.6.0-dev.1 目录（包含 `package.json`、`LICENSE` 和 `src/`）。SDK 不是 Rust 编译依赖。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
+模板导入 `@embedts/sdk`，因此使用 npm 包的 `abi4` 子目录。不用 npm 时，也可以让 `--sdk` 指向独立工具包的 `sdk/` 目录（包含 `package.json`、`LICENSE` 和 `src/`）。SDK 不是 Rust 编译依赖。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
 
 ## 独立工具包
 
-从[第一个工程](../../docs/first-app.md)开始。`init` 创建 TSX 计数器、无屏定时器或第三方仪表扩展；`inspect` 检查裸 `.etapp`、应用目录或静态导出；`monitor --port PORT --seconds 10` 只监听完整串口行，不发控制台命令。`init` 模板以 `@embedts/sdk` 为准，复制 SDK 的 `package.json`、`LICENSE`、`src` 下的 TypeScript 文件并生成相对路径；自定义 SDK 仍可直接配置工作区。
+从[第一个工程](../../docs/guides/first-app.md)开始。`init` 创建 TSX 计数器、无屏定时器或第三方仪表扩展；`inspect` 检查裸 `.etapp`、应用目录或静态导出；`monitor --port PORT --seconds 10` 只监听完整串口行，不发控制台命令。`init` 模板以 `@embedts/sdk` 为准，复制 SDK 的 `package.json`、`LICENSE`、`src` 下的 TypeScript 文件并生成相对路径；自定义 SDK 仍可直接配置工作区。
 
 维护者在仓库根目录打包和自测（以下按 macOS / Linux，预装 Rust、S31 目标、宿主 C 工具链并准备 Cargo 离线缓存）：
 
@@ -30,13 +31,15 @@ python3 scripts/check_standalone.py --distribution target/kit --receipt target/k
 
 ## 桌面调试与回放
 
-构建 `cargo build -p embedts-builder --features scope --locked` 后可用 `embedts dev scripts/main.tsx --scope --watch [--port 0] [--inspector EXECUTABLE]`，让 EmbedScope 连接桌面原生应用。该功能使用主机 LVGL 与 libclang，默认关闭。见[启动与输入](../../docs/preview.md)。
+构建 `cargo build -p embedts-builder --features scope --locked` 后可用 `embedts dev scripts/main.tsx --scope --watch [--port 0] [--inspector EXECUTABLE]`，让 EmbedScope 连接桌面原生应用。该功能使用主机 LVGL 与 libclang，默认关闭。见[启动与输入](../../docs/guides/preview.md)。
 
-`embedts dev scripts/main.tsx --out NEW_DIR [--size 480x480] [--steps 256] [--input FILE.json]` 编译并运行可信应用，输出离线 `index.html` 和机器可读 `trace.json`。复用原生运行时和协议，不依赖产品目录。[输入、实验和限制](../../docs/preview.md)。
+`embedts dev scripts/main.tsx --out NEW_DIR [--size 480x480] [--steps 256] [--input FILE.json]` 编译并运行可信应用，输出离线 `index.html` 和机器可读 `trace.json`。复用原生运行时和协议，不依赖产品目录。[输入、实验和限制](../../docs/guides/replay.md)。
 
 ## 独立静态应用
 
-`embedts build src/main.ts --mode static --target TRIPLE --emit staticlib --out NEW_DIR` 生成 C 归档、头文件、能力与内存报告。换成 `--emit rust` 生成独立 Cargo 源码包。可传 `--launcher PATH` 复用同一入口的服务策略。`--no-default-features` 也可编译 CLI（无串口传输）。[完整示例和 ABI](../../docs/freedom.md)。
+**源码版**：`embedts init room --template native` 创建可在仓库外运行的温度分类示例。`embedts contract room/scripts/main.ts` 导出实际使用的定长扩展签名；静态构建加 `--native-services` 可生成 C 回调声明或 Rust trait。见[从模板跑通 C 和 Rust 宿主](../../docs/guides/first-app.md)和[契约边界](../../docs/integration/native-services.md)。
+
+`embedts build src/main.ts --mode static --target TRIPLE --emit staticlib --out NEW_DIR` 生成 C 归档、头文件、能力与内存报告。换成 `--emit rust` 生成独立 Cargo 源码包。可传 `--launcher PATH` 复用同一入口的服务策略。`--no-default-features` 也可编译 CLI（无串口传输）。[完整示例和 ABI](../../docs/integration/static-host.md)。
 
 ## S31 原生应用
 
@@ -60,7 +63,7 @@ embedts push dist/APP_ID --port PORT --run
 
 ### 源码和 SDK
 
-入口导出零参数 `main()`，返回 `void`、`number` 或对应的 `Promise`。可用具名相对导入拆分 `.ts` 与 [`.tsx`](../../docs/tsx.md) 文件（包括 `as` 别名）。依赖按顺序初始化一次，显式 `import type` 擦除。运行时循环、默认导出、星号导入和越过应用根目录的相对路径不支持。边界为入口上方最近 `launcher.json` 所在目录，找不到时为入口目录。函数须在使用前定义。系统、framebuffer、游戏辅助及 JSON 请求支持范围见 [SDK](../../packages/sdk/README.md) 和[源码示例](../../examples/README.md)。`check` 会定位未支持的导入与表达式。
+入口导出零参数 `main()`，返回 `void`、`number` 或对应的 `Promise`。可用具名相对导入拆分 `.ts` 与 [`.tsx`](../../docs/guides/tsx.md) 文件（包括 `as` 别名）。依赖按顺序初始化一次，显式 `import type` 擦除。运行时循环、默认导出、星号导入和越过应用根目录的相对路径不支持。边界为入口上方最近 `launcher.json` 所在目录，找不到时为入口目录。函数须在使用前定义。系统、framebuffer、游戏辅助及 JSON 请求支持范围见 [SDK](../../packages/sdk/README.md) 和[源码示例](../../examples/README.md)。`check` 会定位未支持的导入与表达式。
 
 `embedts.workspace.json` 的 `sdk` 相对于配置文件解析。`--sdk SDK_DIR` 相对于当前目录解析并覆盖配置。SDK 包声明的 `embedts.contract.abi` 必须匹配构建器。编译器按所选包的 `name`、`exports` 和 `embedts.contract.capabilities` 识别原生接口。应用报告记录 `.etapp` 摘要、工具链身份和 SDK 清单。
 
@@ -72,7 +75,7 @@ embedts push dist/APP_ID --port PORT --run
 
 本地 `async` 函数须在调用处直接 `await`，不支持并发 Promise 或异步数组回调。`try { ... } catch { ... }` 能恢复 `throw new Error(...)`、宿主及解码错误，保留嵌套 `return`。暂不支持捕获变量或跨越 try 的 `break` / `continue`；用外层 `try/finally` 做 `screen.close()`。原生 panic、内存耗尽和 STOP 不属于可捕获错误。
 
-`app` 在生成的启动清单及报告中记录服务依赖。标准设备调用、显示、View 与存储推导为版本 1，保留手工给出的更高要求或 `optional` 声明。[类型化扩展](../../docs/exodus.md) 使用声明版本和可选性；显式冲突在链接前拒绝。动态操作及原生 Rust 代码需要手工声明。推导按编译到的调用保守收集，不按分支判定运行时可达性。可选服务应先查询 `await supports(name, 1)` 并实现降级。`build` 单文件没有启动清单；需要安装协商时使用 `app` 和 `push`。协议见[服务版本](../../docs/host-abi.md)。
+`app` 在生成的启动清单及报告中记录服务依赖。标准设备调用、显示、View 与存储推导为版本 1，保留手工给出的更高要求或 `optional` 声明。[类型化扩展](../../docs/integration/service-extensions.md) 使用声明版本和可选性；显式冲突在链接前拒绝。动态操作及原生 Rust 代码需要手工声明。推导按编译到的调用保守收集，不按分支判定运行时可达性。可选服务应先查询 `await supports(name, 1)` 并实现降级。`build` 单文件没有启动清单；需要安装协商时使用 `app` 和 `push`。协议见[服务版本](../../docs/integration/host-abi.md)。
 
 ### 定宽数值与 Rust 算法
 

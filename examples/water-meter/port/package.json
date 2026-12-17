@@ -1,0 +1,14 @@
+{
+  "name": "@example/water",
+  "version": "1.0.0",
+  "private": true,
+  "exports": { "./meter": "./index.d.ts" },
+  "embedts": {
+    "services": {
+      "./meter": {
+        "read": { "service": "water.read", "version": 1 },
+        "enqueue": { "service": "water.enqueue", "version": 1 }
+      }
+    }
+  }
+}

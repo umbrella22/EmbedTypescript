@@ -7,8 +7,9 @@ use std::{
 
 const USAGE: &str = "\
 usage:
-  embedts init NEW_DIRECTORY [--id ID] [--template counter|headless|extension] [--sdk SDK_DIR]
+  embedts init NEW_DIRECTORY [--id ID] [--template counter|headless|extension|native] [--sdk SDK_DIR]
   embedts inspect APP_DIRECTORY|IMAGE.etapp|STATIC_BUNDLE
+  embedts contract INPUT.ts[x] [--against CONTRACT.json] [source options]
   embedts monitor --port PORT [--seconds N] [--transport mosaico-usb-v1]
   embedts dev INPUT.ts[x] --out NEW_DIRECTORY [--size WIDTHxHEIGHT] [--steps N]
                      [--input FIXTURE.json] [--locked] [--offline] [source options]
@@ -19,7 +20,7 @@ usage:
   embedts build INPUT.ts[x] --out OUTPUT.etapp [--target s31] [source options]
                      [--install-target] [--locked] [--offline]
   embedts build INPUT.ts[x] --mode static --target TRIPLE --emit staticlib|rust
-                     [--out NEW_DIRECTORY] [--launcher PATH] [source options]
+                     [--out NEW_DIRECTORY] [--launcher PATH] [--native-services] [source options]
                      [--install-target] [--locked] [--offline]
   embedts app SOURCE [--target s31] [--out NEW_DIRECTORY] [source options]
                      [--port PORT [--transport mosaico-usb-v1] [--run] [--follow]] [--install-target] [--locked] [--offline]
@@ -158,7 +159,10 @@ fn build_static(
         .as_deref()
         .and_then(|s| s.to_str())
         .ok_or("static builds require --target TRIPLE")?;
+    let native = switch(args, "--native-services");
     let emit = match value(args, "--emit")?.as_deref().and_then(|s| s.to_str()) {
+        Some("staticlib") if native => StaticEmit::NativeStaticlib,
+        Some("rust") if native => StaticEmit::NativeRust,
         Some("staticlib") => StaticEmit::Staticlib,
         Some("rust") => StaticEmit::Rust,
         _ => return Err("static builds require --emit staticlib or rust".into()),
@@ -223,6 +227,16 @@ fn run() -> Result<()> {
                 options.sdk.as_deref(),
             )?;
             println!("created and checked {}", entry.display());
+        }
+        "contract" => {
+            let against = value(&mut args, "--against")?.map(PathBuf::from);
+            let [_, input] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            println!(
+                "{:#}",
+                embedts_builder::contract(Path::new(input), &options, against.as_deref())?
+            );
         }
         "inspect" if !source_options => {
             let [_, path] = args.as_slice() else {

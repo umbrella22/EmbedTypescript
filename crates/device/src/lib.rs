@@ -4,11 +4,14 @@
 #[cfg(feature = "view")]
 extern crate alloc;
 pub mod abi;
+#[cfg(feature = "view")]
+pub mod damage;
 
 /// Source inputs for the host compiler, never required by a device provider.
 #[cfg(feature = "codegen")]
 pub mod codegen {
     pub const ABI: &str = include_str!("abi.rs");
+    pub const DAMAGE: &str = include_str!("damage.rs");
     pub const WIRE: &str = include_str!("wire.rs");
     pub const VIEW_WIRE: &str = include_str!("view_wire.rs");
 }

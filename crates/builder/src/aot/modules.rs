@@ -150,7 +150,7 @@ impl Lower<'_> {
 impl Lower<'_> {
     /// Resolve the actual checked declaration. Do not accept an ambient overload,
     /// a declaration re-exported from another module or a sync/variadic function.
-    pub(super) fn validate_operation(&mut self, name: Ast, module: &str) -> Result<()> {
+    pub(super) fn validate_operation(&mut self, name: Ast, module: &str) -> Result<Ast> {
         let ty = self.checker.get_type_at_location(name);
         let signatures = self
             .checker
@@ -204,6 +204,6 @@ impl Lower<'_> {
         {
             return Err(self.error(name, "extension must return a single Promise<T>"));
         }
-        Ok(())
+        Ok(declaration)
     }
 }

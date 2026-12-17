@@ -87,6 +87,9 @@ impl sdk::Host for Host {
         .await
     }
     fn local_supports(&self, service: &str, version: u16) -> Option<bool> {
+        if native_supports(service, version) {
+            return Some(true);
+        }
         Some(
             version == 1
                 && match service {

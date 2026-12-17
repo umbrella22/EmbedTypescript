@@ -200,6 +200,16 @@ fn check_mount_rollback(context: &sdk::Context<'_, Host>) {
     let node = |key: &str, text: &str| {
         sdk::view::Node::new(key.into(), text.into(), [0., 0., 80., 32.], None).unwrap()
     };
+    // TSX and hand-built nodes must compare by value, not storage kind.
+    let literal =
+        sdk::view::Node::from_parts("first".into(), "Test".into(), [0., 0., 80., 32.], None)
+            .unwrap();
+    let duplicate = ready(sdk::view::mount(
+        context,
+        sdk::Array::from_vec(vec![literal.clone(), node("first", "other")]),
+    ));
+    assert_eq!(duplicate.err().unwrap(), "duplicate view key");
+    assert_eq!(children(host), 0);
     let mount = |text| {
         ready(sdk::view::mount(
             context,
@@ -211,6 +221,12 @@ fn check_mount_rollback(context: &sdk::Context<'_, Host>) {
     assert_eq!(children(host), 0);
     let handle = mount("valid").unwrap();
     assert_eq!(children(host), 1);
+    ready(sdk::view::render(
+        context,
+        handle.clone(),
+        sdk::Array::from_vec(vec![literal, node("second", "valid")]),
+    ))
+    .unwrap();
     let error = mount("duplicate").err().expect("duplicate mount must fail");
     assert_eq!(error, "a view is already mounted");
     assert_eq!(children(host), 1);

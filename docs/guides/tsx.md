@@ -1,0 +1,109 @@
+# 用 TSX 写原生控件
+
+运行[计数器模板](first-app.md)即可开始。手动创建工程时，将入口改为 `scripts/main.tsx`，同步 `launcher.json` 的 `entry`，编辑器使用 `"jsx": "preserve"`。在工程根目录运行 `embedts check scripts/main.tsx`，再用[桌面回放](replay.md)查看结果。打包 S31 应用时运行 `embedts app . --out ../build`。具名相对导入可以混用 `.ts` 和 `.tsx`，无需 JSX 插件。SDK 提供 JSX 类型，Rust 构建器从检查过的语法树直接生成代码。设备不加载 JS、React、Vue、虚拟 DOM 或样式表。
+
+## 一屏原生控件
+
+```tsx
+import { runView } from "@embedts/sdk/view";
+
+export async function main(): Promise<void> {
+  let count = 0;
+  await runView(() => (
+    <view>
+      <column x={60} y={90} width={360} height={240} gap={12}>
+        <label key="title" text="Counter" />
+        <label key="value" text={`Count ${count}`} />
+        <button key="inc" text="+1" onClick={() => { count++; }} />
+      </column>
+    </view>
+  ));
+}
+```
+
+`let` 就是状态。`runView` 挂载一次，按收到的顺序处理一批点击，再计算一次界面。只把变动的文字、位置、尺寸或画布指令交给原生控件；没有动作时不重新求值。两次轮询之间休眠 20 ms。计时器、传感器或异步操作需要主动刷新时，可以用下方 `runPage`，也可用 [System Demo](../../examples/system-demo/scripts/main.tsx) 中的 `mount`、`pollActions`、`render`。
+
+- 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
+- 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../../tests/integration/ui-host/Counter.tsx) 和 [调用](../../tests/integration/ui-host/reactive.tsx)。
+- 控件使用非空字面量 `key`。基础宿主每屏 16 个控件，支持 `view.widgets32` v1 可到 32 个，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
+- **源码版**：原生 View 的节点快照直接引用应用里的字面量键、动作名、图标和固定文字。`text={hot.get() ? "高" : "低"}` 只选择一个静态引用；若某一支是动态拼出的字符串，只有选中那一支才计算并持有结果。字段仍按内容比较，发送给宿主时仍按原协议编码。Canvas 即时绘制不经过这条路径。
+
+## 用 runPage 管理页面生命周期
+
+```tsx
+import { runPage } from "@embedts/sdk/view";
+import { sleep } from "@embedts/sdk/system";
+
+export async function main(): Promise<void> {
+  let running = true;
+  await runPage(
+    () => <view onMount="enter" onUnmount="exit">
+      <button key="back" text="Back" x={24} y={40} width={200} height={64} onClick="back" />
+    </view>,
+    action => { if (action === "back") running = false; },
+    async () => { await sleep(20); return running; },
+  );
+}
+```
+
+`runPage` 等挂载成功才向第二个回调分发 `onMount`（外层到内层、按节点顺序），随后按批取动作、等待第三个回调。返回 `true` 刷新，`false` 卸载，宿主释放子树、清空事件并确认后才反序分发 `onUnmount`。请在唤醒回调中等待时钟或设备，避免空转；等待期间不会并行派发点击。钩子是非空字面量动作，只能用于 `runPage`，不要与点击动作重名。[嵌套组件示例](../../tests/integration/ui-host/page.tsx)。
+
+手动 `mount` 时用 `await unmount(handle)` 归还前台，之后才能重新挂载或打开全屏 Canvas。所有别名一起失效，拒绝卸载时可以重试。两种路径都要求宿主支持 `view.unmount` v1；只有正常完成的页面有退出通知。异常尽力卸载，取消和强停由宿主收尾，不依赖应用回调做硬件清理。
+
+## 局部求值
+
+动手实验：[为什么第二次 Reset 没有重画？](../knowledge/inside-counter.md) 从输入回放追到 `Signal::set`、`memo` 和控件更新位图。
+
+`import { signal, computed } from "@embedts/sdk/view"`。用 `const count = signal(0)`、`const doubled = computed(() => count.get() * 2)` 声明；事件或异步回调中 `count.set(count.get() + 1)`。在 `runPage` 直接返回的 `<view>` 中使用 ``<label key="n" text={`总计 ${doubled.get()}`} />``（置于布局内）。[完整例子](../../tests/integration/ui-host/signals.tsx)。
+
+- 状态限数字、字符串与布尔值。句柄只在词法作用域内使用，不支持赋给别名或作为 props 传递。`.set` 不触发同步渲染，连续修改在下一次唤醒合并；同值不置脏，数字区分正负零、合并 NaN。
+- 编译器追踪字面量、`.get()`、模板、算术、比较、布尔运算及条件的两条分支。`computed` 可以写表达式，也可以用 `if / else`、嵌套块和 `return`。只有能证明所有路径均返回且无副作用时才按源版本缓存。普通 `let`、打印、写入、抛错、未知调用等不能证明安全的情况仍逐次执行。组件组合或非直接返回的页面仍做全量求值和字段差分。`runView` 的轮询语义不变。
+
+### 哪些变化能停在计算属性？
+
+以下说明**源码版**如何复用计算结果。应用不需要改写 SDK 调用，旧版的实际求值次数可能不同。
+
+```tsx
+const battery = signal(100);
+const level = computed(() => {
+  if (battery.get() >= 80) return "充足";
+  if (battery.get() >= 30) return "正常";
+  return "低电量";
+});
+// runPage 直接返回的 view 布局内：
+// <label key="level" text={level.get()} />
+// <label key="mixed" text={`${level.get()} · ${battery.get()}%`} />
+```
+
+99 → 98 时，`level` 要重新判断一次；输出仍是“充足”，只读档位的标签跳过，混合标签直接依赖 `battery`，仍更新到 98%。80 → 79 时两个标签一起更新。无需修改 SDK 调用。[完整对照程序](../../tests/integration/ui-host/stability.tsx)。
+
+- 编译器先筛选比较结果、分支返回固定值等候选。只有平面 `runPage` 中确有节点能靠它跳过求值，才加独立输出版本。普通乘法、单个布尔源的一对一映射、所有消费者都直接依赖全部源等仍用输入缓存。候选中的纯字面量字符串可缓存为静态文本，真正取值时才构造 `String`。
+- 检查输出版本前先按需刷新；结果相同也要记住新输入版本。条件分支与短路右侧保守追踪到底层源，不能为了检查版本提前执行未选中的计算。不会建立运行时订阅图。
+- 平面 `runPage` 首次挂载构造全部节点。若所有节点的依赖都可静态追踪，[编译器](../../crates/builder/src/aot/jsx.rs)把每组相同的版本键对应到一个槽位掩码。唤醒时将发生变化的组与原生开关、滑块的变化位取并集。结果为零直接返回空 Patch；否则按置位数一次分配编辑列表，仍按槽位顺序求值。
+- 遇到无法追踪的节点时，保留源顺序，不做整页提前返回，也不跨该节点复用检查。提前返回只省去节点检查和构造，不跳过事件轮询、应用的 `wake` 或生命周期回调。即使信号不变，原生控件也能回滚未被业务接受的输入。
+
+## 主题与原生控件
+
+[完整电量仪表](../../tests/integration/ui-host/dashboard/scripts/main.tsx) 可以直接通过 `embedts app tests/integration/ui-host/dashboard --out target/dashboard` 编译。声明 `const level = signal(50)` 之后，把下面的 JSX 放在 `runPage` 的第一个回调中：
+
+```tsx
+<view theme={{ color: "#fff", accent: "#45d1b6", font: "title", radius: 10, gap: 12 }}>
+  <column x={40} y={60} width={400} height={160}>
+    <label key="caption" text={`Target ${level.get()}%`} />
+    <progress key="bar" value={level.get()} />
+    <slider key="target" value={level.get()} onChange="level" />
+  </column>
+</view>
+```
+
+第二个回调用 `(action, value) => { if (action === "level") level.set(value); }`。`slider` / `progress` 是 0..100 整数；`switch` 用 `checked={enabled.get()}` 与 `onChange="enable"`，回调收到 0 或 1。交互控件要求 `runPage`，在宿主先响应手势，下一次刷新对齐应用状态。即使回调忽略变化也会还原。普通按钮和生命周期的值为 0。事件排队期间不触发同步渲染。
+
+- `theme` 是当前 `<view>` 的字面量配置，不穿透其他函数组件。`color` 指文字、`accent` 指按钮或指示条；`font` 为宿主字体槽 `body` / `title` / `heading`（S31 为 20/24/30）。`radius` 为 0..254，`gap`、`padding` 作为布局默认值，显式属性优先。没有运行时样式表。
+- `<icon key="plus" glyph="+" />` 使用宿主字体的单个字符；`<image key="tile" src="#fff #123; #123 #fff" />` 支持最大 32×32 的内联像素图，分号换行、空白分隔，编译成 RGB565，按控件大小拉伸。二者需处在布局内或显式指定矩形。大图或照片仍用 Canvas / 宿主扩展，不解析 URL 或用户文件。
+- 新控件及原生样式需要 `view.controls` v1。直接列表超过 16 项会自动声明 `view.widgets32`，超过 32 项拒绝编译。跨组件展开和手工拼接的最终数量、16 KiB 请求预算由宿主协议再次检查；若动态构造超过 16 项，应在 `launcher.json` 的 `requires` 中主动声明 `"view.widgets32": 1`。预算不保证剩余堆足够。
+
+## 布局
+
+`row`、`column` 和 `grid` 在构建时计算矩形，不占用设备控件。最外层写 `x/y/width/height`，子项继承单元格，不再写坐标。支持嵌套、`padding`、`gap`，网格另有 `columns` 和 `rowGap`。布局参数用非负整数字面量，宽高及列数为正；余下的像素从第一行或列起依次分配。布局外的控件可以使用动态坐标。
+
+需要在控件旁边画仪表，或独占屏幕做动画？继续看 [Canvas 与场景绘制](canvas.md)。

@@ -9,7 +9,8 @@ pub const WAIT: u8 = 4;
 pub const START: u8 = 5;
 pub const OK: u8 = 6;
 pub const ERROR: u8 = 7;
-const LIMIT: usize = 8 + 1024 * 1024 * 2;
+// One full RGB565 surface plus the headers of up to four disjoint windows.
+const LIMIT: usize = 4 * 8 + 1024 * 1024 * 2;
 
 pub fn write(mut out: impl Write, tag: u8, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() > LIMIT {
@@ -36,3 +37,4 @@ pub fn read(mut input: impl Read) -> io::Result<(u8, Vec<u8>)> {
 pub const TOUCH: u8 = 8;
 pub const MEMORY: u8 = 9;
 pub const CLOSED: u8 = 10;
+pub const SERVICE: u8 = 11;

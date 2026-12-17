@@ -78,7 +78,8 @@ pub(crate) struct Dependencies {
     /// Core callbacks are not versioned launcher services.
     pub core: std::collections::BTreeSet<&'static str>,
     pub standard: std::collections::BTreeSet<String>,
-    extensions: BTreeMap<String, Operation>,
+    pub extensions: BTreeMap<String, Operation>,
+    pub native: crate::contract::Contracts,
 }
 impl Dependencies {
     pub fn extension(&mut self, op: Operation) -> Result<()> {

@@ -71,6 +71,29 @@ fn layout_is_static_and_nested_and_expressions_keep_source_order() {
 }
 
 #[test]
+fn view_borrows_only_static_text_and_canvas_keeps_owned_strings() {
+    let code = tsx(r#"
+        let n = 0;
+        function next(): string { n++; return `#${n}`; }
+        const page = <view>
+          <column x={0} y={0} width={40} height={40}>
+            <button key="go" text="开始" onClick="start" />
+            <label key="label" text={n === 0 ? "zero" : next()} />
+          </column>
+        </view>;
+        <canvas screen={s}><text x={0} y={0} fontSize={16} color={0} text="Canvas" /></canvas>;
+    "#)
+    .unwrap();
+    for literal in ["go", "开始", "start", "label", "zero"] {
+        assert!(code.contains(&format!("Cow::Borrowed({literal:?})")));
+    }
+    assert_eq!(code.matches("Cow::Owned(").count(), 1);
+    assert!(code.contains("else { alloc::borrow::Cow::Owned("));
+    assert_eq!(code.matches("_next()?").count(), 1);
+    assert!(code.contains(r#"p_text=String::from("Canvas")"#));
+}
+
+#[test]
 fn fail_closed_on_invalid_layout_mixed_backends_and_unstable_keys() {
     for (body, expected) in [
         (
@@ -176,6 +199,130 @@ fn state_is_lexical_and_dependencies_follow_checked_symbols() {
 }
 
 #[test]
+fn computed_blocks_require_pure_tests_and_returns_on_every_path() {
+    let compile = |body: &str| {
+        check(&[(
+            "main.tsx",
+            &format!(
+                r#"import {{computed, signal}} from "@embedts/sdk/view";
+                import {{print}} from "@embedts/sdk/system";
+                export function main():void {{
+                    const gate=signal(false); const x=signal(1); const y=signal(2);
+                    let mutable=3;
+                    const result=computed(()=>{{ {body} }});
+                    const value=result.get();
+                }}"#
+            ),
+        )])
+        .unwrap()
+    };
+    for body in [
+        "if (gate.get()) return x.get(); return y.get();",
+        "if (gate.get()) { if (x.get()>0) return 1; } else { return 2; } return y.get();",
+        "if (gate.get()) { return x.get(); } else if (x.get()>0) return y.get(); else return 3;",
+    ] {
+        let code = compile(body);
+        assert!(code.contains("::memo("), "{body}");
+        assert_eq!(code.matches(".version()").count(), 3, "{body}");
+    }
+    for body in [
+        "if (gate.get()) return 0; print('effect'); return 1;",
+        "if (gate.get()) { x.set(3); return 0; } return 1;",
+        "if (gate.get()) return mutable; return 1;",
+        "if (mutable === 3) return 1; return 2;",
+        "if (gate.get()) throw new Error('cold'); return 1;",
+    ] {
+        let code = compile(body);
+        assert!(
+            !code.contains("::memo(") && !code.contains("::stable("),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn output_versions_require_a_guard_that_can_skip_and_must_not_force_cold_reads() {
+    let compile = |expression: &str, text: &str| {
+        check(&[("main.tsx", &format!(r#"
+            import {{computed, signal, runPage}} from "@embedts/sdk/view";
+            export async function main():Promise<void> {{
+                const n=signal(40); const limit=signal(30); const show=signal(false);
+                const level=computed(()=>{expression});
+                await runPage(() => <view>
+                    <label key="status" text={{{text}}} x={{0}} y={{0}} width={{200}} height={{40}}/>
+                </view>, action=>{{}}, async()=>false);
+            }}"#))]).unwrap()
+    };
+    let level = "n.get() < 30 ? 'low' : 'ok'";
+    let code = compile(level, "level.get()");
+    assert_eq!(code.matches("::stable(").count(), 1);
+    assert!(code.contains("sdk::Result<&'static str>"));
+    assert!(code.contains("let v=[output_v3_level.version()?]"));
+    let code = compile("show.get() ? 'live' : 'hold'", "level.get()");
+    assert!(code.contains("::memo(") && !code.contains("::stable("));
+    assert!(code.contains("let v=[v2_show.version()]"));
+    for (expr, text) in [
+        (level, "`${level.get()}:${n.get()}`"),
+        (level, "show.get() ? level.get() : 'off'"),
+        ("n.get() < 30", "(show.get() && level.get()) ? 'on' : 'off'"),
+        ("n.get() < 30", "(show.get() || level.get()) ? 'on' : 'off'"),
+        ("n.get() * 2", "`${level.get()}`"),
+    ] {
+        let code = compile(expr, text);
+        assert!(
+            code.contains("::memo(") && !code.contains("::stable("),
+            "{text}"
+        );
+        assert!(code.contains("let v=[v0_n.version()"), "{text}");
+    }
+    // A partial bypass must keep both edges. The limit can cross n while
+    // n stays constant; n can change without crossing the limit.
+    let code = compile("n.get() < limit.get()", "`${n.get()}:${level.get()}`");
+    assert!(code.contains("let v=[v0_n.version(),output_v3_level.version()?]"));
+    let code = compile("n.get() < 30 ? 0 : 1", "`${level.get()}`");
+    assert_eq!(code.matches("sdk::reactive::same_number").count(), 3);
+}
+
+#[test]
+fn tracked_page_resolves_shared_and_native_bits_before_allocating_edits() {
+    let code = check(&[(
+        "main.tsx",
+        r#"
+        import {runPage, signal} from "@embedts/sdk/view";
+        export async function main(): Promise<void> {
+            const name = signal("A");
+            await runPage(() => <view>
+                <column x={0} y={0} width={200} height={120}>
+                    <label key="a" text={name.get()} />
+                    <label key="fixed" text="fixed" />
+                    <label key="b" text={name.get()} />
+                </column>
+            </view>, action=>{}, async()=>false);
+        }"#,
+    )])
+    .unwrap();
+    assert_eq!(code.matches("v0_name.version()").count(), 1);
+    let native = code.find("changed & 7u32").unwrap();
+    let shared = code.find("mask |= 5u32").unwrap();
+    let clean = code.find("if mask==0").unwrap();
+    let allocate = code.find("with_capacity(mask.count_ones()").unwrap();
+    let first = code.find("let p_key=").unwrap();
+    assert!(native < shared && shared < clean && clean < allocate && allocate < first);
+}
+
+#[test]
+fn share_version_checks_only_until_the_next_untracked_node() {
+    let code = check(&[("main.tsx", include_str!("../guard_order.tsx"))]).unwrap();
+    assert_eq!(code.matches("output_v1_ready.version()?").count(), 2);
+    assert!(code.contains("mask & (1u32 << 1)"));
+    assert!(!code.contains("if mask==0"));
+    let before = code.find("output_v1_ready.version()?").unwrap();
+    let write = code.find("_write()?").unwrap();
+    let after = code.rfind("output_v1_ready.version()?").unwrap();
+    assert!(before < write && write < after);
+}
+
+#[test]
 fn theme_pixels_and_widget_budgets_are_compile_time_inputs() {
     let tree = |theme: &str, child: &str| {
         tsx(&format!(
@@ -254,7 +401,7 @@ fn embedded_canvas_is_one_keyed_node_and_never_an_implicit_screen() {
     let rect = r##"<rect width={9} y={1} x={-3} height={2} fill="#abc" />"##;
     let src = lower(&rect.repeat(32)).unwrap();
     assert_eq!(src.matches("list.rect(").count(), 32);
-    assert_eq!(src.matches("sdk::view::Node::new(").count(), 1);
+    assert_eq!(src.matches("sdk::view::Node::from_parts(").count(), 1);
     assert!(!src.contains("jsx_screen"));
     for (child, expected) in [
         (&rect.repeat(33)[..], "32 rectangles"),

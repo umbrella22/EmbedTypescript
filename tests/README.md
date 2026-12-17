@@ -18,15 +18,17 @@ pnpm install --frozen-lockfile --ignore-scripts
 
 ## 单独验证
 
-[test_static.py](integration/test_static.py) 复制 CLI、SDK 和入口到独立目录，实链 C11、运行 Rust 宿主、验证等待与失败路径，并对照动态清单。需要 `cc`。`python3 -m unittest discover -s tests/integration -p test_static.py` 单独运行。可选的 [RV32 裸机验证](../docs/freedom.md) 另需 Spike 与交叉工具，不纳入无硬件默认检查。
+[test_static.py](integration/test_static.py) 复制 CLI、SDK 和入口到独立目录，实链 C11、运行 Rust 宿主、验证等待与失败路径，并对照动态清单。需要 `cc`。`python3 -m unittest discover -s tests/integration -p test_static.py` 单独运行。可选的 [RV32 裸机验证](../docs/integration/static-host.md) 另需 Spike 与交叉工具，不纳入无硬件默认检查。
 
-[实战派 ESP32-C3](integration/static/esp32c3) 由 ESP-IDF 链接同一份 headless 的 RV32IMC 静态库，在真板验证 GPIO9、ST7789 反馈、时钟与取消回收。见 [构建与验收步骤](../docs/freedom.md#立创实战派-esp32-c3-真板验证)。默认检查不会访问串口或刷写。
+[定长服务绑定](../docs/integration/native-services.md) 的 [契约与宿主](integration/test_atlas.py) 和 [响应脚本](integration/test_preview.py) 已纳入默认检查。另行执行 `cargo test --locked --offline -p embedts-builder --features scope --test scope` 验证真实 TCP 连接及热重建；`EMBEDTS_WATCH_ROUNDS=64` 用于拉长无屏失败与恢复用例。独立包检查 `scripts/check_standalone.py` 会对照同一工程的回放、C 与 Rust 输出。[RV32 三路对照](../examples/water-meter/README.md)和[ESP-IDF 最终链接](integration/static/esp-meter/run.sh)需额外工具，均不刷板。
+
+[实战派 ESP32-C3](integration/static/esp32c3) 由 ESP-IDF 链接同一份 headless 的 RV32IMC 静态库，在真板验证 GPIO9、ST7789 反馈、时钟与取消回收。见 [构建与验收步骤](../docs/integration/static-host.md#立创实战派-esp32-c3-真板验证)。默认检查不会访问串口或刷写。
 
 [headless](integration/headless) 直接运行生成代码，覆盖时钟、等待取消、按键、类型化服务、可选降级和借用回复。运行 `cd tests/integration/headless && cargo test --locked --offline`，不依赖固件、LVGL、USB、Node 或 RISC-V 目标。
 
 `tests/integration/ui-host` 在构建时用当前编译器和真实 SDK 生成 Rust，再在主机上执行。`semantics.ts` 同时由 Node 24+ 直接运行，测试逐行比较两边的输出；`screen.ts` 使用模拟显示服务，System Demo 使用内存 LVGL 显示器。可在该目录单独运行 `cargo test --locked --offline`（先 `cargo fetch --locked`）。Node 只用于开发测试，不是原生 CLI 的运行依赖；主机测试不代替 S31 实机验收。
 
-[Bloom](../docs/tsx.md) 的测试在同一个 `ui-host` 工程：
+[TSX 原生控件](../docs/guides/tsx.md) 的测试在同一个 `ui-host` 工程：
 
 - `cargo test --locked --offline --test signals -- --nocapture` 用主机专用计数器记录 TSX 节点的真实求值次数、发出的更新和 debug future 大小。`tests/protocol.rs` 测试二进制控件输入的边界。
 - `page.tsx` 覆盖嵌套作用域、正常退出、失败和强停；`leases.tsx` 在同一个应用中反复交替 View 和 Canvas，并故意尝试重叠租用。`dashboard/scripts/main.tsx` 走真实 LVGL，主机注入开关、滑动和电量事件。
@@ -37,4 +39,4 @@ pnpm install --frozen-lockfile --ignore-scripts
 
 [Particle Radar](integration/benchmarks/README.md) 使用 S31 framebuffer 测试复杂绘图。
 
-[Motion Lab](../docs/motion-lab.md) 覆盖真实 IMU 队列、帧间隔、应用堆与 STOP。`ui-host` 还会将完整分析仪降级后注入合成触摸，检查跨按钮拖动、暂停、文件缺失、写入读回和导出；此路径不代表真实触摸验收。
+[Motion Lab](../docs/guides/motion-lab.md) 覆盖真实 IMU 队列、帧间隔、应用堆与 STOP。`ui-host` 还会将完整分析仪降级后注入合成触摸，检查跨按钮拖动、暂停、文件缺失、写入读回和导出；此路径不代表真实触摸验收。

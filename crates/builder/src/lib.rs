@@ -1,6 +1,8 @@
 //! Host-only TypeScript frontend and native application builder.
 mod aot;
 mod app;
+mod contract;
+pub use contract::contract;
 mod extensions;
 mod frontend;
 mod inspect;

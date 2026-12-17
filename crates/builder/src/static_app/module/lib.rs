@@ -7,6 +7,8 @@ extern crate alloc;
 mod abi;
 #[allow(unused_imports, unused_parens, unused_variables, non_snake_case)]
 mod app;
+#[cfg(feature = "scene")]
+mod damage;
 pub mod device_wire;
 pub mod instance;
 mod number;
@@ -14,6 +16,6 @@ pub mod sdk;
 pub mod view_wire;
 pub use serde_json::Value;
 
-async fn execute<H: sdk::Host>(host: &H, args: &Value) -> sdk::Result<()> {
+async fn execute<H: AppHost>(host: &H, args: &Value) -> sdk::Result<()> {
     app::main(&sdk::Context { host, args }).await.map(drop)
 }

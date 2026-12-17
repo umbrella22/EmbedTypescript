@@ -32,7 +32,7 @@ def standalone(stage):
     """Explicit allowlist: no checked-out assets, build caches or local settings."""
     root = Path(__file__).resolve().parents[1]
     sdk = root / 'packages/sdk'
-    files = {root / 'LICENSE': 'LICENSE', root / 'docs/first-app.md': 'README.md',
+    files = {root / 'LICENSE': 'LICENSE', root / 'docs/guides/first-app.md': 'README.md',
              root / 'crates/builder/src/preview/ascii.md': 'CANVAS-FONTS.md'}
     for relative in sdk_files(sdk):
         files[sdk / relative] = Path('sdk') / relative

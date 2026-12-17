@@ -1,9 +1,9 @@
 //! Lower checked TSX directly. Layout exists only here; the target sees a flat
 //! native view, or ordered draw calls in a frame owned by the application.
-use super::reactive::{versions, Sources};
+use super::reactive::Sources;
 use super::{field_name, Ast, Kind, Lower, ModifierFlags, SdkCapability, ValueKind};
 use crate::Result;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct Element {
     node: Ast,
@@ -272,7 +272,7 @@ impl Lower<'_> {
             );
         }
         if tree.page && tree.widgets.iter().all(|w| matches!(w, Widget::Node(..))) {
-            return Ok(Self::page_renderer(tree, &hooks));
+            return Ok(self.page_renderer(tree, &hooks));
         }
         // Preserve the single allocation for a static list; consume unique
         // component output rather than cloning labels into the parent tree.
@@ -297,30 +297,69 @@ impl Lower<'_> {
         }
     }
 
-    fn page_renderer(tree: &mut Tree, hooks: &str) -> String {
-        let setup = &mut tree.setup;
-        let mut body = format!(
-            "|changed:u32| {{ let mut mask=0u32; let mut edits = alloc::vec::Vec::with_capacity(if changed == u32::MAX {{ {} }} else {{ 0 }}); ",
-            tree.widgets.len()
-        );
-        // Store only version words across wakes. Evaluate guards in source
-        // order, since an untracked expression can itself write a signal.
+    fn page_renderer(&mut self, tree: &mut Tree, hooks: &str) -> String {
+        let n = tree.widgets.len();
+        // Build one bitset for each exact dependency key in first-use order.
+        // An untracked node may write a signal; never share across that point.
+        let mut first = HashMap::new();
+        let mut groups = vec![None; n];
+        let mut untracked = 0u32;
+        for (i, widget) in tree.widgets.iter().enumerate() {
+            let Widget::Node(_, Some(sources)) = widget else {
+                untracked |= 1u32 << i;
+                first.clear();
+                continue;
+            };
+            if sources.is_empty() {
+                continue;
+            }
+            let group = first
+                .entry(sources.guard(&mut self.observed))
+                .or_insert_with_key(|key| {
+                    // The initial u32::MAX mount forces even zero-version slots.
+                    tree.setup
+                        .push_str(&format!("let mut seen_{i}=[0u64;{}]; ", key.len()));
+                    groups[i] = Some((key.join(","), 0u32));
+                    i
+                });
+            groups[*group].as_mut().unwrap().1 |= 1u32 << i;
+        }
+        let valid = u32::MAX >> (32 - n);
+        let mut body = String::from("|changed:u32| { let mut mask=changed");
+        if valid != u32::MAX {
+            body.push_str(&format!(" & {valid}u32"));
+        }
+        body.push_str("; ");
+        if untracked != 0 {
+            body.push_str(&format!("mask |= {untracked}u32; "));
+        }
+        let emit = |body: &mut String, i: usize| {
+            if let Some((versions, bits)) = &groups[i] {
+                body.push_str(&format!(
+                    "let v=[{versions}]; if seen_{i}!=v {{ seen_{i}=v; mask |= {bits}u32; }}\n"
+                ));
+            }
+        };
+        if untracked == 0 {
+            // Nothing can change during evaluation. Resolve the entire mask
+            // before constructing any nodes, including the all-clean case.
+            for i in 0..n {
+                emit(&mut body, i);
+            }
+            body.push_str("if mask==0 { return Ok(sdk::view::Frame::Patch(0,alloc::vec::Vec::new())); }\nlet mut edits=alloc::vec::Vec::with_capacity(mask.count_ones() as usize); ");
+        } else {
+            body.push_str(&format!("let mut edits=alloc::vec::Vec::with_capacity(if changed==u32::MAX {{ {n} }} else {{ 0 }}); "));
+        }
         for (i, widget) in tree.widgets.drain(..).enumerate() {
             let Widget::Node(value, deps) = widget else {
                 unreachable!()
             };
-            if let Some(sources) = &deps {
-                if sources.is_empty() {
-                    body.push_str(&format!("if changed & (1u32 << {i}) != 0 {{ "));
-                } else {
-                    setup.push_str(&format!("let mut seen_{i}=None; "));
-                    body.push_str(&format!(
-                        "let v={}; if seen_{i}!=Some(v) || changed & (1u32 << {i}) != 0 {{ seen_{i}=Some(v); ",
-                        versions(sources)
-                    ));
-                }
+            if untracked != 0 {
+                emit(&mut body, i);
             }
-            body.push_str(&format!("mask |= 1u32 << {i}; "));
+            if deps.is_some() {
+                body.push_str(&format!("if mask & (1u32 << {i}) != 0 {{ "));
+            }
             if i == 0 && !hooks.is_empty() {
                 body.push_str(&format!(
                     "let mut nodes=[{value}]; {hooks} let [first]=nodes; edits.push(first); "
@@ -329,7 +368,7 @@ impl Lower<'_> {
                 body.push_str(&format!("edits.push({value}); "));
             }
             if deps.is_some() {
-                body.push_str("} ");
+                body.push_str("}\n");
             }
         }
         // Put the mutable locals in the enclosing async block. The closure
@@ -476,6 +515,28 @@ impl Lower<'_> {
         Ok(code + " }")
     }
 
+    // Only the selected leaf becomes a view snapshot. Never borrow a
+    // transient String or evaluate a cold branch to discover its contents.
+    fn view_text(&mut self, expr: Ast) -> Result<String> {
+        let expr = super::unparenthesized(expr);
+        match expr.kind() {
+            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
+                Ok(format!("alloc::borrow::Cow::Borrowed({:?})", expr.text()))
+            }
+            Kind::ConditionalExpression => {
+                let branch = expr.as_conditional_expression();
+                let condition = self.condition(branch.condition())?;
+                let yes = self.view_text(branch.when_true())?;
+                let no = self.view_text(branch.when_false())?;
+                Ok(format!("if {condition} {{ {yes} }} else {{ {no} }}"))
+            }
+            _ => Ok(format!(
+                "alloc::borrow::Cow::Owned({})",
+                self.expression(expr)?
+            )),
+        }
+    }
+
     fn widget(&mut self, node: Ast, slot: Option<Bounds>, tree: &mut Tree) -> Result<()> {
         let e = self.element(node)?;
         let tag = e.name.text();
@@ -547,7 +608,7 @@ impl Lower<'_> {
                     if expr.kind() != Kind::StringLiteral || expr.text().chars().count() != 1 {
                         return Err(self.error(expr, "icon requires one literal glyph"));
                     }
-                    format!("String::from({:?})", expr.text())
+                    self.view_text(expr)?
                 }
                 "value"
                     if expr.kind() == Kind::NumericLiteral
@@ -566,7 +627,7 @@ impl Lower<'_> {
                         .as_mut()
                         .unwrap()
                         .push(format!("{:?} => ({handler})(),", key.text()));
-                    format!("String::from({:?})", key.text())
+                    self.view_text(key)?
                 }
                 "onClick" if expr.kind() == Kind::ArrowFunction => {
                     return Err(self.error(
@@ -583,8 +644,9 @@ impl Lower<'_> {
                     if name == "key" && !tree.keys.insert(expr.text().to_owned()) {
                         return Err(self.error(expr, "duplicate view key"));
                     }
-                    format!("String::from({:?})", expr.text())
+                    self.view_text(expr)?
                 }
+                "text" if !tree.canvas => self.view_text(expr)?,
                 "text" if expr.kind() == Kind::StringLiteral => {
                     format!("String::from({:?})", expr.text())
                 }
@@ -604,18 +666,23 @@ impl Lower<'_> {
                 "button" => ("Button", "p_text", "Some(p_onClick)", "0."),
                 "switch" => (
                     "Switch",
-                    "String::new()",
+                    "Default::default()",
                     "Some(p_onChange)",
                     "if p_checked {1.}else{0.}",
                 ),
-                "slider" => ("Slider", "String::new()", "Some(p_onChange)", "p_value"),
-                "progress" => ("Progress", "String::new()", "None", "p_value"),
+                "slider" => (
+                    "Slider",
+                    "Default::default()",
+                    "Some(p_onChange)",
+                    "p_value",
+                ),
+                "progress" => ("Progress", "Default::default()", "None", "p_value"),
                 "icon" => ("Icon", "p_glyph", "None", "0."),
-                "image" => ("Image", "String::new()", "None", "0."),
+                "image" => ("Image", "Default::default()", "None", "0."),
                 _ => unreachable!(),
             };
             out.push_str(&format!(
-                "sdk::view::Node::new(p_key,{text},[p_x,p_y,p_width,p_height],{click})?"
+                "sdk::view::Node::from_parts(p_key,{text},[p_x,p_y,p_width,p_height],{click})?"
             ));
             let style = tree.theme.style;
             if style != Default::default() || !matches!(tag, "label" | "button") {
@@ -638,7 +705,7 @@ impl Lower<'_> {
                 ));
             }
             out.push_str(" }");
-            let mut sources = Sources::new();
+            let mut sources = Sources::default();
             let deps = (tree.page
                 && e.props
                     .iter()
@@ -655,7 +722,7 @@ impl Lower<'_> {
                 && e.get("radius").is_none()
                 && e.props.iter().all(|&(_, v)| {
                     v.kind() == Kind::Identifier
-                        || self.dependencies(v, &mut Sources::new()).is_some()
+                        || self.dependencies(v, &mut Sources::default()).is_some()
                 })
             {
                 tiles.push(format!(
@@ -725,7 +792,7 @@ impl Lower<'_> {
             return Err(self.error(e.node, "embedded canvas supports at most 32 rectangles"));
         }
         self.services.standard.insert("view.canvas".into());
-        let mut sources = Sources::new();
+        let mut sources = Sources::default();
         let mut tracked = tree.page
             && e.props
                 .iter()
@@ -756,7 +823,7 @@ impl Lower<'_> {
             }
             out.push_str("list.rect(p_x,p_y,p_width,p_height,p_fill)?; } ");
         }
-        out.push_str("sdk::view::Node::new(p_key,String::new(),[p_x,p_y,p_width,p_height],None)?.painted(list)? }");
+        out.push_str("sdk::view::Node::from_parts(p_key,Default::default(),[p_x,p_y,p_width,p_height],None)?.painted(list)? }");
         tree.widgets
             .push(Widget::Node(out, tracked.then_some(sources)));
         Ok(())

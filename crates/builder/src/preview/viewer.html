@@ -18,6 +18,7 @@ canvas{width:min(100%,var(--natural));height:auto;box-shadow:0 8px 26px #1126322
 .row{justify-content:space-between;padding:14px 20px}aside{padding:22px}h2{font-size:15px;margin:0 0 10px}dl{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin:12px 0 20px}dt{color:#51636c}dd{margin:0;font-family:ui-monospace,monospace;text-align:right}
 .list{max-height:330px;overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#274957;margin:6px 0}li{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid #edf0f0;font-size:14px}li span{overflow-wrap:anywhere}li small{white-space:nowrap}
 .footer{padding:16px 3px}details{margin-top:18px;border-top:1px solid #edf0f0;padding-top:12px}summary{cursor:pointer}
+.timeline{padding:4px 20px 20px;max-height:540px;overflow:auto}.timeline li{align-items:center;gap:16px;padding:14px 0}.timeline span{flex:1;font-family:ui-monospace,monospace}.timeline b{color:#08785f}.timeline .error{color:#ae3c21}
 @media(max-width:810px){.grid{grid-template-columns:1fr}main{margin:16px auto}.stage{min-height:220px;padding:18px}.tools{padding:12px;gap:5px}button{padding:7px 10px}header small{margin:0}}
 </style>
 <main>
@@ -27,6 +28,7 @@ canvas{width:min(100%,var(--natural));height:auto;box-shadow:0 8px 26px #1126322
 <div class="row"><strong id="kind"></strong><label><input type="checkbox" id="overlay" checked>显示脏区 / 控件边界</label></div>
 <div class="stage"><canvas id="screen" aria-label="当前帧"></canvas></div>
 <div class="tools"><button id="play">播放</button><button id="prev" aria-label="上一帧">←</button><button id="next" aria-label="下一帧">→</button><input type="range" id="cursor" aria-label="帧序号" min="0" value="0"><output id="number"></output></div>
+<div class="timeline" id="timeline" hidden></div>
 </section>
 <aside><h2>帧信息</h2><dl id="stats"></dl><h2 id="title"></h2><div id="items" class="list"></div>
 <details open><summary>应用日志</summary><pre id="logs" class="list"></pre></details></aside>
@@ -37,9 +39,24 @@ canvas{width:min(100%,var(--natural));height:auto;box-shadow:0 8px 26px #1126322
 <script>
 'use strict';
 const $=id=>document.getElementById(id), {meta,frames}=JSON.parse($('trace').textContent);
-const [w,h]=meta.size, screen=$('screen'), g=screen.getContext('2d'), cursor=$('cursor');
-screen.width=w;screen.height=h;screen.style.setProperty('--natural',w+'px');
-$('summary').textContent=`${w} × ${h}　·　${meta.polls} 轮询　·　${meta.done?'已结束':'到达步数上限'}　·　未消费事件 ${meta.unused_view + meta.unused_motion}`;
+const noFrames=!frames.length, events=meta.services||[];
+const [w,h]=meta.size, screen=$('screen'), cursor=$('cursor');
+const g=noFrames?null:screen.getContext('2d');
+if(!noFrames){screen.width=w;screen.height=h;screen.style.setProperty('--natural',w+'px')}
+$('summary').textContent=`${noFrames?'无显示输出':w+' × '+h}　·　${meta.polls} 轮询　·　${meta.done?'已结束':'到达步数上限'}　·　未消费事件 ${meta.unused_view + meta.unused_motion + meta.unused_touch + (meta.unused_services||0)}`;
+if(noFrames){
+ for(const selector of ['.stage','.tools','.row label'])document.querySelector(selector).style.display='none';
+ document.querySelector('aside h2').textContent='任务信息';
+}
+if(events.length||noFrames){
+ const list=$('timeline');list.hidden=false;
+ if(!events.length)list.textContent='未记录扩展服务调用';
+ for(const [index,e] of events.entries()){
+   const row=document.createElement('li'),at=document.createElement('small'),name=document.createElement('span'),state=document.createElement('b');
+   at.textContent=`#${index}　${e.ms} ms`;name.textContent=`${e.name}@${e.version}`;
+   state.textContent=e.status==='ok'?'正常返回':'服务错误';state.className=e.status;row.append(at,name,state);list.append(row);
+ }
+}
 $('logs').textContent=meta.logs.join('\n')||'无';cursor.max=Math.max(0,frames.length-1);
 const rgb=c=>`rgb(${(c>>11)*255/31},${((c>>5)&63)*255/63},${(c&31)*255/31})`;
 const color=(n,fallback)=>n?'#'+(n&0xffffff).toString(16).padStart(6,'0'):fallback;
@@ -63,7 +80,7 @@ function node(n){
  g.restore();
 }
 function outline(x,y,a,b){g.strokeStyle='#ff865d';g.lineWidth=1;g.setLineDash([4,3]);g.strokeRect(x+.5,y+.5,a-1,b-1);g.setLineDash([])}
-const pixels=g.createImageData(w,h);let applied=-1;
+const pixels=frames.some(f=>f.kind==='canvas')?g.createImageData(w,h):null;let applied=-1;
 function applyPatch(f){
  if(f.reset)pixels.data.fill(0);
  if(!f.damage)return;
@@ -77,17 +94,28 @@ function render(i){
  cursor.value=i;const f=frames[i],items=$('items');items.replaceChildren();$('stats').replaceChildren();
  $('number').textContent=f?`${i+1} / ${frames.length}`:'0 / 0';$('kind').textContent=f?f.kind.toUpperCase():'无显示输出';
  const stat=(k,v)=>{for(const [tag,t] of [['dt',k],['dd',v]]){const el=document.createElement(tag);el.textContent=t;$('stats').append(el)}};
- stat('应用 Future',meta.future_bytes+' B');stat('应用堆峰值',meta.app_peak_bytes+' B');if(!f)return;
+ stat('应用 Future',meta.future_bytes+' B');stat('应用堆峰值',meta.app_peak_bytes+' B');
+ if(!f){
+  $('kind').textContent='扩展服务 · '+events.length+' 次调用';
+  stat('应用存活',meta.app_live_bytes+' B');stat('累计申请',meta.app_allocations+' 次');
+  stat('虚拟时间',meta.virtual_ms+' ms');stat('主机最长轮询',meta.max_host_poll_us+' µs');return;
+ }
  stat('本帧应用堆',f.heap[0]+' B');stat('累计申请',f.heap[2]+' 次');stat('画布缓冲',f.canvas_bytes+' B');
  stat('轮询序号',f.step);stat('虚拟时间',f.ms+' ms');stat('主机单次轮询',f.host_us+' µs');
  g.fillStyle='#10202c';g.fillRect(0,0,w,h);
  if(f.kind==='canvas'){
    if(applied>i){applied=-1;pixels.data.fill(0)}
    while(applied<i){const next=frames[++applied];if(next.kind==='canvas')applyPatch(next)}
-   g.putImageData(pixels,0,0);const [l,t,r,b]=f.damage||[0,0,0,0],area=(r-l)*(b-t);
-   if(area && $('overlay').checked)outline(l,t,r-l,b-t);
+   g.putImageData(pixels,0,0);
+   const regions=f.regions||(f.damage?[f.damage]:[]);
+   let area=0;
+   for(const [l,t,r,b] of regions){
+     area+=(r-l)*(b-t);
+     if($('overlay').checked)outline(l,t,r-l,b-t);
+     const item=document.createElement('li');item.textContent=`(${l}, ${t})　${r-l} × ${b-t} px`;items.append(item);
+   }
    stat('帧缓冲',w*h*2+' B');stat('像素写入',f.writes.toLocaleString());stat('覆盖面积',(100*area/(w*h)).toFixed(2)+'%');
-   $('title').textContent='重绘区域';items.textContent=area?`(${l}, ${t})　${r-l} × ${b-t} px`:'无变化';
+   $('title').textContent='重绘区域 · '+regions.length;if(!area)items.textContent='无变化';
  }else{
    const nodes=f.nodes||[];nodes.forEach(node);$('title').textContent='控件树 · '+nodes.length;
    nodes.forEach((n,j)=>{if($('overlay').checked)outline(...n.position,...n.size);const item=document.createElement('li'),left=document.createElement('span'),right=document.createElement('small');left.textContent=`${j} · ${n.kind}  ${n.text || (['Progress','Slider','Switch'].includes(n.kind)?n.value:'')}`;right.textContent=n.size.join(' × ');item.append(left,right);items.append(item)});

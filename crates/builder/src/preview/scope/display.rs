@@ -32,6 +32,39 @@ unsafe extern "C" fn pointer(i: *mut lv::lv_indev_t, data: *mut lv::lv_indev_dat
     }
 }
 
+struct Patch<'a> {
+    bounds: [usize; 4],
+    data: &'a [u8],
+}
+
+// One private PATCH packet = 1..=CAPACITY consecutive header/pixels pairs.
+// No format change to the external inspector or the device ABI.
+fn decode_patches(mut packet: &[u8], size: [u16; 2], first: bool) -> Result<Vec<Patch<'_>>> {
+    let [w, h] = size.map(usize::from);
+    let mut patches = Vec::with_capacity(embedts_device::damage::CAPACITY);
+    while !packet.is_empty() {
+        let (header, tail) = packet.split_at_checked(8).ok_or("missing damage header")?;
+        let bounds =
+            [0, 2, 4, 6].map(|i| usize::from(u16::from_le_bytes([header[i], header[i + 1]])));
+        let [x, y, r, b] = bounds;
+        if x >= r || y >= b || r > w || b > h || patches.len() == embedts_device::damage::CAPACITY {
+            return Err("invalid Canvas damage".into());
+        }
+        let (data, rest) = tail
+            .split_at_checked((r - x) * (b - y) * 2)
+            .ok_or("missing damage pixels")?;
+        patches.push(Patch { bounds, data });
+        packet = rest;
+    }
+    if patches.is_empty() {
+        return Err("empty Canvas damage".into());
+    }
+    if first && (patches.len() != 1 || patches[0].bounds != [0, 0, w, h]) {
+        return Err("missing initial full frame".into());
+    }
+    Ok(patches)
+}
+
 pub(super) struct Display {
     display: NonNull<lv::lv_display_t>,
     input: NonNull<lv::lv_indev_t>,
@@ -145,15 +178,20 @@ impl Display {
     pub fn input(&self) -> bool {
         self.mounted || (self.canvas && self.interactive)
     }
-    pub fn contact(&mut self, started: Instant, expired: bool) -> Option<Vec<u8>> {
-        if !expired && !self.touch_pending {
+    pub fn contact(screen: Option<&mut Self>, started: Instant, expired: bool) -> Option<Vec<u8>> {
+        // Motion and touch share a wait. With no surface only the timer
+        // can fire, and there are no contact transitions to report.
+        if !expired && !screen.as_ref().is_some_and(|d| d.touch_pending) {
             return None;
         }
-        self.touch_pending = false;
+        let words = screen.map_or([0; 8], |d| {
+            d.touch_pending = false;
+            d.touch.words
+        });
         let elapsed = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
         Some(
             std::iter::once(elapsed)
-                .chain(self.touch.words)
+                .chain(words)
                 .flat_map(u32::to_le_bytes)
                 .collect(),
         )
@@ -232,28 +270,29 @@ impl Display {
     }
 
     pub fn patch(&mut self, packet: &[u8]) -> Result<()> {
-        let (header, data) = packet.split_at_checked(8).ok_or("missing damage header")?;
-        let [x, y, r, b] =
-            [0, 2, 4, 6].map(|i| usize::from(u16::from_le_bytes([header[i], header[i + 1]])));
-        let [w, h] = self.size.map(usize::from);
-        if self.mounted || x >= r || y >= b || r > w || b > h || data.len() != (r - x) * (b - y) * 2
-        {
+        if self.mounted {
             return Err("invalid Canvas damage".into());
         }
+        // Reject a truncated later window before exposing any part of this frame.
+        let patches = decode_patches(packet, self.size, !self.canvas)?;
         if !self.canvas {
-            if [x, y, r, b] != [0, 0, w, h] {
-                return Err("missing initial full frame".into());
-            }
             self.canvas = true;
             self.revision = self.revision.wrapping_add(1).max(1);
         }
-        for (dst, src) in self
-            .pixels
-            .chunks_exact_mut(w * 2)
-            .skip(y)
-            .zip(data.chunks_exact((r - x) * 2))
+        let width = usize::from(self.size[0]);
+        for Patch {
+            bounds: [x, y, r, _],
+            data,
+        } in patches
         {
-            dst[x * 2..r * 2].copy_from_slice(src);
+            for (dst, src) in self
+                .pixels
+                .chunks_exact_mut(width * 2)
+                .skip(y)
+                .zip(data.chunks_exact((r - x) * 2))
+            {
+                dst[x * 2..r * 2].copy_from_slice(src);
+            }
         }
         self.publish();
         Ok(())
@@ -346,4 +385,24 @@ impl Drop for Display {
             lv::lv_deinit();
         }
     }
+}
+
+#[test]
+fn canvas_batch_requires_complete_windows_and_one_initial_snapshot() {
+    let a = [0, 0, 0, 0, 1, 0, 1, 0, 0xaa, 0xbb];
+    let b = [2, 0, 1, 0, 3, 0, 2, 0, 0xcc, 0xdd];
+    let bytes = [a, b].concat();
+    let decode = |bytes: &[u8]| decode_patches(bytes, [3, 2], false).is_ok();
+    let patches = decode_patches(&bytes, [3, 2], false).unwrap();
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[1].bounds, [2, 1, 3, 2]);
+    assert_eq!(patches[1].data, [0xcc, 0xdd]);
+    for n in 0..bytes.len() {
+        assert_eq!(decode(&bytes[..n]), n == a.len());
+    }
+    assert!(!decode(&a.repeat(embedts_device::damage::CAPACITY + 1)));
+    assert!(decode_patches(&bytes, [3, 2], true).is_err());
+    assert!(decode_patches(&a, [1, 1], true).is_ok());
+    assert!(decode_patches(&[a, a].concat(), [1, 1], true).is_err());
+    assert!(decode_patches(&b, [2, 2], false).is_err());
 }

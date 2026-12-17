@@ -27,4 +27,4 @@ impl Device for Keypad {
 
 [键盘模拟器](tests/providers.rs) 验证缺失服务不会触发输出；[完整模拟宿主](../../tests/integration/ui-host/motion.rs) 执行真实 TS 降级代码。运行 `cargo test -p embedts-device --locked --offline`。宿主直接依赖 `embedts-device = "0.1.0"`。dangoOS 从 crates.io 解析并通过 `Cargo.lock` 固定版本与校验和，固件不启用 `codegen`。
 
-**边界**：本 crate 可移植不等于 `.etapp` 跨 CPU 通用。当前 CLI 的目标、重定位与 USB 安装仍属于 S31 后端。其他架构还需目标工具链、加载器和相应部署传输。详见[线上协议](../../docs/host-abi.md)。
+**边界**：本 crate 可移植不等于 `.etapp` 跨 CPU 通用。当前 CLI 的目标、重定位与 USB 安装仍属于 S31 后端。其他架构还需目标工具链、加载器和相应部署传输。详见[线上协议](../../docs/integration/host-abi.md)。

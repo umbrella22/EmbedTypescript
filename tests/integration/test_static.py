@@ -114,6 +114,34 @@ class StaticDelivery(unittest.TestCase):
                                       cwd=project, text=True)
         self.assertEqual(log, 'elapsed=25 pressed=true\n')
 
+    def test_headless_meter_with_custom_services(self):
+        source = self.root / 'source/water-meter'
+        shutil.copytree(ROOT / 'examples/water-meter', source,
+                        ignore=shutil.ignore_patterns('node_modules', 'dist'))
+        self.source = 'source/water-meter/main.ts'
+        args = ['--mode', 'static', '--target', self.triple, '--locked', '--offline']
+        self.build(*args, '--emit', 'staticlib', '--out', 'unsupported',
+                   failure='C ABI v1 has no JSON channel')
+        self.assertFalse((self.root / 'unsupported').exists())
+
+        project = self.root / 'host'
+        shutil.copytree(HOSTS / 'rust', project, ignore=shutil.ignore_patterns('app', 'target'))
+        shutil.copyfile(source / 'host.rs', project / 'src/main.rs')
+        self.build(*args, '--emit', 'rust', '--out', 'host/app')
+        cap = json.loads((project / 'app/capabilities.json').read_text())
+        self.assertEqual(cap['core'], ['json', 'log'])
+        self.assertEqual(cap['requires'], {'water.read': 1, 'water.enqueue': 1})
+        self.assertEqual(cap['optional'], {})
+        self.assertIsNone(cap['c_abi'])
+        tree = subprocess.check_output(['cargo', 'tree', '--offline', '--locked', '--prefix', 'none'],
+                                       cwd=project, text=True)
+        packages = [line.split()[0] for line in tree.splitlines()]
+        self.assertIn('embedts-app', packages)
+        self.assertNotRegex(' '.join(packages).lower(), 'lvgl|embedts-ui')
+        log = subprocess.check_output(['cargo', 'run', '--quiet', '--offline', '--locked'],
+                                      cwd=project, text=True)
+        self.assertEqual(log.splitlines(), ['queued 12 L', 'retry next wake', 'queued 8 L'])
+
     def test_rejects_wrong_targets_conflicting_policy_and_unsupported_calls(self):
         out = self.root / 'bad'
         args = ['--mode', 'static', '--emit', 'staticlib', '--out', out, '--target']

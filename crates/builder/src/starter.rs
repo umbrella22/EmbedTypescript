@@ -82,7 +82,11 @@ pub fn init(path: &Path, id: Option<&str>, template: &str, sdk: Option<&Path>) -
         "counter" => ("scripts/main.tsx", include_str!("../templates/counter.tsx")),
         "headless" => ("scripts/main.ts", include_str!("../templates/headless.ts")),
         "extension" => ("scripts/main.ts", include_str!("../templates/extension.ts")),
-        _ => return Err("expected --template counter, headless or extension".into()),
+        "native" => (
+            "scripts/main.ts",
+            include_str!("../templates/native/main.ts"),
+        ),
+        _ => return Err("expected --template counter, headless, extension or native".into()),
     };
     let manifest =
         json!({"schema_version":1,"id":id,"display_name":id,"entry":entry,"visible":true});
@@ -113,6 +117,44 @@ pub fn init(path: &Path, id: Option<&str>, template: &str, sdk: Option<&Path>) -
             include_str!("../templates/meter.d.ts"),
         )?;
         workspace["packages"] = json!([".embedts-src/meter"]);
+    }
+    if template == "native" {
+        fs::create_dir(root.join(".embedts-src/room")).map_err(|e| e.to_string())?;
+        write(
+            ".embedts-src/room/package.json",
+            include_str!("../templates/native/package.json"),
+        )?;
+        write(
+            ".embedts-src/room/index.d.ts",
+            include_str!("../templates/native/index.d.ts"),
+        )?;
+        write(
+            ".embedts-src/input.json",
+            include_str!("../templates/native/input.json"),
+        )?;
+        write(
+            ".embedts-src/host.c",
+            include_str!("../templates/native/host.c"),
+        )?;
+        fs::create_dir_all(root.join(".embedts-src/rust/src")).map_err(|e| e.to_string())?;
+        write(
+            ".embedts-src/rust/src/main.rs",
+            include_str!("../templates/native/host.rs"),
+        )?;
+        write(
+            ".embedts-src/rust/Cargo.toml",
+            include_str!("../templates/native/host.toml.in"),
+        )?;
+        // The host adds just one local package to the exported app's lock.
+        write(
+            ".embedts-src/rust/Cargo.lock",
+            concat!(
+                include_str!("static_app/module/Cargo.lock.in"),
+                "\n[[package]]\nname = \"room-host\"\nversion = \"0.1.0\"\ndependencies = [\"embedts-app\"]\n"
+            ),
+        )?;
+        write(".embedts-src/rust/.gitignore", "/app/\n/target/\n")?;
+        workspace["packages"] = json!([".embedts-src/room"]);
     }
     write("launcher.json", &format!("{manifest:#}\n"))?;
     write("embedts.workspace.json", &format!("{workspace:#}\n"))?;

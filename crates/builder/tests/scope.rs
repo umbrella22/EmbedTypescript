@@ -93,6 +93,21 @@ impl Client {
         let node: p::UiNode = decode(&raw).unwrap();
         (node.revision, node.name.to_owned())
     }
+    fn log(&mut self) -> (String, String) {
+        let mut packet = [0; p::MAX_FRAME];
+        let mut decoder = p::FrameDecoder::new();
+        loop {
+            let mut byte = [0];
+            self.tcp.read_exact(&mut byte).unwrap();
+            if let Some(frame) = decoder.push(byte[0]) {
+                let event = p::decode_frame(frame.unwrap(), &mut packet).unwrap();
+                assert_eq!(event.kind, p::Kind::Event);
+                assert_eq!(event.op, Op::Log as u16);
+                let record: p::LogRecord = decode(event.payload).unwrap();
+                return (record.target.to_owned(), record.message.to_owned());
+            }
+        }
+    }
     fn pixel(&mut self, id: u32, x: u32, y: u32) -> u16 {
         let raw = self
             .call(
@@ -211,23 +226,28 @@ fn live_view_input_capture_and_restart_share_one_inspector_session() {
 }
 
 fn start(root: &Path, path: &Path) -> (Simulator, String) {
+    start_with_input(root, path, None)
+}
+fn start_with_input(root: &Path, path: &Path, fixture: Option<&Path>) -> (Simulator, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_embedts"));
+    cmd.arg("dev").arg(path);
+    if let Some(input) = fixture {
+        cmd.arg("--input").arg(input);
+    }
     let mut dev = Simulator(
-        Command::new(env!("CARGO_BIN_EXE_embedts"))
-            .arg("dev")
-            .arg(path)
-            .args([
-                "--locked",
-                "--offline",
-                "--scope",
-                "--watch",
-                "--port",
-                "0",
-                "--sdk",
-            ])
-            .arg(root.join("packages/sdk"))
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap(),
+        cmd.args([
+            "--locked",
+            "--offline",
+            "--scope",
+            "--watch",
+            "--port",
+            "0",
+            "--sdk",
+        ])
+        .arg(root.join("packages/sdk"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap(),
     );
     let mut line = String::new();
     BufReader::new(dev.0.stdout.take().unwrap())
@@ -236,6 +256,202 @@ fn start(root: &Path, path: &Path) -> (Simulator, String) {
     let addr = line.trim().strip_prefix("EmbedScope tcp://").unwrap();
     assert!(addr.starts_with("127.0.0.1:"));
     (dev, addr.to_owned())
+}
+
+#[test]
+fn late_scope_connection_recovers_headless_service_events_without_payloads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let meter = root.join("examples/water-meter");
+    let (_dev, addr) = start_with_input(
+        &root,
+        &meter.join("main.ts"),
+        Some(&meter.join("input.json")),
+    );
+    let mut c = Client::connect(&addr);
+    assert_eq!(c.call(Op::CaptureStart, &[]), Err(Status::Unsupported));
+    assert_eq!(c.call(Op::UiTree, &[]), Err(Status::Unsupported));
+    c.call(Op::LogsSubscribe, &[]).unwrap();
+    let mut services = Vec::new();
+    let mut log = false;
+    let mut memory = false;
+    let mut headless = false;
+    for _ in 0..8 {
+        let (target, line) = c.log();
+        match target.as_str() {
+            "embedts.service" => services.push(line),
+            "embedts.app" => log = line == "queued 12 L",
+            "embedts.memory" => {
+                memory = line.contains("app live=0")
+                    && line.contains("canvas=0 B")
+                    && line.contains("max_host_poll_us=")
+            }
+            "embedts.dev" if line.contains("desktop program stopped") => break,
+            "embedts.dev" => headless = line.contains("RGB565=0 B"),
+            _ => (),
+        }
+    }
+    assert!(headless && memory && log);
+    assert_eq!(
+        services,
+        [
+            "#0 water.read@1 ok virtual_ms=0",
+            "#1 water.enqueue@1 ok virtual_ms=0"
+        ]
+    );
+}
+
+#[test]
+fn watch_keeps_first_service_failure_and_recovers_on_fixture_change() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let meter = root.join("examples/water-meter");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.json");
+    let error = r#"{"services":[{"name":"water.read","args":[],"version":1,"error":"private fixture error"}]}"#;
+    let valid = fs::read_to_string(meter.join("input.json")).unwrap();
+    fs::write(&input, error).unwrap();
+    let (_dev, addr) = start_with_input(&root, &meter.join("main.ts"), Some(&input));
+    let mut c = Client::connect(&addr);
+    c.call(Op::LogsSubscribe, &[]).unwrap();
+    c.tcp
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(45)))
+        .unwrap();
+    // Increase locally to exercise a long-lived Inspector across rebuilds.
+    let rounds = std::env::var("EMBEDTS_WATCH_ROUNDS").map_or(1, |s| s.parse::<u32>().unwrap());
+    assert!((1..=1000).contains(&rounds));
+    for generation in 1..=2 * rounds {
+        let success = generation % 2 == 0;
+        if generation > 1 {
+            let tmp = dir.path().join("next.json");
+            fs::write(&tmp, if success { &valid } else { error }).unwrap();
+            fs::rename(tmp, &input).unwrap();
+        }
+        let (target, line) = c.log();
+        assert_eq!(target, "embedts.dev");
+        assert!(
+            line.starts_with(&format!("generation={generation} ")) && line.ends_with("RGB565=0 B")
+        );
+        let mut calls = Vec::new();
+        let mut memory = false;
+        let mut stopped = false;
+        for _ in 0..8 {
+            let (target, line) = c.log();
+            assert!(!line.contains("private fixture error"));
+            match target.as_str() {
+                "embedts.service" => calls.push(line),
+                "embedts.memory" => {
+                    assert!(line.contains("canvas=0 B"));
+                    if success {
+                        assert!(line.contains("app live=0 "));
+                    }
+                    memory = true;
+                }
+                "embedts.dev" if line.contains("desktop program stopped") => {
+                    assert_eq!(line.ends_with("status: 0"), success);
+                    stopped = true;
+                    break;
+                }
+                _ => (),
+            }
+        }
+        assert!(stopped && memory);
+        if success {
+            assert_eq!(
+                calls,
+                [
+                    "#0 water.read@1 ok virtual_ms=0",
+                    "#1 water.enqueue@1 ok virtual_ms=0"
+                ]
+            );
+        } else {
+            assert_eq!(calls, ["#0 water.read@1 error virtual_ms=0"]);
+        }
+    }
+}
+
+#[test]
+fn watch_can_release_and_recreate_the_screen_with_an_open_session() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.tsx");
+    let view = fs::read_to_string(root.join("tests/integration/ui-host/scope.tsx")).unwrap();
+    fs::write(&path, &view).unwrap();
+    let fixture = dir.path().join("motion.json");
+    fs::write(&fixture, r#"{"motion":[[20,-31,0,1024,15,8,3]]}"#).unwrap();
+    let (_dev, addr) = start_with_input(&root, &path, Some(&fixture));
+    let mut c = Client::connect(&addr);
+    let old_revision = c.node(2).0;
+    let snapshot: p::CaptureMeta = decode(&c.call(Op::CaptureStart, &[]).unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"
+        import {readMotion} from "@embedts/sdk/device";
+        import {print} from "@embedts/sdk/system";
+        export async function main():Promise<void>{
+            const m=await readMotion(500);
+            if(m.fresh && m.ax===-31) print("motion without pixels");
+        }
+    "#,
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let q = payload(p::TreeQuery::default());
+    while c.call(Op::UiTree, &q) != Err(Status::Unsupported) {
+        assert!(Instant::now() < deadline, "display did not detach");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut logs = Client::connect(&addr);
+    logs.call(Op::LogsSubscribe, &[]).unwrap();
+    let mut sample = false;
+    for _ in 0..6 {
+        let (target, line) = logs.log();
+        if target == "embedts.app" && line == "motion without pixels" {
+            sample = true;
+        }
+        if line.contains("desktop program stopped") {
+            break;
+        }
+    }
+    assert!(sample);
+    drop(logs);
+    fs::write(&path, &view).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Ok(raw) = c.call(
+            Op::UiTree,
+            &payload(p::TreeQuery {
+                cursor: 2,
+                revision: 0,
+            }),
+        ) {
+            if decode::<p::UiNode>(&raw).unwrap().name == "Count 0  /  Double 0" {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "display did not return");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let previous = p::CaptureRead {
+        capture_id: snapshot.capture_id,
+        offset: 0,
+        length: 2,
+    };
+    assert_eq!(
+        c.call(
+            Op::UiTree,
+            &payload(p::TreeQuery {
+                cursor: 2,
+                revision: old_revision
+            })
+        ),
+        Err(Status::Stale)
+    );
+    assert_eq!(
+        c.call(Op::CaptureRead, &payload(previous)),
+        Err(Status::Stale)
+    );
+    let latest: p::CaptureMeta = decode(&c.call(Op::CaptureStart, &[]).unwrap()).unwrap();
+    assert!(latest.frame_id > snapshot.frame_id);
 }
 
 #[test]
@@ -321,7 +537,8 @@ fn canvas_wait_wakes_on_both_edges_and_freezes_last_pixels() {
           for(let i=0;i<8;i++) {
             const t=await readTouch(3000);
             if(t.releases===1 && !t.pressed && t.presses===1) {
-              screen.begin();screen.fillCircle(t.endX,t.endY,3,"#0f0");await screen.present();break;
+              screen.begin();screen.fillCircle(t.endX,t.endY,3,"#0f0");
+              screen.rect(400,400,3,2,"#f00");await screen.present();break;
             }
           }
           screen.close();
@@ -344,6 +561,8 @@ fn canvas_wait_wakes_on_both_edges_and_freezes_last_pixels() {
     c.call(Op::InputTap, &tap(21)).unwrap();
     let meta: p::CaptureMeta = decode(&c.call(Op::CaptureStart, &[]).unwrap()).unwrap();
     assert_eq!(c.pixel(meta.capture_id, 21, 18), 0x07e0);
+    assert_eq!(c.pixel(meta.capture_id, 401, 401), 0xf800);
+    assert_eq!(c.pixel(meta.capture_id, 211, 210), 0);
     assert_eq!(c.pixel(meta.capture_id, 0, 0), 0);
     assert_eq!(c.call(Op::InputTap, &tap(21)), Err(Status::Unsupported));
 }

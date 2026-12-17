@@ -1,0 +1,14 @@
+{
+  "name": "@example/room",
+  "version": "1.0.0",
+  "private": true,
+  "exports": { "./sensor": "./index.d.ts" },
+  "embedts": {
+    "services": {
+      "./sensor": {
+        "sample": { "service": "room.sample", "version": 1 },
+        "note": { "service": "room.note", "version": 1 }
+      }
+    }
+  }
+}

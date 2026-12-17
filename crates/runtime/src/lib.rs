@@ -3,6 +3,8 @@
 #![no_std]
 #![allow(async_fn_in_trait)]
 extern crate alloc;
+#[cfg(feature = "scene")]
+use embedts_device::damage;
 use embedts_device::{abi, wire as device_wire};
 pub mod bridge;
 pub mod instance;
@@ -24,6 +26,7 @@ pub mod codegen {
         ("src/sdk.rs", include_str!("sdk.rs")),
         ("src/reactive.rs", include_str!("reactive.rs")),
         ("src/scene.rs", include_str!("scene.rs")),
+        ("src/damage.rs", device::DAMAGE),
         ("src/view.rs", include_str!("view.rs")),
         ("src/view_wire.rs", device::VIEW_WIRE),
         ("src/abi.rs", device::ABI),

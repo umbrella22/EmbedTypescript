@@ -1,0 +1,4 @@
+{
+  "sdk": "../../packages/sdk",
+  "packages": ["port"]
+}

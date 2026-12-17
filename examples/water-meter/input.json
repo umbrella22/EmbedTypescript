@@ -1,0 +1,6 @@
+{
+  "services": [
+    { "name": "water.read", "version": 1, "args": [], "ok": { "checkpoint": 1000, "total": 1012 } },
+    { "name": "water.enqueue", "version": 1, "args": [1000, 1012, 12], "ok": true }
+  ]
+}

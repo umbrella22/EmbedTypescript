@@ -8,3 +8,47 @@ embedts push artifacts/radar/bench-particle-display --port PORT --run --follow
 ```
 
 串口输出 `radar.begin`、`radar.frame` 与 `radar.done`。设备的首帧日志记录首个实际提交的原生帧，可用于对照应用启动和显示节奏。
+
+# Page Wake
+
+[32 槽位页面](page-wake/idle.tsx) 用于对照同一份 TSX 的不同编译结果。11 个温度档位标签、11 个直接读数和 10 个静态标签。100 次继续唤醒中只有第 32、64 轮写入；宿主应只收到两次 Render，退出时有 `exit` 日志。在仓库根目录运行：
+
+```sh
+cli="$PWD/target/debug/embedts"  # 先 cargo build --locked -p embedts-builder
+src="$PWD/tests/integration/benchmarks/page-wake"
+lab=$(mktemp -d)
+"$cli" dev "$src/idle.tsx" --sdk "$PWD/packages/sdk" --steps 512 --out "$lab/replay" --locked
+sed 's/i <= 100;/i <= 1000000;/' "$src/idle.tsx" > "$lab/long.tsx"
+"$cli" build "$lab/long.tsx" --sdk "$PWD/packages/sdk" --mode static \
+  --target "$(rustc --print host-tuple)" --emit rust --out "$lab/app" --locked
+cat "$src/probe.rs" >> "$lab/app/src/lib.rs"
+cargo test --release --locked --lib --manifest-path "$lab/app/Cargo.toml" wake_bench::measure -- --nocapture
+```
+
+原时长的回放用于查 `trace.json` 中的分配、峰值与节点。延长到一百万轮的版本只测主机，`run_ns` 是整次应用的耗时，包含挂载、轮询、两次更新和卸载，不含编译与测试框架启动。探针用立即返回的空事件与模拟等待，不睡眠、不驱动 LVGL。比较两个编译器时分别导出，交替运行，舍去预热轮并报告中位数。不能把它换算成设备唤醒延迟。
+
+## 按生命周期测量
+
+以下使用**原始 100 轮**页面，不能复用上面的百万轮产物。从仓库根目录构建，探针只追加到临时包：
+
+```sh
+cli="$PWD/target/debug/embedts"
+src="$PWD/tests/integration/benchmarks/page-wake"
+lab=$(mktemp -d)
+"$cli" build "$src/idle.tsx" --sdk "$PWD/packages/sdk" --mode static \
+  --target "$(rustc --print host-tuple)" --emit rust --out "$lab/page" --locked
+cat "$src/phases.rs" >> "$lab/page/src/lib.rs"
+cargo test --release --locked --lib --manifest-path "$lab/page/Cargo.toml" \
+  wake_phases::measure -- --nocapture
+```
+
+[分段探针](page-wake/phases.rs)使用 `Instance::start(run(...))`，模拟等待首次返回 Pending，下一次 poll 恢复。宿主立即确认 View 请求，不模拟输送像素。探针检查请求顺序、首帧节点数、两个 Render 的时刻和修改数、挂载与退出日志、101 次事件轮询和 101 次等待。
+
+| 输出 | 计时边界 |
+| --- | --- |
+| `mount` | 启动、能力检查、构造首帧、enter 和第一次空输入轮询，直到首次挂起 |
+| `idle_mean` | 第 1–31、33–63、65–100 轮分三段计时；三段总和除以 98 |
+| `update11`、`update22` | 第 32、64 轮各一次 poll，含信号写入、组帧、模拟 ACK 和下一次空输入轮询 |
+| `unmount` | 第 101 次恢复，wake 返回 false、卸载、exit、任务释放与 STOP |
+
+每个进程先预热 200 个完整生命周期，再测 3,000 个，输出各列 P50 / P95（ns）。`idle_mean` 的分位数是**每个生命周期内空轮平均耗时的分位数**，不是单轮尾延迟。结果含主机计时、宿主检查和调度开销，关注相同机器和设置下的交替对照；不能由此推出板上最大 poll 的成因。

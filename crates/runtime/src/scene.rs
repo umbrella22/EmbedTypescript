@@ -3,48 +3,14 @@
 use super::{Draw, Host, Result, Screen, i32_value, u32_value};
 use alloc::vec::Vec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Bounds {
-    x: i32,
-    y: i32,
-    end_x: i32,
-    end_y: i32,
-}
+use crate::damage::{Bounds, Damage};
 
-impl Bounds {
-    fn intersect(self, b: Self) -> Option<Self> {
-        let r = Self {
-            x: self.x.max(b.x),
-            y: self.y.max(b.y),
-            end_x: self.end_x.min(b.end_x),
-            end_y: self.end_y.min(b.end_y),
-        };
-        (r.x < r.end_x && r.y < r.end_y).then_some(r)
-    }
-
-    fn union(self, b: Self) -> Self {
-        Self {
-            x: self.x.min(b.x),
-            y: self.y.min(b.y),
-            end_x: self.end_x.max(b.end_x),
-            end_y: self.end_y.max(b.end_y),
-        }
-    }
-
-    fn fill(self, host: &impl Host, color: u32) -> Result<()> {
-        host.draw(Draw {
-            operation: 0,
-            coordinates: [
-                self.x,
-                self.y,
-                self.end_x - self.x,
-                self.end_y - self.y,
-                0,
-                0,
-            ],
-            color,
-        })
-    }
+fn fill(r: Bounds, host: &impl Host, color: u32) -> Result<()> {
+    host.draw(Draw {
+        operation: 0,
+        coordinates: [r.x, r.y, r.end_x - r.x, r.end_y - r.y, 0, 0],
+        color,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,19 +42,17 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    fn damage(&self, next: &[Tile], screen: Bounds) -> Option<Bounds> {
-        let mut dirty: Option<Bounds> = None;
+    fn damage(&self, next: &[Tile], screen: Bounds, dirty: &mut Damage) {
         for i in 0..self.tiles.len().max(next.len()) {
             let (before, after) = (self.tiles.get(i), next.get(i));
             if before != after {
                 for tile in [before, after].into_iter().flatten() {
                     if let Some(r) = tile.bounds.intersect(screen) {
-                        dirty = Some(dirty.map_or(r, |d| d.union(r)));
+                        dirty.add(r);
                     }
                 }
             }
         }
-        dirty
     }
 }
 
@@ -113,23 +77,24 @@ impl<'a, H: Host> Screen<'a, H> {
             && self.info.f_bpp == 16.
             && self.info.f_framebuffer_count == 1.;
         let previous = self.scene.take();
-        let region = match previous.as_ref() {
-            Some(last) if safe && last.clear == clear => last.damage(tiles, screen),
-            _ => Some(screen),
-        };
-        // Still go through the host wait on a clean frame. Preserve the
-        // original present() changed flag and cooperative scheduling point.
-        let full = region == Some(screen);
+        let mut damage = Damage::default();
+        match previous.as_ref() {
+            Some(last) if safe && last.clear == clear => last.damage(tiles, screen, &mut damage),
+            _ => damage.add(screen),
+        }
+        // Only this bool crosses the await, not the window array. Always
+        // present, even with zero draws: this is a cooperative scheduling point.
+        let clean = damage.regions().is_empty();
+        let full = damage.regions() == [screen];
         self.host.begin(if full { clear } else { 0 })?;
-        if let Some(clip) = region {
+        for &clip in damage.regions() {
             if !full {
-                clip.fill(self.host, clear)?;
+                fill(clip, self.host, clear)?;
             }
-            // Restore *all* layers intersecting the changed area in painter's
-            // order, including unchanged objects above or below moving ones.
+            // Include unchanged foreground and background layers, in order.
             for tile in tiles {
                 if let Some(r) = tile.bounds.intersect(clip) {
-                    r.fill(self.host, tile.color)?;
+                    fill(r, self.host, tile.color)?;
                 }
             }
         }
@@ -144,7 +109,7 @@ impl<'a, H: Host> Screen<'a, H> {
         });
         Ok(async move {
             let changed = self.host.present().await?;
-            if changed || region.is_none() {
+            if changed || clean {
                 self.scene.set(pending);
             }
             Ok(changed)
