@@ -397,6 +397,12 @@ impl Lower<'_> {
         let props = match decl.parameters() {
             [] if root.props.is_empty() => String::new(),
             [param] => {
+                if param.as_parameter_declaration().initializer().is_some() {
+                    return Err(self.error(
+                        *param,
+                        "default individual component props, not the props record",
+                    ));
+                }
                 let ty = self.checker.get_type_at_location(param.name().unwrap());
                 if self.kind(ty) != ValueKind::Record {
                     return Err(self.error(root.name, "component props must be a record"));
@@ -406,14 +412,34 @@ impl Lower<'_> {
                 for &(name, expr) in &root.props {
                     let target = self.field_type(ty, name, expr)?;
                     let value = if expr.kind() == Kind::StringLiteral {
-                        format!("String::from({:?})", expr.text())
+                        let text = format!("String::from({:?})", expr.text());
+                        if let Some(shape) = self.maybe(target) {
+                            shape.wrap(text)
+                        } else {
+                            text
+                        }
                     } else {
                         self.expression_as(expr, target)?
                     };
                     fields.push(format!("f_{name}: {value}"));
                 }
-                if fields.len() != self.records[id].fields.len() {
-                    return Err(self.error(root.name, "expected all component props"));
+                for (name, _) in &self.records[id].fields {
+                    let present = root.props.iter().any(|(k, _)| *k == name);
+                    if self.records[id].presence.contains(name) {
+                        fields.push(format!("has_{name}: {present}"));
+                    }
+                    if !present {
+                        if !self
+                            .checker
+                            .get_property_of_type_exported(ty, name)
+                            .is_some_and(|s| s.flags().contains(tsrs_ast::SymbolFlags::Optional))
+                        {
+                            return Err(
+                                self.error(root.name, "expected all required component props")
+                            );
+                        }
+                        fields.push(format!("f_{name}: None"));
+                    }
                 }
                 format!("Record{id} {{ {} }}", fields.join(","))
             }

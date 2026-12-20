@@ -1,6 +1,6 @@
 //! Borrowed ABI adapter. Only the dynamic target owns the allocator and panic entry.
 use crate::{abi, device_wire, sdk};
-use alloc::{format, string::ToString, vec::Vec};
+use alloc::{string::ToString, vec::Vec};
 use core::{mem::MaybeUninit, task::Poll};
 pub struct Host<'a>(&'a abi::Api);
 impl<'a> Host<'a> {
@@ -43,8 +43,8 @@ async fn service_reply<T>(
     api: &abi::Api,
     status: i32,
     decode: impl FnOnce(&[u8]) -> sdk::Result<T>,
-) -> sdk::Result<T> {
-    checked(status)?;
+) -> Result<T, sdk::ServiceFailure> {
+    checked(status).map_err(sdk::ServiceFailure::host)?;
     suspend().await;
     let mut reply = MaybeUninit::uninit();
     unsafe { (api.reply_service)(api.context, reply.as_mut_ptr()) };
@@ -52,9 +52,12 @@ async fn service_reply<T>(
     let bytes = unsafe { reply.bytes.as_slice() };
     if reply.code != abi::COMPLETE {
         let message = core::str::from_utf8(bytes).unwrap_or("invalid host error text");
-        return Err(format!("{} ({})", message, reply.code));
+        return Err(sdk::ServiceFailure::Host {
+            message: message.into(),
+            code: Some(reply.code),
+        });
     }
-    decode(bytes)
+    decode(bytes).map_err(sdk::ServiceFailure::Decode)
 }
 
 impl sdk::Host for Host<'_> {
@@ -113,6 +116,16 @@ impl sdk::Host for Host<'_> {
     }
 
     async fn request_json(&self, operation: &str, args: &str) -> sdk::Result<serde_json::Value> {
+        self.request_json_detailed(operation, args)
+            .await
+            .map_err(sdk::ServiceFailure::into_message)
+    }
+
+    async fn request_json_detailed(
+        &self,
+        operation: &str,
+        args: &str,
+    ) -> Result<serde_json::Value, sdk::ServiceFailure> {
         let status = unsafe {
             (self.0.request_json)(
                 self.0.context,
@@ -136,10 +149,13 @@ impl sdk::Host for Host<'_> {
             sdk::device::Reply::decode(command, bytes)
         })
         .await
+        .map_err(sdk::ServiceFailure::into_message)
     }
 
     async fn request_view(&self, request: &[u8]) -> sdk::Result<Vec<u8>> {
         let status = unsafe { (self.0.request_view)(self.0.context, abi::Bytes::new(request)) };
-        service_reply(self.0, status, |bytes| Ok(bytes.to_vec())).await
+        service_reply(self.0, status, |bytes| Ok(bytes.to_vec()))
+            .await
+            .map_err(sdk::ServiceFailure::into_message)
     }
 }

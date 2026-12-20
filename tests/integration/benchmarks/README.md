@@ -52,3 +52,17 @@ cargo test --release --locked --lib --manifest-path "$lab/page/Cargo.toml" \
 | `unmount` | 第 101 次恢复，wake 返回 false、卸载、exit、任务释放与 STOP |
 
 每个进程先预热 200 个完整生命周期，再测 3,000 个，输出各列 P50 / P95（ns）。`idle_mean` 的分位数是**每个生命周期内空轮平均耗时的分位数**，不是单轮尾延迟。结果含主机计时、宿主检查和调度开销，关注相同机器和设置下的交替对照；不能由此推出板上最大 poll 的成因。
+
+## 无屏合成采样
+
+从仓库根目录执行。主机需要 Rust 工具链与 C 链接器；可选的 RV32 复验另需 Rust 的 `riscv32imac-unknown-none-elf` 目标、RISC-V GCC / binutils 和支持 Zicntr 的 Spike。脚本离线构建，先按[测试指南](../../README.md)准备依赖。
+
+```sh
+cargo build --locked -p embedts-builder
+lab=$(mktemp -d)
+probe=tests/integration/benchmarks/headless/measure.sh
+"$probe" target/debug/embedts packages/sdk "$lab/host"
+"$probe" target/debug/embedts packages/sdk "$lab/rv" rv32
+```
+
+[合成采样](../headless/telemetry.ts) 每轮读取三份固定记录，经过解构、错误清理、数组投影和缺值回退。两个宿主都检查两行日志、同步完成和 STOP 后零存活，舍弃一轮预热。区间包括 start、宿主日志校验和 stop，不含编译、排序、输出报告。桌面用单调钟记录 1001 轮，单位 ns；RV32 用 `instret` 记录 101 轮指令数，不是时钟周期或设备延迟。p50 / p95 取排序后的最近秩。探针复用 8 KiB 涂栈、2 KiB 顺序分配区；`heap_peak` 是同时存活的请求字节，`arena_peak` 还包括对齐与尚未回绕的空间，`stack_watermark` 包含探针自身。均为这条路径的观测值，不是所有输入的上界。比较版本时保持脚本、TS、编译参数和工具链一致。

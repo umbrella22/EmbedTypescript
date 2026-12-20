@@ -25,6 +25,7 @@ impl Lower<'_> {
         args: &[Ast],
         op: &Operation,
         declaration: Ast,
+        capture: Option<Ast>,
     ) -> Result<String> {
         let mut sig = Signature {
             version: op.version,
@@ -108,16 +109,27 @@ impl Lower<'_> {
             setup.push_str(&format!("let {var} = {arg}; "));
             values.push_str(&format!(", {}", checked(&var, *ty)));
         }
+        let mut request = String::new();
         if sig.optional {
-            setup.push_str(&format!(
+            request.push_str(&format!(
                 "crate::services::require(sdk.host,{service:?},{})?; ",
                 sig.version
             ));
         }
+        request.push_str(&format!(
+            "crate::services::Host::call_{id}(sdk.host{values}).await"
+        ));
         self.services
             .native
             .insert(&op.service, sig)
             .map_err(|e| self.error(node, e))?;
-        Ok(format!("{{ {setup}let reply = crate::services::Host::call_{id}(sdk.host{values}).await?; {project} }}"))
+        if let Some(wrapper) = capture {
+            let request = format!("async {{ {request} }}.await.map_err(sdk::ServiceFailure::host)");
+            let output = self.service_outcome(wrapper, service, &request, &project)?;
+            return Ok(format!("{{ {setup}{output} }}"));
+        }
+        Ok(format!(
+            "{{ {setup}let reply = {{ {request} }}?; {project} }}"
+        ))
     }
 }

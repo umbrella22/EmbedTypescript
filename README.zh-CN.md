@@ -1,6 +1,6 @@
 # EmbedTS
 
-[English](README.md) · **简体中文** &nbsp; / &nbsp; [文档导航](docs/README.md) · [应用示例](examples/) · [SDK](packages/sdk/) · [命令行](crates/builder/) · [架构](docs/knowledge/architecture.md)
+[English](README.md) · **简体中文** &nbsp; / &nbsp; [文档导航](docs/README.md) · [更新日志](CHANGELOG.md) · [应用示例](examples/) · [SDK](packages/sdk/) · [命令行](crates/builder/) · [架构](docs/knowledge/architecture.md)
 
 用 TypeScript 或 TSX 开发嵌入式应用。EmbedTS 检查受支持的 TypeScript 语法，将源码转换为 Rust，再提前编译为原生代码。设备端无需 JavaScript 虚拟机、浏览器或前端框架。
 
@@ -13,8 +13,8 @@
 **不检出源码**。在空目录安装 CLI 和 SDK。需要实时模拟时，给 `cargo install` 加上 `--features scope`。
 
 ```sh
-cargo install embedts-builder --version 0.6.0-dev.1 --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+cargo install embedts-builder --version '=0.6.0-dev.3' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.3
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 embedts dev counter/scripts/main.tsx --input counter/.embedts-src/input.json --steps 24 --out replay
@@ -82,7 +82,7 @@ export async function main(): Promise<void> {
 
 **C 或 Rust**：从[无屏示例](examples/headless/scripts/main.ts)开始。[宿主接入指南](docs/integration/static-host.md)演示如何把同一份源码分别接入 C、Rust 和 ESP32-C3 开发板。静态宿主提供板级服务，无需 dangoOS 或动态加载器。
 
-**原生服务绑定（源码版）**：`embedts init room --template native` 提供带模拟输入、C 和 Rust 宿主的独立工程。用 `contract` 检查定长扩展签名，用 `--native-services` 从现有声明生成 Rust / C 接口。见[上手步骤](docs/guides/first-app.md)和[绑定要求](docs/integration/native-services.md)。需要从本次源码构建 CLI。
+**原生服务绑定**：`embedts init room --template native` 提供带模拟输入、C 和 Rust 宿主的独立工程。用 `contract` 检查定长扩展签名，用 `--native-services` 从现有声明生成 Rust / C 接口。见[上手步骤](docs/guides/first-app.md)和[绑定要求](docs/integration/native-services.md)。
 
 **无屏自定义服务**：[抄表示例](examples/water-meter/README.md)用 TS 处理累计读数、去重和队满重试。可在桌面或 RV32 裸机仿真中链接同一份 Rust 模拟宿主，不依赖 LVGL。
 
@@ -90,7 +90,7 @@ export async function main(): Promise<void> {
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 写一个应用 | [第一个工程](docs/guides/first-app.md) · [TSX](docs/guides/tsx.md) · [Canvas](docs/guides/canvas.md) · [Motion Lab](docs/guides/motion-lab.md) · [全部示例](examples/) |
+| 写一个应用 | [第一个工程](docs/guides/first-app.md) · [TypeScript 子集](docs/guides/typescript.md) · [TSX](docs/guides/tsx.md) · [Canvas](docs/guides/canvas.md) · [Motion Lab](docs/guides/motion-lab.md) · [全部示例](examples/) |
 | 追踪一次更新 | [计数器原理](docs/knowledge/inside-counter.md) · [一帧的旅程](docs/knowledge/inside-a-frame.md) · [S31 实测资源预算](docs/knowledge/budgets.md) |
 | 修改引擎 | [编译器与 CLI](crates/builder/) · [AOT 降级](crates/builder/src/aot/) · [运行时](crates/runtime/) |
 | 接入新宿主 | [设备契约](crates/device/) · [LVGL 适配器](crates/ui-rslvgl/) · [类型化扩展](docs/integration/service-extensions.md) |
@@ -100,6 +100,6 @@ Cargo 和 pnpm 均从仓库根目录运行。修改 SDK 和示例时参阅[开�
 
 ## 兼容性与许可
 
-`0.6.0-dev.1` 为开发版本。S31 使用 **ABI 4**，请配套使用同版 SDK 和 dangoOS 0.9.0。ABI 3 及更早的应用需从源码重新编译，保留应用 ID 可继续使用 `/data/appdata/<id>`。`push` 在传输前校验固件 ABI 和所需服务。跨代升级固件请使用匹配的 full 包，并按说明安装字体和团子资源；完整刷写会覆盖 NOR。
+`0.6.0-dev.3` 为开发版本。S31 使用 **ABI 4**，请配套使用同版 SDK 和 dangoOS 0.9.0。ABI 3 及更早的应用需从源码重新编译，保留应用 ID 可继续使用 `/data/appdata/<id>`。`push` 在传输前校验固件 ABI 和所需服务。跨代升级固件请使用匹配的 full 包，并按说明安装字体和团子资源；完整刷写会覆盖 NOR。
 
 项目使用 [MIT 许可证](LICENSE)。各示例保留独立的许可和来源记录，详见 [NOTICE](NOTICE.md)。

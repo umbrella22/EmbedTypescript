@@ -13,6 +13,10 @@ fn main() {
     for (name, source) in [
         ("headless", "../../../examples/headless/scripts/main.ts"),
         ("extension", "extension.ts"),
+        ("outcome", "outcome.ts"),
+        ("telemetry", "telemetry.ts"),
+        ("bounds", "bounds.ts"),
+        ("cleanup", "cleanup.ts"),
     ] {
         println!("cargo:rerun-if-changed={source}");
         let generated = embedts_builder::check(source).expect("type-check and lower application");

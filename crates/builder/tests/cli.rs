@@ -224,7 +224,7 @@ fn s31_diagnostics_precede_cargo_and_leave_no_package() {
     .unwrap();
     fs::write(
         source.join("main.ts"),
-        "export function main(): void {\n  switch (0) { case 0: break; }\n}",
+        "export function main(): void {\n  do { break; } while (false);\n}",
     )
     .unwrap();
     let out = root.path().join("output");
@@ -237,7 +237,7 @@ fn s31_diagnostics_precede_cargo_and_leave_no_package() {
     assert!(!rejected.status.success());
     let diagnostic = String::from_utf8_lossy(&rejected.stderr);
     assert!(
-        diagnostic.contains("main.ts:2:3: EmbedTS AOT unsupported statement SwitchStatement"),
+        diagnostic.contains("main.ts:2:3: EmbedTS AOT unsupported statement DoStatement"),
         "{diagnostic}"
     );
     assert!(!out.exists());

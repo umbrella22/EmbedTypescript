@@ -6,13 +6,18 @@ use crate::{
     Result,
 };
 use std::path::{Path, PathBuf};
+mod bindings;
 mod calls;
 mod color;
+mod control;
 mod device;
+mod errors;
+mod index;
 mod jsx;
 mod modules;
 mod native_service;
 mod numeric;
+mod optional;
 mod reactive;
 mod rust;
 mod theme;
@@ -39,11 +44,14 @@ enum ValueKind {
     Void,
     Array,
     Set,
+    Map,
     Random,
     Screen,
     ViewNode,
     MountedView,
     Record,
+    Optional,
+    Null,
     Unsupported,
 }
 
@@ -62,6 +70,7 @@ enum Storage {
     Value,
     Cell,
     RefCell,
+    Caught,
 }
 
 struct Binding {
@@ -70,6 +79,8 @@ struct Binding {
 }
 
 struct Record {
+    // Only x?: T | undefined needs a separate own-key bit.
+    presence: BTreeSet<String>,
     fields: Vec<(String, String)>,
 }
 
@@ -96,12 +107,13 @@ struct Lower<'a> {
     reactive: HashMap<P<Symbol>, reactive::Reactive>,
     observed: HashSet<String>,
     aliases: HashMap<P<Symbol>, P<Symbol>>,
-    catching: bool,
-    has_catch: bool,
+    catching: Option<control::Boundary>,
+    needs_return_guard: bool,
     asynchronous: bool,
     return_type: Option<P<Type>>,
     records: Vec<Record>,
     resolving: HashSet<P<Type>>,
+    layout_fields: usize,
     body: Vec<Line>,
     indent: usize,
     next_name: usize,
@@ -151,12 +163,13 @@ pub(crate) fn lower(
         reactive: HashMap::new(),
         observed: HashSet::new(),
         aliases: HashMap::new(),
-        catching: false,
-        has_catch: false,
+        catching: None,
+        needs_return_guard: false,
         asynchronous: false,
         return_type: None,
         records: Vec::new(),
         resolving: HashSet::new(),
+        layout_fields: 0,
         body: Vec::new(),
         indent: 0,
         next_name: 0,
@@ -220,7 +233,9 @@ impl Lower<'_> {
         ));
         self.indent += 1;
         self.declarations(main)?;
-        self.asynchronous = true;
+        // The host always polls a future. A synchronous TS entry, however,
+        // never suspends, so its try scopes need no nested async state.
+        self.asynchronous = main.modifier_flags().intersects(ModifierFlags::Async);
         self.block(body)?;
         self.function_end(kind);
         self.indent -= 1;
@@ -230,6 +245,9 @@ impl Lower<'_> {
         for (index, record) in self.records.iter().enumerate() {
             use std::fmt::Write;
             writeln!(source, "#[derive(Clone)]\nstruct Record{index} {{").unwrap();
+            for name in &record.presence {
+                writeln!(source, "    has_{name}: bool,").unwrap();
+            }
             for (name, ty) in &record.fields {
                 writeln!(source, "    f_{name}: {ty},").unwrap();
             }
@@ -276,10 +294,16 @@ impl Lower<'_> {
     }
 
     fn symbol(&mut self, node: Ast) -> Result<P<Symbol>> {
-        let symbol = self
-            .checker
-            .get_symbol_at_location_exported(node)
-            .ok_or_else(|| self.error(node, "cannot resolve this identifier"))?;
+        let symbol = if let Some(prop) = node
+            .parent()
+            .filter(|n| n.kind() == Kind::ShorthandPropertyAssignment)
+        {
+            self.checker
+                .get_shorthand_assignment_value_symbol(Some(prop))
+        } else {
+            self.checker.get_symbol_at_location_exported(node)
+        }
+        .ok_or_else(|| self.error(node, "cannot resolve this identifier"))?;
         Ok(self.aliases.get(&symbol).copied().unwrap_or(symbol))
     }
 
@@ -363,9 +387,14 @@ impl Lower<'_> {
             ValueKind::Bool
         } else if flags.intersects(TypeFlags::StringLike) {
             ValueKind::Text
+        } else if flags.contains(TypeFlags::Null) {
+            ValueKind::Null
         } else if flags.intersects(TypeFlags::Void | TypeFlags::Undefined) {
             ValueKind::Void
         } else if flags.contains(TypeFlags::Union) {
+            if self.optional_inner(ty).is_some() {
+                return ValueKind::Optional;
+            }
             let mut kinds = ty.types().iter().map(|&ty| self.kind(ty));
             let first = kinds.next().unwrap_or(ValueKind::Unsupported);
             if (first.scalar() || matches!(first, ValueKind::ViewNode | ValueKind::MountedView))
@@ -381,13 +410,24 @@ impl Lower<'_> {
             let Some(symbol) = ty.symbol() else {
                 return ValueKind::Record;
             };
-            self.sdk_types
-                .get(&symbol)
-                .copied()
-                .unwrap_or_else(|| match symbol.name() {
-                    "Set" => ValueKind::Set,
-                    _ => ValueKind::Record,
-                })
+            self.sdk_types.get(&symbol).copied().unwrap_or_else(|| {
+                // A product can use Map/Set as a local record name.
+                // Only built-in collection declarations have a global constructor.
+                if matches!(symbol.name(), "Map" | "Set")
+                    && symbol
+                        .value_declaration()
+                        .and_then(ast::get_source_file_of_node)
+                        .is_some_and(|file| file.file_name().ends_with(".d.ts"))
+                {
+                    if symbol.name() == "Map" {
+                        ValueKind::Map
+                    } else {
+                        ValueKind::Set
+                    }
+                } else {
+                    ValueKind::Record
+                }
+            })
         } else {
             ValueKind::Unsupported
         }
@@ -414,20 +454,46 @@ impl Lower<'_> {
             ValueKind::F32Buffer => "sdk::Array<f32>",
             ValueKind::Bool => "bool",
             ValueKind::Text => "String",
-            ValueKind::Void => "()",
+            ValueKind::Void | ValueKind::Null => "()",
             ValueKind::Random => "sdk::Random",
             ValueKind::ViewNode => "sdk::view::Node",
             ValueKind::MountedView => "sdk::view::Mounted",
             ValueKind::Array => {
-                let element = self.array_item(ty, node)?;
-                return Ok(format!("sdk::Array<{}>", self.rust_type(element, node)?));
-            }
-            ValueKind::Set => {
-                let item = self.array_item(ty, node)?;
-                if self.kind(item) != ValueKind::Text {
-                    return Err(self.error(node, "only Set<string> is supported"));
+                self.check_layout(node, 0)?;
+                if !self.resolving.insert(ty) {
+                    return Err(self.error(node, "recursive array types are unsupported"));
                 }
-                "sdk::Set<String>"
+                let element = self.array_item(ty, node)?;
+                let item = self.rust_type(element, node)?;
+                self.resolving.remove(&ty);
+                return Ok(format!("sdk::Array<{item}>"));
+            }
+            ValueKind::Map | ValueKind::Set => {
+                let key = self.array_item(ty, node)?;
+                let map = self.kind(ty) == ValueKind::Map;
+                let key = match self.kind(key) {
+                    ValueKind::Text => "String",
+                    ValueKind::Number => "u64",
+                    ValueKind::Bool => "bool",
+                    _ if map => {
+                        return Err(self.error(node, "Map requires string, number or boolean keys"))
+                    }
+                    _ => {
+                        return Err(
+                            self.error(node, "Set requires string, number or boolean elements")
+                        )
+                    }
+                };
+                if map {
+                    let value = self.map_value(ty, node)?;
+                    let value = self.rust_type(value, node)?;
+                    return Ok(format!("sdk::Map<{key}, {value}>"));
+                }
+                return Ok(format!("sdk::Set<{key}>"));
+            }
+            ValueKind::Optional => {
+                let shape = self.maybe(ty).unwrap();
+                return Ok(shape.native(&self.rust_type(shape.inner, node)?));
             }
             ValueKind::Record => return Ok(format!("Record{}", self.record(ty, node)?)),
             _ => {
@@ -438,34 +504,66 @@ impl Lower<'_> {
         Ok(name.to_owned())
     }
 
+    fn map_value(&mut self, ty: P<Type>, node: Ast) -> Result<P<Type>> {
+        self.checker
+            .get_type_arguments_exported(ty)
+            .get(1)
+            .copied()
+            .filter(|&t| self.kind(t).scalar())
+            .ok_or_else(|| self.error(node, "Map requires string, number or boolean values"))
+    }
+
+    // Count the expanded layout, not just unique names: a shallow DAG can
+    // still double its inline fields at each level. This is not a stack budget.
+    fn check_layout(&mut self, node: Ast, fields: usize) -> Result<()> {
+        if self.resolving.is_empty() {
+            self.layout_fields = 0;
+        }
+        if self.resolving.len() >= 32 {
+            return Err(self.error(node, "data layout exceeds 32 nested records or arrays"));
+        }
+        self.layout_fields += fields;
+        if self.layout_fields > 1024 {
+            return Err(self.error(node, "data layout exceeds 1024 expanded fields"));
+        }
+        Ok(())
+    }
+
     fn record(&mut self, ty: P<Type>, node: Ast) -> Result<usize> {
+        let props = self.checker.get_properties_of_type_exported(ty);
+        self.check_layout(node, props.len())?;
         if !self.resolving.insert(ty) {
             return Err(self.error(node, "recursive value records are unsupported"));
         }
-        let props = self.checker.get_properties_of_type_exported(ty);
         if props.is_empty()
             || !self
                 .checker
                 .get_signatures_of_type_exported(ty, SignatureKind::Call)
                 .is_empty()
         {
-            return Err(self.error(node, "expected a record of required data fields"));
+            return Err(self.error(node, "expected a nonempty record of data fields"));
         }
         let mut fields = Vec::new();
+        let mut presence = BTreeSet::new();
         for &symbol in props {
             let name = symbol.name();
-            if !field_name(name) || symbol.flags().intersects(SymbolFlags::Optional) {
-                return Err(self.error(node, "records require named, nonoptional fields"));
+            if !field_name(name) {
+                return Err(self.error(node, "records require simple named fields"));
             }
-            let ty = self
-                .checker
-                .get_type_of_symbol_at_location(symbol, Some(node))
-                .ok_or_else(|| self.error(node, format!("cannot resolve type of field {name}")))?;
-            if matches!(
-                self.kind(ty),
-                ValueKind::Random | ValueKind::Set | ValueKind::Screen
-            ) {
-                return Err(self.error(node, "record fields cannot be SDK handles or sets"));
+            if symbol.flags().contains(SymbolFlags::Optional) {
+                let actual = self.checker.get_non_missing_type_of_symbol_exported(symbol);
+                if self.maybe(actual).is_some_and(|m| m.undefined) {
+                    presence.insert(name.to_owned());
+                }
+            }
+            let ty = self.field_type(ty, name, node)?;
+            if symbol.flags().intersects(SymbolFlags::Optional)
+                && self.kind(ty) != ValueKind::Optional
+            {
+                return Err(self.error(node, "unsupported optional field type"));
+            }
+            if matches!(self.kind(ty), ValueKind::Random | ValueKind::Screen) {
+                return Err(self.error(node, "record fields cannot be SDK handles"));
             }
             fields.push((name.to_owned(), self.rust_type(ty, node)?));
         }
@@ -474,12 +572,12 @@ impl Lower<'_> {
         if let Some(index) = self
             .records
             .iter()
-            .position(|record| record.fields == fields)
+            .position(|record| record.fields == fields && record.presence == presence)
         {
             return Ok(index);
         }
         let index = self.records.len();
-        self.records.push(Record { fields });
+        self.records.push(Record { fields, presence });
         Ok(index)
     }
 
@@ -506,6 +604,12 @@ impl Lower<'_> {
     }
 
     fn local(&mut self, node: Ast, symbol: P<Symbol>) -> Result<String> {
+        let value = self.local_value(node, symbol)?;
+        let declared = self.checker.get_type_of_symbol_exported(symbol);
+        self.narrowed(node, declared, value)
+    }
+
+    fn local_value(&mut self, node: Ast, symbol: P<Symbol>) -> Result<String> {
         if self.reactive.contains_key(&symbol) {
             return Err(self.error(
                 node,
@@ -518,14 +622,20 @@ impl Lower<'_> {
             .get(&symbol)
             .ok_or_else(|| self.error(node, format!("unsupported identifier {}", node.text())))?;
         let name = &binding.name;
-        Ok(match binding.storage {
-            Storage::Cell => format!("{name}.get()"),
-            // A read yields an owned JS value. End the borrow before evaluating
-            // the next operand, a callback, or even a for-of loop body.
-            Storage::RefCell => format!("{{ let value = {name}.borrow().clone(); value }}"),
-            Storage::Value if kind.is_copy() => name.clone(),
-            Storage::Value => format!("{name}.clone()"),
-        })
+        let value =
+            match binding.storage {
+                Storage::Cell => format!("{name}.get()"),
+                // A read yields an owned JS value. End the borrow before evaluating
+                // the next operand, a callback, or even a for-of loop body.
+                Storage::RefCell => format!("{{ let value = {name}.borrow().clone(); value }}"),
+                Storage::Caught => return Err(self.error(
+                    node,
+                    "use String(error), narrow with instanceof Error, or rethrow the caught error",
+                )),
+                Storage::Value if kind.is_copy() => name.clone(),
+                Storage::Value => format!("{name}.clone()"),
+            };
+        Ok(value)
     }
 
     fn immutable_local(&mut self, node: Ast) -> Option<String> {
@@ -534,6 +644,10 @@ impl Lower<'_> {
             return None;
         }
         let symbol = self.symbol(node).ok()?;
+        let declared = self.checker.get_type_of_symbol_exported(symbol);
+        if self.optional_inner(declared).is_some() {
+            return None;
+        }
         let binding = self.bindings.get(&symbol)?;
         matches!(binding.storage, Storage::Value).then(|| binding.name.clone())
     }
@@ -543,10 +657,11 @@ impl Lower<'_> {
             ValueKind::Bool => format!("({value})"),
             ValueKind::Number => format!("sdk::truth_number({value})"),
             ValueKind::Text => format!("!({value}).is_empty()"),
-            ValueKind::Void => format!("{{ {value}; false }}"),
+            ValueKind::Void | ValueKind::Null => format!("{{ {value}; false }}"),
             ValueKind::Array
             | ValueKind::Record
             | ValueKind::Set
+            | ValueKind::Map
             | ValueKind::Random
             | ValueKind::Screen
             | ValueKind::ViewNode
@@ -556,6 +671,13 @@ impl Lower<'_> {
     }
 
     fn condition(&mut self, node: Ast) -> Result<String> {
+        if let Some((shape, value)) = self.optional_operand(node)? {
+            let value = shape.flatten(value);
+            let test = self.truth("v", self.kind(shape.inner), node)?;
+            return Ok(format!(
+                "(match {value} {{ Some(v) => {test}, None => false }})"
+            ));
+        }
         let value = self.expression(node)?;
         let kind = self.kind_at(node);
         self.truth(&value, kind, node)
@@ -566,18 +688,23 @@ impl Lower<'_> {
             return Err(self.error(left, "only let locals support reassignment"));
         }
         let mut stored = String::from("assigned.clone()");
+        let symbol = self.symbol(left)?;
+        let target = self.checker.get_type_of_symbol_exported(symbol);
         if let Some(source) = source {
             // (narrow = wide) evaluates to wide, not the projected binding.
-            let target = self.checker.get_type_at_location(left);
             stored = self.project(left, stored, source, target)?;
+        } else if self.kind(target) == ValueKind::Optional {
+            // Increment and compound updates operate on a narrowed scalar.
+            stored = self.maybe(target).unwrap().wrap(stored);
         }
-        let symbol = self.symbol(left)?;
         let binding = self
             .bindings
             .get(&symbol)
             .ok_or_else(|| self.error(left, "only let locals support reassignment"))?;
         let update = match binding.storage {
-            Storage::Value => return Err(self.error(left, "only let locals support reassignment")),
+            Storage::Value | Storage::Caught => {
+                return Err(self.error(left, "only let locals support reassignment"))
+            }
             Storage::Cell => format!("{}.set(assigned);", binding.name),
             Storage::RefCell => format!("{}.replace({stored});", binding.name),
         };
@@ -588,9 +715,52 @@ impl Lower<'_> {
         use Kind::*;
         let binary = node.as_binary_expression();
         let (left, right, operator) = (binary.left(), binary.right(), binary.operator_token());
+        if operator.kind() == InstanceOfKeyword
+            && self.global(right, "Error")
+            && self.caught_message(left).is_some()
+        {
+            return Ok("true".into());
+        }
+        if operator.kind() == InKeyword {
+            return self.has_field(left, right);
+        }
+        if operator.kind() == QuestionQuestionToken {
+            return self.coalesce(node, left, right);
+        }
+        if matches!(
+            operator.kind(),
+            EqualsEqualsEqualsToken | ExclamationEqualsEqualsToken
+        ) {
+            let equals = operator.kind() == EqualsEqualsEqualsToken;
+            for (tag, input) in [(left, right), (right, left)] {
+                let null = unparenthesized(tag).kind() == NullKeyword;
+                if null || self.undefined_literal(tag) {
+                    return self.absence_test(input, null, equals);
+                }
+            }
+        }
+        let target = index::assignment_target(left);
+        if target.kind() == ElementAccessExpression
+            && (operator.kind() == EqualsToken || index::is_update(operator.kind()))
+        {
+            return self.write_element(target, operator.kind(), Some(right), true);
+        }
         let kind = self.kind_at(left);
         let other = self.kind_at(right);
         if operator.kind() == EqualsToken {
+            if left.kind() == Identifier {
+                let symbol = self.symbol(left)?;
+                let declared = self.checker.get_type_of_symbol_exported(symbol);
+                if let Some(inner) = self.optional_inner(declared) {
+                    let source = self.checker.get_type_at_location(right);
+                    let (value, input) = if other == ValueKind::Array {
+                        (self.expression_as(right, inner)?, inner)
+                    } else {
+                        (self.expression(right)?, source)
+                    };
+                    return self.assignment(left, &value, Some(input));
+                }
+            }
             if kind == ValueKind::Record
                 && other == ValueKind::Record
                 && unparenthesized(right).kind() != ObjectLiteralExpression
@@ -625,13 +795,11 @@ impl Lower<'_> {
                     "{{ let left = {lhs}; if {test} {{ {yes} }} else {{ {no} }} }}"
                 ));
             }
-            PlusEqualsToken | MinusEqualsToken if both_numbers => {
-                let op = if operator.kind() == PlusEqualsToken {
-                    "+"
-                } else {
-                    "-"
-                };
-                return self.assignment(left, &format!("{lhs} {op} {rhs}"), None);
+            PlusEqualsToken if kind == ValueKind::Text && other.scalar() => {
+                return self.assignment(left, &format!("sdk::join({lhs}, {rhs})"), None);
+            }
+            op if both_numbers && index::is_update(op) => {
+                return self.assignment(left, &index::numeric_update(op, &lhs, &rhs), None);
             }
             PlusToken if both_numbers => "+",
             MinusToken if both_numbers => "-",
@@ -664,6 +832,10 @@ impl Lower<'_> {
                 Ok(format!("({operator}({}))", self.expression(operand)?))
             }
             PlusPlusToken | MinusMinusToken if kind == ValueKind::Number => {
+                let target = index::assignment_target(operand);
+                if target.kind() == ElementAccessExpression {
+                    return self.write_element(target, operator, None, prefix);
+                }
                 let value = self.expression(operand)?;
                 let op = if operator == PlusPlusToken { "+" } else { "-" };
                 let updated = self.assignment(operand, &format!("previous {op} 1.0_f64"), None)?;
@@ -712,6 +884,8 @@ impl Lower<'_> {
             FalseKeyword => "false".into(),
             Identifier if self.global(node, "NaN") => "f64::NAN".into(),
             Identifier if self.global(node, "Infinity") => "f64::INFINITY".into(),
+            NullKeyword => "()".into(),
+            Identifier if self.undefined_literal(node) => "()".into(),
             Identifier => {
                 let symbol = self.symbol(node)?;
                 self.local(node, symbol)?
@@ -737,37 +911,61 @@ impl Lower<'_> {
                 let ty = self.checker.get_type_at_location(node);
                 self.object(node, ty)?
             }
+            NonNullExpression => {
+                let inner = unparenthesized(node.as_non_null_expression().expression());
+                if inner.kind() == ElementAccessExpression {
+                    self.read_element(inner, true)?
+                } else if let Some((shape, value)) = self.optional_operand(inner)? {
+                    Self::require_present(shape.flatten(value))
+                } else {
+                    self.expression(inner)?
+                }
+            }
+            ElementAccessExpression => self.read_element(node, false)?,
             PropertyAccessExpression => {
                 let access = node.as_property_access_expression();
                 let base = access.expression();
                 let name = access.name().text();
-                if access.question_dot_token().is_some() {
-                    return Err(self.error(node, "optional property access is unsupported"));
+                if let Some(message) = self.caught_message(base) {
+                    return match name {
+                        "message" => Ok(format!("{message}.clone()")),
+                        "name" => Ok("String::from(\"Error\")".into()),
+                        _ => Err(self.error(node, "caught errors expose only name and message")),
+                    };
+                }
+                if node.flags().intersects(NodeFlags::OptionalChain) {
+                    return self.optional_property(node, base, name);
                 }
                 let base_kind = self.kind_at(base);
+                if matches!(base_kind, ValueKind::Set | ValueKind::Map) && name == "size" {
+                    return Ok(format!("({}).size()", self.expression(base)?));
+                }
                 if base_kind == ValueKind::F32Buffer && name == "length" {
                     let value = self.buffer_receiver(base)?;
                     return Ok(format!("({value}).len_u32()"));
                 }
-                if let Some(local) = self.immutable_local(base) {
-                    if base_kind == ValueKind::Array && name == "length" {
+                if base_kind == ValueKind::Record && field_name(name) {
+                    let ty = self.checker.get_type_at_location(base);
+                    let field = self.field_type(ty, name, node)?;
+                    let read = if let Some(local) = self.immutable_local(base) {
+                        let read = format!("{local}.f_{name}");
+                        if self.kind(field).is_copy() {
+                            read
+                        } else {
+                            format!("{read}.clone()")
+                        }
+                    } else {
+                        format!("({}).f_{name}", self.expression(base)?)
+                    };
+                    return self.narrowed(node, field, read);
+                }
+                if base_kind == ValueKind::Array && name == "length" {
+                    if let Some(local) = self.immutable_local(base) {
                         return Ok(format!("{local}.length()"));
                     }
-                    if base_kind == ValueKind::Record && field_name(name) {
-                        let field = format!("{local}.f_{name}");
-                        let kind = self.kind_at(node);
-                        return Ok(if kind.is_copy() {
-                            field
-                        } else {
-                            format!("{field}.clone()")
-                        });
-                    }
-                }
-                let value = self.expression(base)?;
-                match base_kind {
-                    ValueKind::Array if name == "length" => format!("({value}).length()"),
-                    ValueKind::Record if field_name(name) => format!("({value}).f_{name}"),
-                    _ => return Err(self.error(node, "unsupported property access")),
+                    format!("({}).length()", self.expression(base)?)
+                } else {
+                    return Err(self.error(node, "unsupported property access"));
                 }
             }
             BinaryExpression => self.binary(node)?,
@@ -782,8 +980,9 @@ impl Lower<'_> {
             ConditionalExpression => {
                 let expr = node.as_conditional_expression();
                 let condition = self.condition(expr.condition())?;
-                let yes = self.expression(expr.when_true())?;
-                let no = self.expression(expr.when_false())?;
+                let ty = self.checker.get_type_at_location(node);
+                let yes = self.expression_as(expr.when_true(), ty)?;
+                let no = self.expression_as(expr.when_false(), ty)?;
                 format!("(if {condition} {{ {yes} }} else {{ {no} }})")
             }
             NewExpression => self.construct(node)?,
@@ -825,30 +1024,65 @@ impl Lower<'_> {
             returned = self.awaited(returned, node)?;
         }
         let mut parameters = Vec::new();
+        let prologue = self.body.len();
+        let local = node.kind() == Kind::FunctionDeclaration
+            || node
+                .parent()
+                .is_some_and(|p| p.kind() == Kind::VariableDeclaration);
         for (index, &param) in node.parameters().iter().enumerate() {
             let parameter = param.as_parameter_declaration();
-            if parameter.initializer().is_some()
-                || parameter.dot_dot_dot_token().is_some()
-                || param.postfix_token().is_some()
-            {
+            let name = parameter.name();
+            let default = parameter.initializer();
+            let rest = parameter.dot_dot_dot_token().is_some();
+            if !local && (default.is_some() || rest || parameter.question_token().is_some()) {
                 return Err(self.error(
                     param,
-                    "optional, rest, and default parameters are unsupported",
+                    "callback parameters cannot be optional, defaulted or rest",
                 ));
             }
             if array_from && index == 0 {
+                if name.kind() != Kind::Identifier {
+                    return Err(self.error(name, "Array.from requires an unused first identifier"));
+                }
                 continue; // Array.from({ length }) supplies undefined for this unused value.
             }
-            let name = parameter.name();
             let ty = self.checker.get_type_at_location(name);
-            let ty = if self.kind(ty) == ValueKind::Screen {
+            if rest && self.kind(ty) != ValueKind::Array {
+                return Err(self.error(param, "rest parameters require a T[] array"));
+            }
+            let native = if self.kind(ty) == ValueKind::Screen {
                 "sdk::Screen<'_, H>".to_owned()
             } else {
                 self.rust_type(ty, name)?
             };
-            let (_, name) = self.bind(name, Storage::Value)?;
-            parameters.push(format!("{name}: {ty}"));
+            if let Some(init) = default {
+                let inner = self.optional_inner(ty).unwrap_or(ty);
+                if self.maybe(ty).is_some_and(|shape| shape.undefined)
+                    || !(self.kind(inner).scalar()
+                        || matches!(self.kind(inner), ValueKind::Array | ValueKind::Record))
+                {
+                    return Err(self.error(
+                        param,
+                        "default parameters need scalar, record or array values without undefined",
+                    ));
+                }
+                let value = self.expression_as(init, ty)?;
+                parameters.push(format!("arg{index}: Option<{native}>"));
+                self.declare_pattern(
+                    name,
+                    ty,
+                    format!("match arg{index} {{ Some(v) => v, None => {value} }}"),
+                    false,
+                )?;
+            } else if name.kind() == Kind::Identifier {
+                let (_, name) = self.bind(name, Storage::Value)?;
+                parameters.push(format!("{name}: {native}"));
+            } else {
+                parameters.push(format!("arg{index}: {native}"));
+                self.declare_pattern(name, ty, format!("arg{index}"), false)?;
+            }
         }
+        let prologue = self.finish_body(prologue);
         let body = node
             .body()
             .ok_or_else(|| self.error(node, "requires a function body"))?;
@@ -860,13 +1094,16 @@ impl Lower<'_> {
         );
         if body.kind() != Kind::Block {
             let value = self.expression_as(body, returned)?;
-            return Ok(format!("{start} {{ Ok({value}) }}"));
+            return Ok(format!("{start} {{ {prologue} Ok({value}) }}"));
         }
         let at = self.body.len();
         self.line(format!("{start} {{"));
+        if !prologue.is_empty() {
+            self.line(prologue);
+        }
         let outer = self.return_type.replace(returned);
         let was_catching = std::mem::take(&mut self.catching);
-        let outer_has_catch = std::mem::take(&mut self.has_catch);
+        let outer_needs_return_guard = std::mem::take(&mut self.needs_return_guard);
         let was_async = std::mem::replace(&mut self.asynchronous, is_async);
         self.block(body)?;
         self.catching = was_catching;
@@ -875,7 +1112,7 @@ impl Lower<'_> {
         self.indent += 1;
         self.function_end(self.kind(returned));
         self.indent -= 1;
-        self.has_catch = outer_has_catch;
+        self.needs_return_guard = outer_needs_return_guard;
         self.line("}");
         let output = self.finish_body(at);
         Ok(output.trim_start().to_owned())
@@ -890,9 +1127,21 @@ impl Lower<'_> {
         }
         for &declaration in list.as_variable_declaration_list().declarations().nodes() {
             let name = declaration.name().unwrap();
-            let init = declaration
-                .initializer()
-                .ok_or_else(|| self.error(declaration, "locals require an initializer"))?;
+            let Some(init) = declaration.initializer() else {
+                let ty = self.checker.get_type_at_location(name);
+                if list.flags().contains(NodeFlags::Let)
+                    && name.kind() == Kind::Identifier
+                    && self.maybe(ty).is_some_and(|shape| shape.undefined)
+                {
+                    let native = self.rust_type(ty, name)?;
+                    self.declare_local(name, format!("<{native}>::None"), true)?;
+                    continue;
+                }
+                return Err(self.error(
+                    declaration,
+                    "locals require an initializer unless let explicitly admits undefined",
+                ));
+            };
             if self.reactive_local(name, init, list.flags().contains(NodeFlags::Const))? {
                 continue;
             }
@@ -906,15 +1155,25 @@ impl Lower<'_> {
                 self.line(format!("let {name} = {body};"));
                 continue;
             }
-            let storage = if list.flags().contains(NodeFlags::Let) {
-                if self.kind_at(name).is_copy() {
-                    Storage::Cell
+            let mutable = list.flags().contains(NodeFlags::Let);
+            if name.kind() != Kind::Identifier {
+                let ty = if let Some(annotation) = declaration.type_node() {
+                    self.checker.get_type_from_type_node_exported(annotation)
                 } else {
-                    Storage::RefCell
+                    self.checker.get_type_at_location(init)
+                };
+                let literal = unparenthesized(init);
+                if name.kind() == Kind::ArrayBindingPattern
+                    && literal.kind() == Kind::ArrayLiteralExpression
+                    && tsrs_checker::is_tuple_type_exported(ty)
+                {
+                    self.literal_pattern(name, literal, mutable)?;
+                } else {
+                    let value = self.expression_as(init, ty)?;
+                    self.declare_pattern(name, ty, value, mutable)?;
                 }
-            } else {
-                Storage::Value
-            };
+                continue;
+            }
             // Lower the initializer before introducing the binding.
             let target = self.checker.get_type_at_location(name);
             let literal = unparenthesized(init);
@@ -931,13 +1190,7 @@ impl Lower<'_> {
             } else {
                 self.expression_as(init, target)?
             };
-            let (_, name) = self.bind(name, storage)?;
-            let value = match storage {
-                Storage::Value => value,
-                Storage::Cell => format!("core::cell::Cell::new({value})"),
-                Storage::RefCell => format!("core::cell::RefCell::new({value})"),
-            };
-            self.line(format!("let {name} = {value};"));
+            self.declare_local(name, value, mutable)?;
         }
         Ok(())
     }
@@ -958,6 +1211,7 @@ impl Lower<'_> {
     fn statement(&mut self, node: Ast) -> Result<()> {
         use Kind::*;
         match node.kind() {
+            InterfaceDeclaration | TypeAliasDeclaration => {}
             VariableStatement => self.variables(node.as_variable_statement().declaration_list())?,
             FunctionDeclaration => {
                 let name = node
@@ -995,45 +1249,21 @@ impl Lower<'_> {
                         None => self.expression(expr),
                     })
                     .transpose()?
-                    .unwrap_or_else(|| "()".into());
+                    .unwrap_or_else(|| {
+                        if self
+                            .return_type
+                            .is_some_and(|ty| self.kind(ty) == ValueKind::Optional)
+                        {
+                            "None".into()
+                        } else {
+                            "()".into()
+                        }
+                    });
                 self.emit_return(&value);
             }
-            ThrowStatement => {
-                let error = node.as_throw_statement().expression();
-                if error.kind() != NewExpression
-                    || !self.global(error.as_new_expression().expression(), "Error")
-                    || error.arguments().len() != 1
-                    || self.kind_at(error.arguments()[0]) != ValueKind::Text
-                {
-                    return Err(self.error(node, "only throw new Error(string) is supported"));
-                }
-                let value = self.expression(error.arguments()[0])?;
-                self.line(format!("return Err({value});"));
-            }
-            ContinueStatement | BreakStatement if node.label().is_none() => {
-                let mut parent = node.parent();
-                while let Some(statement) = parent {
-                    match statement.kind() {
-                        WhileStatement | ForStatement | ForOfStatement => break,
-                        TryStatement
-                            if statement.as_try_statement().catch_clause().is_some()
-                                && statement.as_try_statement().try_block().pos() <= node.pos()
-                                && node.end() <= statement.as_try_statement().try_block().end() =>
-                        {
-                            return Err(self.error(
-                                node,
-                                "break/continue cannot leave a try block with catch",
-                            ));
-                        }
-                        _ => parent = statement.parent(),
-                    }
-                }
-                self.line(if node.kind() == BreakStatement {
-                    "break;"
-                } else {
-                    "continue;"
-                });
-            }
+            ThrowStatement => self.throw(node)?,
+            ContinueStatement | BreakStatement if node.label().is_none() => self.jump(node)?,
+            SwitchStatement => self.switch(node)?,
             IfStatement => {
                 let expr = node.as_if_statement();
                 let test = self.condition(expr.expression())?;
@@ -1048,84 +1278,19 @@ impl Lower<'_> {
             WhileStatement => {
                 let expr = node.as_while_statement();
                 let test = self.condition(expr.expression())?;
-                self.line(format!("while {test} {{"));
+                self.line(format!(
+                    "#[allow(unused_labels)] 'ts{}: while {test} {{",
+                    node.pos()
+                ));
                 self.block(expr.statement())?;
                 self.line("}");
             }
             ForStatement => self.for_loop(node)?,
             ForOfStatement => self.for_of(node)?,
-            TryStatement if node.as_try_statement().catch_clause().is_some() => {
-                self.with_catch(node)?
-            }
-            TryStatement => self.with_cleanup(node)?,
+            TryStatement => self.try_statement(node)?,
             EmptyStatement => {}
             _ => return Err(self.error(node, format!("unsupported statement {:?}", node.kind()))),
         }
-        Ok(())
-    }
-
-    fn for_loop(&mut self, node: Ast) -> Result<()> {
-        let expr = node.as_for_statement();
-        let (Some(init), Some(test), Some(step)) =
-            (expr.initializer(), expr.condition(), expr.incrementor())
-        else {
-            return Err(self.error(
-                node,
-                "for loops require an initializer, condition, and increment",
-            ));
-        };
-        self.line("{");
-        self.indent += 1;
-        self.variables(init)?;
-        let first = format!("first{}", self.next_name);
-        self.next_name += 1;
-        self.line(format!("let mut {first} = true;"));
-        self.line("loop {");
-        self.indent += 1;
-        let step = self.expression(step)?;
-        let test = self.condition(test)?;
-        // Increment at the loop head so continue still executes the step.
-        self.line(format!(
-            "if {first} {{ {first} = false; }} else {{ let _ = {step}; }}"
-        ));
-        self.line(format!("if !({test}) {{ break; }}"));
-        let body = expr.statement();
-        for &node in if body.kind() == Kind::Block {
-            body.statements()
-        } else {
-            std::slice::from_ref(&body)
-        } {
-            self.statement(node)?;
-        }
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        Ok(())
-    }
-
-    fn for_of(&mut self, node: Ast) -> Result<()> {
-        let expr = node.as_for_in_or_of_statement();
-        let init = expr.initializer();
-        if expr.await_modifier().is_some()
-            || init.kind() != Kind::VariableDeclarationList
-            || !init.flags().contains(NodeFlags::Const)
-            || self.kind_at(expr.expression()) != ValueKind::Array
-        {
-            return Err(self.error(
-                node,
-                "for-of requires a const binding and a typed array of values",
-            ));
-        }
-        let declarations = init.as_variable_declaration_list().declarations();
-        let [declaration] = declarations.nodes() else {
-            return Err(self.error(node, "for-of requires exactly one binding"));
-        };
-        let value = self.expression(expr.expression())?;
-        let (_, binding) = self.bind(declaration.name().unwrap(), Storage::Value)?;
-        self.line(format!("for {binding} in ({value}).iter() {{"));
-        self.block(expr.statement())?;
-        self.line("}");
         Ok(())
     }
 
@@ -1138,9 +1303,11 @@ impl Lower<'_> {
     fn function_end(&mut self, kind: ValueKind) {
         if kind == ValueKind::Void {
             self.line("Ok(())");
-        } else if self.has_catch {
+        } else if kind == ValueKind::Optional {
+            self.line("#[allow(unreachable_code)] { Ok(None) }");
+        } else if self.needs_return_guard {
             // TS has already checked all return paths. Rust cannot infer that
-            // Ok(None) is unreachable when every path through the try returns.
+            // all paths through a lowered try or switch return.
             self.line(
                 "#[allow(unreachable_code)] { Err(String::from(\"missing function return\")) }",
             );
@@ -1148,91 +1315,11 @@ impl Lower<'_> {
     }
 
     fn emit_return(&mut self, value: &str) {
-        if self.catching {
+        if self.catching.is_some() {
             self.line(format!("return Ok(Some({value}));"));
         } else {
             self.line(format!("return Ok({value});"));
         }
-    }
-
-    // An inner fallible scope distinguishes ordinary completion (None), an
-    // explicit TS return (Some), and a thrown/host error (Err).
-    fn with_catch(&mut self, node: Ast) -> Result<()> {
-        let block = node.as_try_statement();
-        let handler = block.catch_clause().unwrap().as_catch_clause();
-        if let Some(binding) = handler.variable_declaration() {
-            return Err(self.error(binding, "use catch { ... } without an error binding"));
-        }
-        self.has_catch = true;
-        if block.finally_block().is_some() {
-            return Err(self.error(node, "nest try/catch inside try/finally for cleanup"));
-        }
-        let result = self.rust_type(self.return_type.unwrap(), node)?;
-        let (open, close) = if self.asynchronous {
-            ("async {", "}.await")
-        } else {
-            ("(|| {", "})()")
-        };
-        self.line(format!("match {open}"));
-        let outer = std::mem::replace(&mut self.catching, true);
-        self.block(block.try_block())?;
-        self.catching = outer;
-        self.line(format!("    sdk::Result::<Option<{result}>>::Ok(None)"));
-        self.line(format!("{close} {{"));
-        self.line("Ok(None) => (), Ok(Some(value)) => {");
-        self.emit_return("value");
-        self.line("}, Err(_) => {");
-        self.block(handler.block())?;
-        self.line("} }");
-        Ok(())
-    }
-
-    fn with_cleanup(&mut self, node: Ast) -> Result<()> {
-        let block = node.as_try_statement();
-        let Some(cleanup) = block
-            .finally_block()
-            .filter(|_| block.catch_clause().is_none())
-        else {
-            return Err(self.error(
-                node,
-                "try supports only a finally block that closes the screen",
-            ));
-        };
-        self.line("{");
-        self.indent += 1;
-        self.line("let _finally = sdk::Finally::new(|| {");
-        self.indent += 1;
-        for &statement in cleanup.statements() {
-            if !self.is_screen_close(statement) {
-                return Err(self.error(statement, "finally supports only screen.close()"));
-            }
-            self.statement(statement)?;
-        }
-        self.indent -= 1;
-        self.line("});");
-        // The try body has its own lexical scope.
-        self.statement(block.try_block())?;
-        self.indent -= 1;
-        self.line("}");
-        Ok(())
-    }
-
-    fn is_screen_close(&mut self, statement: Ast) -> bool {
-        if statement.kind() != Kind::ExpressionStatement {
-            return false;
-        }
-        let node = statement.as_expression_statement().expression();
-        if node.kind() != Kind::CallExpression || !node.arguments().is_empty() {
-            return false;
-        }
-        let target = node.as_call_expression().expression();
-        if target.kind() != Kind::PropertyAccessExpression {
-            return false;
-        }
-        let member = target.as_property_access_expression();
-        member.name().text() == "close"
-            && member.expression().kind() == Kind::Identifier
-            && self.kind_at(member.expression()) == ValueKind::Screen
     }
 }
 
@@ -1264,7 +1351,17 @@ impl SdkCapability {
                 "U32",
                 "F32Buffer",
             ],
-            Self::Host => &["emit", "request", "requestVoid", "nowMs", "sleep"],
+            Self::Host => &[
+                "emit",
+                "request",
+                "requestVoid",
+                "nowMs",
+                "sleep",
+                "serviceResult",
+                "ServiceStatus",
+                "ServiceResult",
+                "ServiceFailure",
+            ],
             Self::Storage => &["exists", "readText", "writeText"],
             Self::Device => &[
                 "Touch",

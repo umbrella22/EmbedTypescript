@@ -51,8 +51,8 @@ fn invalid_types_and_unsupported_syntax_are_reported_before_linking() {
             "main must return",
         ),
         (
-            "export function main():void { switch (0) { case 0: break; } }",
-            "unsupported statement SwitchStatement",
+            "export function main():void { do { break; } while (false); }",
+            "unsupported statement DoStatement",
         ),
         (
             "export function main():void {} export function onTick():void {}",
@@ -148,7 +148,7 @@ fn local_modules_fail_at_the_import_or_actual_source_line() {
             "suppression comments",
         ),
         (
-            "export function read():number{\n  switch (0) { default: return 3; }\n}",
+            "export function read():number{\n  do { return 3; } while (false);\n}",
             "dep.ts:2:3:",
         ),
         (
@@ -175,13 +175,129 @@ fn local_modules_fail_at_the_import_or_actual_source_line() {
 fn reject_unsupported_promise_and_exception_control_flow_before_linking() {
     for (code,expected) in [
         ("async function f():Promise<void>{} export async function main():Promise<void>{f();}","await"),
-        ("export function main():void{try{throw new Error('failure');} catch (e) {}}","without an error binding"),
-        ("export function main():void{while(true){try{break;}catch{}}}","cannot leave a try"),
-        ("export function main():void{while(true){try{continue;}catch{}}}","cannot leave a try"),
+        ("export function main():void{try{throw new Error('failure');} catch (e) {e;}}","String(error)"),
+        ("export function main():void{throw 42;}","throw requires new Error"),
+        ("export function main():void{label: while(true){try{break label;}catch{}}}","unsupported statement"),
         ("async function yes(n:number):Promise<boolean>{return true;} export function main():number{return [1].findIndex(yes);}","callbacks must be synchronous"),
     ] {let error=check_source(code).unwrap_err();assert!(error.contains(expected),"{error}");}
     check_source(
         "export function main():void{while(true){try{while(true){break;}}catch{break;}break;}}",
     )
     .unwrap();
+}
+
+#[test]
+fn unsupported_data_boundaries_reject_the_source_before_linking() {
+    for (body, message) in [
+        ("const { x, ...rest } = { x: 1, y: 2 };", "rest bindings"),
+        (
+            "const xs = [1,2]; const [first, ...tail] = xs;",
+            "rest bindings",
+        ),
+        ("const xs = [1]; const x = xs['0'];", "numeric index"),
+        ("const xs = new Set<{ x: number }>();", "Set requires"),
+        ("const m = new Map<{}, number>();", "Map requires"),
+        (
+            "const m = new Map<string, number | undefined>();",
+            "Map requires",
+        ),
+        (
+            "const m = new Map<string, number>([['a',1]]);",
+            "empty constructor",
+        ),
+        (
+            "const p = { x: 1 }; const key = \"x\"; const found = key in p;",
+            "in requires a declared data field",
+        ),
+        (
+            "function read(a?: number | string | null): number { return 0; }",
+            "cannot represent type",
+        ),
+        (
+            "const xs = [1]; xs.map((x = 3) => x);",
+            "callback parameters",
+        ),
+        (
+            "function f(n?: number) {return n ?? 0;} [1].map(f);",
+            "callback parameters",
+        ),
+        (
+            "function f(...xs: number[]) {return xs.length;} f(...[1]);",
+            "spread arguments",
+        ),
+        (
+            "const xs: (number | undefined)[] = [0]; xs[0] = 1;",
+            "nonoptional elements",
+        ),
+        (
+            "type Rows = Rows[]; function f(rows: Rows) {}",
+            "recursive array types",
+        ),
+        (
+            "interface Link { next?: Link } function f(link: Link) {}",
+            "recursive value records",
+        ),
+        (
+            "switch (1) { case 1: const y = 1; break; }",
+            "wrap declarations",
+        ),
+        (
+            "try {} catch (e) { if (e instanceof Error) e.stack; }",
+            "only name and message",
+        ),
+    ] {
+        let source = format!("export function main(): void {{\n{body}\n}}");
+        let error = check_source(&source).unwrap_err();
+        assert!(
+            error.contains("main.ts:2:") && error.contains(message),
+            "{source}\n{error}"
+        );
+    }
+}
+
+#[test]
+fn array_elisions_and_optional_field_defaults_are_checked() {
+    check_source(
+        "export function main(): number {
+        const data: { sample?: number[] } = {};
+        const { sample = [0, 1] } = data;
+        const [, second, missing = 5] = sample;
+        return (second ?? 0) + missing;
+    }",
+    )
+    .unwrap();
+}
+
+#[test]
+fn data_layout_limits_cover_deep_and_wide_shapes() {
+    fn layout(depth: usize, branching: bool) -> String {
+        let mut src = String::from("interface R0 { n: number }\n");
+        for i in 1..depth {
+            let prev = i - 1;
+            let extra = if branching {
+                format!("; b: R{prev}")
+            } else {
+                String::new()
+            };
+            src.push_str(&format!("interface R{i} {{ a: R{prev}{extra} }}\n"));
+        }
+        format!(
+            "{src}function take(x: R{}) {{}} export function main(): void {{}}",
+            depth - 1
+        )
+    }
+    check_source(&layout(32, false)).unwrap();
+    for (src, reason) in [
+        (layout(33, false), "32 nested"),
+        (layout(20, true), "1024 expanded"),
+    ] {
+        let e = check_source(&src).unwrap_err();
+        assert!(e.contains(reason), "{e}");
+    }
+}
+
+#[test]
+fn product_record_names_do_not_select_builtin_collection_methods() {
+    check_source("interface Map { value:number } interface Set { row: Map }
+                  export function main(): number { const s: Set = {row:{value:2}}; return s.row.value; }").unwrap();
 }

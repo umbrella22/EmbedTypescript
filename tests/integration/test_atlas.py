@@ -86,6 +86,33 @@ class Atlas(unittest.TestCase):
         header.unlink()
         self.cmd(self.cli, "inspect", "lib", failure="missing native bindings")
 
+    def test_service_result_preserves_native_contract_and_classifies_failures(self):
+        lock = self.cmd(self.cli, "contract", self.entry)
+        (self.root / self.entry).write_text("""
+            import { sample, note } from "@example/room/sensor";
+            import { serviceResult } from "@embedts/sdk/native";
+            import { print } from "@embedts/sdk/system";
+            export async function main(): Promise<void> {
+              const r = await serviceResult(sample());
+              const warm = (r.value?.celsius ?? 0) >= 25;
+              const status = await serviceResult(note(warm));
+              print(`${r.error?.kind ?? "ok"} ${warm} ${status.ok} ${status.error?.code ?? 0}`);
+            }
+        """)
+        report = self.build("staticlib", "lib")
+        self.assertEqual(report["contract"], json.loads(lock))
+        self.assertEqual(report["capabilities"]["core"], ["log"])
+        src = (self.root / "room/.embedts-src/host.c").read_text()
+        for change, expected in [
+            (src, "ok true true 0"),
+            (src.replace("out->f_celsius = 26.5;", "out->f_celsius = 26.5; return -1;"), "host false true 0"),
+            (src.replace("out->f_celsius = 26.5;", ""), "decode false true 0"),
+            (src.replace("= warm;", "= warm; return -2;"), "ok true false 0"),
+        ]:
+            (self.root / "host.c").write_text(change)
+            self.compile_c("host.c", "lib", "sim")
+            self.assertEqual(self.cmd("./sim").strip(), expected)
+
     def test_native_only_rejects_lossy_types_and_alias_collisions(self):
         text = self.decl.read_text()
         for replacement in ["number[]", "string", "1 | 2", "{ count: number }"]:

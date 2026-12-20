@@ -57,7 +57,7 @@ cargo run --locked --manifest-path "$out/rust/Cargo.toml"
 
 - `--out` 指向**新目录**，默认 `embedts-static`。编译和报告成功后才发布目录。`--target` 传 Rust 三元组，不传 `s31`。应用工作区或清单若钉住动态 `profile`，应先解除该限制或拆分工作区。不要在同一目录混放应用源码、构建包与私人资源。
 - 两种静态产物都含 `capabilities.json` 与 `memory.json`。`core` 按调用收集，不按 import 收集；`requires` 与 `optional` 复用应用服务版本规则。SDK 的 `contract.abi` 是 SDK 输入兼容性，不是 C 表版本。`--launcher` 只读取同入口服务策略，不复制 ID、资源或参数；省略时按编译器推导，标准服务默认必需。可选服务必须由应用主动 `supports()` 判断。
-- C v1 主表只实现日志、时钟、异步休眠、能力查询、`input.button` v1 与 `output.feedback` v1。无时钟调用的程序不要求时钟槽。声明了不支持的服务（包括可选）、调用原始 JSON、使用启动参数等会在构建时失败。源码版的 `--native-services` 另外生成必需扩展的链接符号和独立头文件，**不改变主表布局**。支持范围见 [定长服务绑定](native-services.md)。需显示、存储或通用 JSON 扩展可选 Rust 宿主，不会自动生成驱动。TSX 和 Canvas 的现有动态路径不变。
+- C v1 主表只实现日志、时钟、异步休眠、能力查询、`input.button` v1 与 `output.feedback` v1。无时钟调用的程序不要求时钟槽。声明了不支持的服务（包括可选）、调用原始 JSON、使用启动参数等会在构建时失败。`dev.2` 起，`--native-services` 另外生成必需扩展的链接符号和独立头文件，**不改变主表布局**。支持范围见 [定长服务绑定](native-services.md)。需显示、存储或通用 JSON 扩展可选 Rust 宿主，不会自动生成驱动。TSX 和 Canvas 的现有动态路径不变。
 - `--emit rust` 先为目标构建 `rlib`，交付可再编译的源码包，不把 Rust 编译器内部 ABI 当作稳定二进制接口。包不导出 C 符号，也不安装 `#[global_allocator]` 或 `#[panic_handler]`。`run(&host, &args)` 在业务入口前检查 `REQUIRED`，`OPTIONAL` 供宿主检查。默认启用 `local-capabilities`，`local_supports()` 的 `Some(false)` 表示不支持，`None` 才回退至 `system.supports` 通道。通道出错不能当作 `false`。携带本地 `rust:` 源依赖的工程暂不支持可移植源码导出。
 - `embedts-builder --no-default-features` 可构建没有串口依赖的 CLI，`--version` 中 `transports` 为空，拒绝 USB 部署。构建方式为 `cargo build --locked -p embedts-builder --no-default-features`。
 

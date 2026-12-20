@@ -1,8 +1,9 @@
 //! TypeScript records are structural. Rust records are nominal, so adapt the
 //! value at a typed boundary rather than changing the representation of its source.
-use super::{property, unparenthesized, Ast, Lower, ValueKind};
+use super::{field_name, property, unparenthesized, Ast, Lower, ValueKind};
 use crate::Result;
-use tsrs_ast::Kind;
+use std::collections::HashMap;
+use tsrs_ast::{Kind, SymbolFlags};
 use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::P;
 
@@ -11,7 +12,10 @@ const EMPTY_ARRAY: &str = "sdk::Array::<core::convert::Infallible>::new()";
 impl Lower<'_> {
     pub(super) fn expression_as(&mut self, node: Ast, target: P<Type>) -> Result<String> {
         let kind = self.kind(target);
-        if !matches!(kind, ValueKind::Record | ValueKind::Array) {
+        if !matches!(
+            kind,
+            ValueKind::Record | ValueKind::Array | ValueKind::Optional
+        ) {
             return self.expression(node);
         }
         let node = unparenthesized(node);
@@ -22,6 +26,9 @@ impl Lower<'_> {
                 let yes = self.expression_as(expr.when_true(), target)?;
                 let no = self.expression_as(expr.when_false(), target)?;
                 Ok(format!("(if {condition} {{ {yes} }} else {{ {no} }})"))
+            }
+            _ if kind == ValueKind::Optional => {
+                self.optional_argument(node, self.maybe(target).unwrap())
             }
             Kind::ArrayLiteralExpression if kind == ValueKind::Array => self.array(node, target),
             Kind::CallExpression if kind == ValueKind::Array => self.array_call(node, target),
@@ -40,6 +47,43 @@ impl Lower<'_> {
             .ok_or_else(|| self.error(node, format!("cannot resolve field {name}")))
     }
 
+    // Presence is not truthiness: a null or explicitly undefined own field
+    // can shadow an earlier spread. The strict SDK profile distinguishes
+    // x?: T from x?: T | undefined.
+    fn presence(&mut self, ty: P<Type>, record: usize, source: &str, name: &str) -> String {
+        if self.records[record].presence.contains(name) {
+            return format!("{source}.has_{name}");
+        }
+        match self.checker.get_property_of_type_exported(ty, name) {
+            None => "false".into(),
+            Some(s) if s.flags().contains(SymbolFlags::Optional) => {
+                format!("{source}.f_{name}.is_some()")
+            }
+            Some(_) => "true".into(),
+        }
+    }
+
+    pub(super) fn has_field(&mut self, key: Ast, object: Ast) -> Result<String> {
+        let ty = self.checker.get_type_at_location(object);
+        if key.kind() != Kind::StringLiteral
+            || !field_name(key.text())
+            || self.kind(ty) != ValueKind::Record
+            || self
+                .checker
+                .get_property_of_type_exported(ty, key.text())
+                .is_none()
+        {
+            return Err(self.error(
+                key,
+                "in requires a declared data field and a string literal",
+            ));
+        }
+        let id = self.record(ty, object)?;
+        let value = self.expression(object)?;
+        let test = self.presence(ty, id, "record", key.text());
+        Ok(format!("{{ let record = {value}; {test} }}"))
+    }
+
     pub(super) fn project(
         &mut self,
         node: Ast,
@@ -51,6 +95,26 @@ impl Lower<'_> {
             return Ok(value);
         }
         match (self.kind(actual), self.kind(target)) {
+            (ValueKind::Void, ValueKind::Optional)
+                if actual.flags().contains(TypeFlags::Undefined) =>
+            {
+                Ok(format!("{{ let _ = {value}; None }}"))
+            }
+            (ValueKind::Null, ValueKind::Optional) => {
+                let target = self.maybe(target).unwrap();
+                let none = if target.mixed() { "Some(None)" } else { "None" };
+                Ok(format!("{{ let _ = {value}; {none} }}"))
+            }
+            (ValueKind::Optional, ValueKind::Optional) => self.project_optional(
+                node,
+                value,
+                self.maybe(actual).unwrap(),
+                self.maybe(target).unwrap(),
+            ),
+            (_, ValueKind::Optional) => {
+                let target = self.maybe(target).unwrap();
+                Ok(target.wrap(self.project(node, value, actual, target.inner)?))
+            }
             (ValueKind::Record, ValueKind::Record) => {
                 let from = self.record(actual, node)?;
                 let to = self.record(target, node)?;
@@ -59,10 +123,23 @@ impl Lower<'_> {
                 }
                 // Evaluate the source only once, including calls with side effects.
                 let mut fields = Vec::new();
+                for name in self.records[to].presence.clone() {
+                    let has = self.presence(actual, from, "source", &name);
+                    fields.push(format!("has_{name}: {has}"));
+                }
                 for index in 0..self.records[to].fields.len() {
                     let name = self.records[to].fields[index].0.clone();
-                    let input = self.field_type(actual, &name, node)?;
                     let output = self.field_type(target, &name, node)?;
+                    if self.kind(output) == ValueKind::Optional
+                        && self
+                            .checker
+                            .get_property_of_type_exported(actual, &name)
+                            .is_none()
+                    {
+                        fields.push(format!("f_{name}: None"));
+                        continue;
+                    }
+                    let input = self.field_type(actual, &name, node)?;
                     let field = self.project(node, format!("source.f_{name}"), input, output)?;
                     fields.push(format!("f_{name}: {field}"));
                 }
@@ -146,18 +223,75 @@ impl Lower<'_> {
     pub(super) fn object(&mut self, node: Ast, target: P<Type>) -> Result<String> {
         // A mapper may return a wider literal. Evaluate even discarded fields
         // in source order before projecting the result.
-        let ty = if node.properties().len()
-            > self.checker.get_properties_of_type_exported(target).len()
+        let spread = node
+            .properties()
+            .iter()
+            .any(|p| p.kind() == Kind::SpreadAssignment);
+        let ty = if spread
+            || node.properties().len() > self.checker.get_properties_of_type_exported(target).len()
         {
             self.checker.get_type_at_location(node)
         } else {
             target
         };
         let record = self.record(ty, node)?;
-        let mut fields = Vec::new();
-        for &prop in node.properties() {
+        // With spreads, evaluate each operand exactly once, even when all
+        // its fields are later replaced. Only project the winning values.
+        let mut prelude = String::new();
+        let mut fields = HashMap::new();
+        let mut keys = HashMap::<String, String>::new();
+        let mut init = Vec::new();
+        for (index, &prop) in node.properties().iter().enumerate() {
+            if prop.kind() == Kind::SpreadAssignment {
+                let input = prop.as_spread_assignment().expression();
+                let from = self.checker.get_type_at_location(input);
+                if self.kind(from) != ValueKind::Record {
+                    return Err(self.error(prop, "spread requires a data record"));
+                }
+                let from_id = self.record(from, prop)?;
+                let value = self.expression(input)?;
+                prelude.push_str(&format!("let part{index} = {value}; "));
+                for &symbol in self.checker.get_properties_of_type_exported(from) {
+                    let name = symbol.name();
+                    let field = self.field_type(from, name, prop)?;
+                    let part = format!("part{index}");
+                    let read = format!("{part}.f_{name}");
+                    let has = self.presence(from, from_id, &part, name);
+                    let key = format!("has{index}_{name}");
+                    if symbol.flags().contains(SymbolFlags::Optional) {
+                        prelude.push_str(&format!("let {key} = {has}; "));
+                        let before = keys.remove(name).unwrap_or_else(|| "false".into());
+                        keys.insert(name.to_owned(), format!("({key} || {before})"));
+                        if let Some((prev, old)) = fields.remove(name) {
+                            let output = self.field_type(ty, name, prop)?;
+                            let fallback = self.project(prop, old, prev, output)?;
+                            let actual =
+                                self.checker.get_non_missing_type_of_symbol_exported(symbol);
+                            let present = if self.maybe(actual).is_some_and(|m| m.undefined) {
+                                read
+                            } else {
+                                Self::require_present(read)
+                            };
+                            let update = self.project(prop, present, actual, output)?;
+                            fields.insert(
+                                name.to_owned(),
+                                (
+                                    output,
+                                    format!("if {key} {{ {update} }} else {{ {fallback} }}"),
+                                ),
+                            );
+                            continue;
+                        }
+                    } else {
+                        keys.insert(name.to_owned(), "true".into());
+                    }
+                    fields.insert(name.to_owned(), (field, read));
+                }
+                continue;
+            }
             let name = property(prop)
                 .ok_or_else(|| self.error(prop, "expected a simple named property"))?;
+            keys.insert(name.to_owned(), "true".into());
             let target = self.field_type(ty, name, prop)?;
             let value = match prop.kind() {
                 Kind::PropertyAssignment => {
@@ -169,19 +303,49 @@ impl Lower<'_> {
                         .object_assignment_initializer()
                         .is_none() =>
                 {
-                    let symbol = self
-                        .checker
-                        .get_shorthand_assignment_value_symbol(Some(prop))
-                        .ok_or_else(|| self.error(prop, "cannot resolve shorthand property"))?;
-                    let actual = self.checker.get_type_of_symbol_exported(symbol);
+                    let symbol = self.symbol(prop.name().unwrap())?;
+                    let actual = self.checker.get_type_at_location(prop.name().unwrap());
                     let value = self.local(prop.name().unwrap(), symbol)?;
                     self.project(prop, value, actual, target)?
                 }
                 _ => return Err(self.error(prop, "unsupported record property")),
             };
-            fields.push(format!("f_{name}: {value}"));
+            if spread {
+                prelude.push_str(&format!("let part{index} = {value}; "));
+                fields.insert(name.to_owned(), (target, format!("part{index}")));
+            } else {
+                // Keep ordinary field evaluations in source order.
+                init.push(format!("f_{name}: {value}"));
+            }
         }
-        let value = format!("Record{record} {{ {} }}", fields.join(", "));
+        for name in &self.records[record].presence {
+            let has = keys.get(name).map_or("false", String::as_str);
+            init.push(format!("has_{name}: {has}"));
+        }
+        for index in 0..self.records[record].fields.len() {
+            let name = self.records[record].fields[index].0.clone();
+            if !spread
+                && node
+                    .properties()
+                    .iter()
+                    .any(|&p| property(p) == Some(name.as_str()))
+            {
+                continue;
+            }
+            let output = self.field_type(ty, &name, node)?;
+            let field = match fields.remove(&name) {
+                Some((input, value)) => self.project(node, value, input, output)?,
+                None if self.kind(output) == ValueKind::Optional => "None".into(),
+                None => return Err(self.error(node, format!("missing required field {name}"))),
+            };
+            init.push(format!("f_{name}: {field}"));
+        }
+        let value = format!("Record{record} {{ {} }}", init.join(", "));
+        let value = if spread {
+            format!("{{ {prelude} {value} }}")
+        } else {
+            value
+        };
         self.project(node, value, ty, target)
     }
 }

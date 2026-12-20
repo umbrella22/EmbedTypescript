@@ -3,7 +3,7 @@ pub use super::abi::Draw;
 use super::number::{i32_value, integer_floor_div};
 pub use super::number::{remainder, u32_value};
 use alloc::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     format,
     rc::Rc,
     string::{String, ToString},
@@ -27,6 +27,35 @@ pub mod scene;
 pub mod view;
 
 pub type Result<T> = core::result::Result<T, String>;
+
+/// A structured failure is opt-in: ordinary calls still return Result<T, String>.
+pub enum ServiceFailure {
+    Host { message: String, code: Option<i32> },
+    Decode(String),
+}
+impl ServiceFailure {
+    pub fn host(message: String) -> Self {
+        Self::Host {
+            message,
+            code: None,
+        }
+    }
+
+    pub fn parts(self) -> (&'static str, String, Option<i32>) {
+        match self {
+            Self::Host { message, code } => ("host", message, code),
+            Self::Decode(message) => ("decode", message, None),
+        }
+    }
+
+    pub fn into_message(self) -> String {
+        let (_, message, code) = self.parts();
+        match code {
+            Some(code) => format!("{message} ({code})"),
+            None => message,
+        }
+    }
+}
 
 /// Single-instance host. A headless implementation needs no surface, View,
 /// transport or device drivers. Missing callbacks fail rather than succeeding
@@ -60,6 +89,17 @@ pub trait Host {
     }
     async fn request_json(&self, _: &str, _: &str) -> Result<Value> {
         Err("no service channel".into())
+    }
+    /// Override only when the transport can preserve a structured error.
+    /// Never infer codes by parsing a message from an existing host.
+    async fn request_json_detailed(
+        &self,
+        operation: &str,
+        args: &str,
+    ) -> core::result::Result<Value, ServiceFailure> {
+        self.request_json(operation, args)
+            .await
+            .map_err(ServiceFailure::host)
     }
     async fn request_view(&self, _: &[u8]) -> Result<Vec<u8>> {
         Err("no view service".into())
@@ -554,21 +594,50 @@ impl<T: Clone> Array<T> {
         Self::from_vec(values[start..bound(end).max(start)].to_vec())
     }
 
-    pub fn map<U: Clone>(&self, f: impl Fn(T, f64) -> Result<U>) -> Result<Array<U>> {
+    // Callback methods snapshot the length, not the contents. Read each
+    // element just before the call and never borrow across user code.
+    fn entries(&self) -> impl Iterator<Item = (f64, T)> + use<T> {
         let count = self.0.borrow().len();
         self.iter()
             .take(count)
             .enumerate()
-            .map(|(i, value)| f(value, i as f64))
+            .map(|(i, value)| (i as f64, value))
+    }
+
+    pub fn map<U: Clone>(&self, f: impl Fn(T, f64) -> Result<U>) -> Result<Array<U>> {
+        self.entries()
+            .map(|(i, value)| f(value, i))
             .collect::<Result<Vec<_>>>()
             .map(Array::from_vec)
     }
 
+    pub fn for_each(&self, f: impl Fn(T, f64) -> Result<()>) -> Result<()> {
+        self.entries().try_for_each(|(i, value)| f(value, i))
+    }
+
+    pub fn filter(&self, f: impl Fn(T, f64) -> Result<bool>) -> Result<Self> {
+        let mut kept = Vec::new();
+        for (i, value) in self.entries() {
+            if f(value.clone(), i)? {
+                kept.push(value);
+            }
+        }
+        Ok(Self::from_vec(kept))
+    }
+
+    pub fn find(&self, f: impl Fn(T, f64) -> Result<bool>) -> Result<Option<T>> {
+        for (i, value) in self.entries() {
+            if f(value.clone(), i)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn find_index(&self, f: impl Fn(T, f64) -> Result<bool>) -> Result<f64> {
-        let count = self.0.borrow().len();
-        for (i, value) in self.iter().take(count).enumerate() {
-            if f(value, i as f64)? {
-                return Ok(i as f64);
+        for (i, value) in self.entries() {
+            if f(value, i)? {
+                return Ok(i);
             }
         }
         Ok(-1.0)
@@ -630,14 +699,30 @@ impl Array<f32> {
 
 #[cold]
 fn invalid_f32_index(index: u32) -> String {
-    format!("invalid f32 buffer index {index}")
+    index_error("invalid f32 buffer index ", f64::from(index))
+}
+
+// Keep alloc::fmt::format_inner (and its unwind personality in some
+// prebuilt liballocs) out of abort-only C archives. One allocation, and
+// the same number spelling as TS interpolation, including NaN and -0.
+#[cold]
+fn index_error(prefix: &str, index: f64) -> String {
+    let mut buffer = dragonbox_ecma::Buffer::new();
+    let digits = buffer.format(index);
+    let mut message = String::with_capacity(prefix.len() + digits.len());
+    message.push_str(prefix);
+    message.push_str(digits);
+    message
+}
+
+pub fn get_at<T: Clone>(array: &Array<T>, index: f64) -> Option<T> {
+    u32_value(index)
+        .ok()
+        .and_then(|i| array.0.borrow().get(i as usize).cloned())
 }
 
 pub fn at<T: Clone>(array: &Array<T>, index: f64) -> Result<T> {
-    let value = u32_value(index)
-        .ok()
-        .and_then(|i| array.0.borrow().get(i as usize).cloned());
-    value.ok_or_else(|| format!("invalid array index {}", string(index)))
+    get_at(array, index).ok_or_else(|| index_error("invalid array index ", index))
 }
 
 pub fn set_at<T>(array: &Array<T>, index: f64, value: T) -> Result<()> {
@@ -645,7 +730,7 @@ pub fn set_at<T>(array: &Array<T>, index: f64, value: T) -> Result<()> {
     let slot = u32_value(index)
         .ok()
         .and_then(|i| values.get_mut(i as usize));
-    *slot.ok_or_else(|| format!("invalid array index {}", string(index)))? = value;
+    *slot.ok_or_else(|| index_error("invalid array index ", index))? = value;
     Ok(())
 }
 
@@ -666,9 +751,65 @@ impl<T: Ord + Clone> Set<T> {
     pub fn has(&self, value: T) -> bool {
         self.0.borrow().contains(&value)
     }
+    pub fn size(&self) -> f64 {
+        self.0.borrow().len() as f64
+    }
+    pub fn delete(&self, value: T) -> bool {
+        self.0.borrow_mut().remove(&value)
+    }
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
     pub fn add(&self, value: T) -> Self {
         self.0.borrow_mut().insert(value);
         self.clone()
+    }
+}
+
+/// Scalar map. Clones share mutations, and no borrow escapes a call.
+#[derive(Clone, Default)]
+pub struct Map<K, V>(Rc<RefCell<BTreeMap<K, V>>>);
+impl<K: Ord + Clone, V: Clone> Map<K, V> {
+    pub fn new() -> Self {
+        Self(Rc::new(RefCell::new(BTreeMap::new())))
+    }
+    pub fn get(&self, key: K) -> Option<V> {
+        self.0.borrow().get(&key).cloned()
+    }
+    pub fn has(&self, key: K) -> bool {
+        self.0.borrow().contains_key(&key)
+    }
+    pub fn set(&self, key: K, value: V) -> Self {
+        self.0.borrow_mut().insert(key, value);
+        self.clone()
+    }
+    pub fn size(&self) -> f64 {
+        self.0.borrow().len() as f64
+    }
+    pub fn delete(&self, key: K) -> bool {
+        self.0.borrow_mut().remove(&key).is_some()
+    }
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
+/// SameValueZero for membership only. Do not use these keys to implement
+/// insertion-order iteration, or for Object.is-style reactive equality.
+pub fn set_number_key(value: f64) -> u64 {
+    if value == 0.0 {
+        0
+    } else if value.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+impl Set<u64> {
+    pub fn from_numbers(array: Array<f64>) -> Self {
+        Self(Rc::new(RefCell::new(
+            array.iter().map(set_number_key).collect(),
+        )))
     }
 }
 

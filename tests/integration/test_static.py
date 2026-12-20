@@ -53,6 +53,16 @@ class StaticDelivery(unittest.TestCase):
         self.assertGreater(memory['prelink_section_bytes']['text'], 0)
         return bundle, memory
 
+    def test_dense_indexing_links_and_runs_in_a_c_only_host(self):
+        shutil.copyfile(ROOT / 'tests/integration/headless/telemetry.ts', self.root / self.source)
+        self.build('--mode', 'static', '--emit', 'staticlib', '--target', self.triple,
+                   '--locked', '--offline', '--out', 'app')
+        probe = ROOT / 'tests/integration/benchmarks/headless/telemetry.c'
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', '-Iapp',
+                        probe, 'app/libembedts_app.a', '-lm', '-o', 'probe'], cwd=self.root, check=True)
+        line = subprocess.check_output([self.root / 'probe'], cwd=self.root, text=True)
+        self.assertRegex(line, r'desktop runs=1001 heap_peak=[1-9]\d* live=0 ns_p50=')
+
     def test_c_lifecycle_and_dynamic_service_policy_match(self):
         app, memory = self.export('staticlib', 'native app')
         lib = app / 'libembedts_app.a'

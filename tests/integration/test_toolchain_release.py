@@ -14,6 +14,18 @@ import release_toolchain as release
 
 
 class ToolchainRelease(unittest.TestCase):
+    def test_only_matching_changelog_section_is_included(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+                release, 'CHANGELOG', Path(temp) / 'CHANGELOG.md'):
+            self.assertEqual(release.release_changes('1.2.3'), '')
+            release.CHANGELOG.write_text(
+                '# Changes\n## 1.2.3-dev.30 — 2026-12-21\nNewer\n'
+                '## 1.2.3-dev.3 — 2026-12-20\n\n### 升级\nRebuild\n\n'
+                '## 1.2.3-dev.2 — 2026-12-19\nOlder\n', encoding='utf-8')
+            self.assertEqual(release.release_changes('1.2.3-dev.3'),
+                             '### 升级\nRebuild\n\n### Downloads\n\n')
+            self.assertEqual(release.release_changes('1.2.3'), '')
+
     def test_only_successful_toolchain_tag_pushes_on_main(self):
         run = dict(head_branch='embedts-v1.2.3', head_sha='abc', event='push', conclusion='success',
                    path='.github/workflows/toolchain.yml', head_repository={'full_name': release.REPO})

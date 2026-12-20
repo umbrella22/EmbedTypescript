@@ -24,21 +24,45 @@ impl Lower<'_> {
         if callee.kind() != Kind::Identifier {
             return Err(self.error(callee, "requires a named call target"));
         }
+        if !awaited && !json_cast && self.global(callee, "String") && args.len() == 1 {
+            if let Some(message) = self.caught_message(args[0]) {
+                return Ok(format!("(if {message}.is_empty() {{ String::from(\"Error\") }} else {{ sdk::join(String::from(\"Error: \"), {message}.clone()) }})"));
+            }
+        }
         let symbol = self.symbol(callee)?;
+        let external = self.imports.get(&symbol).copied();
+        if external == Some("serviceResult") {
+            let bad_call = |this: &Self| {
+                this.error(
+                    node,
+                    "use await serviceResult(importedExtension(...)) with inferred types",
+                )
+            };
+            if !awaited || json_cast || args.len() != 1 || node.type_argument_list().is_some() {
+                return Err(bad_call(self));
+            }
+            let inner = unparenthesized(args[0]);
+            if inner.kind() != Kind::CallExpression
+                || inner.as_call_expression().question_dot_token().is_some()
+            {
+                return Err(bad_call(self));
+            }
+            let target = inner.as_call_expression().expression();
+            if target.kind() != Kind::Identifier {
+                return Err(bad_call(self));
+            }
+            let symbol = self.symbol(target)?;
+            let Some((op, declaration)) = self.extension_imports.get(&symbol).cloned() else {
+                return Err(bad_call(self));
+            };
+            return self.extension_call(inner, op, declaration, Some(node));
+        }
         if let Some((op, declaration)) = self.extension_imports.get(&symbol).cloned() {
             if !awaited || json_cast {
                 return Err(self.error(node, "extension calls require await"));
             }
-            self.services
-                .extension(op.clone())
-                .map_err(|e| self.error(node, e))?;
-            if self.workspace.native_services {
-                return self.native_service(node, args, &op, declaration);
-            }
-            self.services.core.insert("json");
-            return self.service_call(node, args, &op.service);
+            return self.extension_call(node, op, declaration, None);
         }
-        let external = self.imports.get(&symbol).copied();
         // Register calls, not imports or mere construction of TSX values.
         match external {
             Some("nowMs") => {
@@ -143,21 +167,9 @@ impl Lower<'_> {
             return self.rust_call(node, symbol, args);
         }
         if let Some(&declaration) = self.functions.get(&symbol) {
-            let parameters = declaration.parameters();
-            if args.len() != parameters.len() {
-                return Err(self.error(node, "expected one argument per function parameter"));
-            }
-            let mut values = Vec::new();
-            for (&arg, &param) in args.iter().zip(parameters) {
-                let target = self.checker.get_type_at_location(param.name().unwrap());
-                values.push(self.expression_as(arg, target)?);
-            }
+            let values = self.local_arguments(node, declaration, args)?;
             let suffix = if user_async { ".await" } else { "" };
-            let value = format!(
-                "{}({}){suffix}?",
-                self.bindings[&symbol].name,
-                values.join(", ")
-            );
+            let value = format!("{}({}){suffix}?", self.bindings[&symbol].name, values);
             let mut returned = self.function_result(declaration);
             let mut target = self.checker.get_type_at_location(node);
             if user_async {
@@ -237,7 +249,7 @@ impl Lower<'_> {
                 }
                 _ => {}
             }
-            return self.service_call(node, args, op);
+            return self.service_call(node, args, op, None);
         }
         if external == Some("rgb") && args.len() == 1 {
             return self.color(args[0], true);
@@ -448,9 +460,18 @@ impl Lower<'_> {
         let (method, arity, suffix) = match (receiver, name) {
             (ValueKind::Array, "push") => ("push", 1, ""),
             (ValueKind::Array, "slice") => ("slice", 2, ""),
+            (ValueKind::Array, "forEach") => ("for_each", 1, "?"),
+            (ValueKind::Array, "filter") => ("filter", 1, "?"),
+            (ValueKind::Array, "find") => ("find", 1, "?"),
+            (ValueKind::Array, "some") => ("find_index", 1, "? >= 0.0"),
+            (ValueKind::Array, "every") => ("find_index", 1, "? < 0.0"),
             (ValueKind::Array, "findIndex") => ("find_index", 1, "?"),
             (ValueKind::Array, "sort") => ("sort", 1, "?"),
-            (ValueKind::Set, "has") => ("has", 1, ""),
+            (ValueKind::Set | ValueKind::Map, "delete") => ("delete", 1, ""),
+            (ValueKind::Set | ValueKind::Map, "clear") => ("clear", 0, ""),
+            (ValueKind::Set | ValueKind::Map, "has") => ("has", 1, ""),
+            (ValueKind::Map, "set") => ("set", 2, ""),
+            (ValueKind::Map, "get") => ("get", 1, ""),
             (ValueKind::Set, "add") => ("add", 1, ""),
             (ValueKind::Random, "int") => ("int", 2, ""),
             _ => return Err(self.error(node, format!("unsupported method {name}"))),
@@ -458,9 +479,27 @@ impl Lower<'_> {
         if args.len() != arity {
             return Err(self.error(node, format!("{name} requires {arity} argument(s)")));
         }
-        let values = if matches!(name, "findIndex" | "sort" | "push") {
+        let values = if matches!(receiver, ValueKind::Set | ValueKind::Map) && arity > 0 {
+            let set = self.checker.get_type_at_location(base);
+            let item = self.array_item(set, base)?;
+            let arg = self.expression_as(args[0], item)?;
+            let key = if self.kind(item) == ValueKind::Number {
+                format!("sdk::set_number_key({arg})")
+            } else {
+                arg
+            };
+            if name == "set" {
+                let value = self.map_value(set, base)?;
+                format!("{key}, {}", self.expression_as(args[1], value)?)
+            } else {
+                key
+            }
+        } else if receiver == ValueKind::Array && name != "slice" {
             let ty = self.checker.get_type_at_location(base);
             let item = self.array_item(ty, base)?;
+            if name == "find" && self.kind(item) == ValueKind::Optional {
+                return Err(self.error(node, "find requires nonoptional array elements"));
+            }
             if name == "push" {
                 self.expression_as(args[0], item)?
             } else {
@@ -469,7 +508,7 @@ impl Lower<'_> {
         } else {
             self.arguments(args)?.join(", ")
         };
-        Ok(format!("({target}).{method}({values}){suffix}"))
+        Ok(format!("(({target}).{method}({values}){suffix})"))
     }
 
     fn screen_call(&mut self, node: Ast, target: &str, name: &str, args: &[Ast]) -> Result<String> {
@@ -671,6 +710,16 @@ impl Lower<'_> {
             return Err(self.error(callback, "array callbacks must be synchronous"));
         }
         let params = declaration.parameters();
+        if params.iter().any(|p| {
+            p.initializer().is_some()
+                || p.as_parameter_declaration().question_token().is_some()
+                || p.as_parameter_declaration().dot_dot_dot_token().is_some()
+        }) {
+            return Err(self.error(
+                callback,
+                "callback parameters cannot be optional, defaulted or rest",
+            ));
+        }
         if params.len() > 2 {
             return Err(self.error(
                 callback,
@@ -692,10 +741,17 @@ impl Lower<'_> {
         }
         let invoke = format!("({function})({})?", args.join(", "));
         let result = match (method, output) {
-            ("findIndex", _) => {
+            ("findIndex" | "find" | "filter" | "some" | "every", _) => {
                 let returned = self.function_result(declaration);
-                self.truth(&invoke, self.kind(returned), callback)?
+                let test = self.truth(&invoke, self.kind(returned), callback)?;
+                // every stops at the first failure, some at the first match.
+                if method == "every" {
+                    format!("!({test})")
+                } else {
+                    test
+                }
             }
+            ("forEach", _) => format!("{{ let _ = {invoke}; }}"),
             ("map", Some(output)) if callback.kind() == Kind::Identifier => {
                 let returned = self.function_result(declaration);
                 self.project(callback, invoke, returned, output)?
@@ -715,22 +771,36 @@ impl Lower<'_> {
         if self.imports.get(&symbol) == Some(&"Random") && values.len() == 1 {
             return Ok(format!("sdk::Random::new({})", self.expression(values[0])?));
         }
+        if self.global(callee, "Map") {
+            if !values.is_empty() {
+                return Err(self.error(
+                    node,
+                    "Map requires an empty constructor; add entries with set",
+                ));
+            }
+            let ty = self.checker.get_type_at_location(node);
+            return Ok(format!("<{}>::new()", self.rust_type(ty, node)?));
+        }
         if self.global(callee, "Set") && values.len() <= 1 {
             let ty = self.checker.get_type_at_location(node);
-            self.rust_type(ty, node)?;
-            return match values {
-                [] => Ok("sdk::Set::<String>::new()".into()),
-                [arg]
-                    if unparenthesized(*arg).kind() == Kind::ArrayLiteralExpression
-                        && unparenthesized(*arg).elements().is_empty() =>
-                {
-                    Ok("sdk::Set::<String>::new()".into())
-                }
-                [arg] if self.kind_at(*arg) == ValueKind::Array => {
-                    Ok(format!("sdk::Set::from_array({})", self.expression(*arg)?))
-                }
-                _ => Err(self.error(node, "Set requires an array of strings")),
+            let native = self.rust_type(ty, node)?;
+            let Some(&arg) = values.first() else {
+                return Ok(format!("<{native}>::new()"));
             };
+            let literal = unparenthesized(arg);
+            if literal.kind() == Kind::ArrayLiteralExpression && literal.elements().is_empty() {
+                return Ok(format!("<{native}>::new()"));
+            }
+            if self.kind_at(arg) != ValueKind::Array {
+                return Err(self.error(node, "Set requires an array of scalar values"));
+            }
+            let item = self.array_item(ty, node)?;
+            let method = if self.kind(item) == ValueKind::Number {
+                "from_numbers"
+            } else {
+                "from_array"
+            };
+            return Ok(format!("<{native}>::{method}({})", self.expression(arg)?));
         }
         Err(self.error(node, "unsupported constructor"))
     }
@@ -745,25 +815,99 @@ impl Lower<'_> {
         };
         let json = self.call(call, awaited, true)?;
         let ty = self.checker.get_type_at_location(node);
-        let decoded = self.decode_json(ty, "&json", node)?;
+        // Validate the complete layout (including recursion) before decoding.
+        self.rust_type(ty, node)?;
+        let decoded = self.decode_json(ty, "&json", node, !awaited)?;
         Ok(format!("{{ let json = {json}; {decoded} }}"))
     }
 
-    fn service_call(&mut self, node: Ast, args: &[Ast], op: &str) -> Result<String> {
+    fn extension_call(
+        &mut self,
+        node: Ast,
+        op: crate::extensions::Operation,
+        declaration: Ast,
+        capture: Option<Ast>,
+    ) -> Result<String> {
+        self.services
+            .extension(op.clone())
+            .map_err(|e| self.error(node, e))?;
+        if self.workspace.native_services {
+            return self.native_service(node, node.arguments(), &op, declaration, capture);
+        }
+        self.services.core.insert("json");
+        self.service_call(node, node.arguments(), &op.service, capture)
+    }
+
+    // Only the actual call and reply validation are captured. Evaluating
+    // arguments can itself throw, and must not be retried or relabelled.
+    pub(super) fn service_outcome(
+        &mut self,
+        wrapper: Ast,
+        service: &str,
+        request: &str,
+        decode: &str,
+    ) -> Result<String> {
+        let promise = self.checker.get_type_at_location(wrapper);
+        let result = self.awaited(promise, wrapper)?;
+        let id = self.record(result, wrapper)?;
+        let error = self.field_type(result, "error", wrapper)?;
+        let error = self
+            .optional_inner(error)
+            .ok_or_else(|| self.error(wrapper, "expected an optional ServiceFailure"))?;
+        let err = self.record(error, wrapper)?;
+        let (success, failure) = if self
+            .checker
+            .get_property_of_type_exported(result, "value")
+            .is_some()
+        {
+            ("f_value: Some(value),", "f_value: None,")
+        } else {
+            ("", "")
+        };
+        Ok(format!(
+            r#"match ({request}).and_then(|reply| {{
+            (|| -> sdk::Result<_> {{ Ok({decode}) }})().map_err(sdk::ServiceFailure::Decode)
+        }}) {{
+            Ok(value) => Record{id} {{ f_ok: true, {success} f_error: None }},
+            Err(failure) => {{
+                let (kind, message, code) = failure.parts();
+                Record{id} {{ f_ok: false, {failure} f_error: Some(Record{err} {{
+                    f_operation: String::from({service:?}), f_kind: String::from(kind),
+                    f_message: message, f_code: code.map(f64::from)
+                }}) }}
+            }}
+        }}"#
+        ))
+    }
+
+    fn service_call(
+        &mut self,
+        node: Ast,
+        args: &[Ast],
+        op: &str,
+        capture: Option<Ast>,
+    ) -> Result<String> {
         let promise = self.checker.get_type_at_location(node);
         let ty = self.awaited(promise, node)?;
         let decode = if self.kind(ty) == ValueKind::Void {
             "()".to_owned()
         } else {
-            self.decode_json(ty, "&reply", node)?
+            self.decode_json(ty, "&reply", node, false)?
         };
         // Emit the same bytes as JSON.stringify([args...]) without a
         // temporary Value tree or a second number serializer on the MCU.
         let mut out = String::from("{ let mut json = String::new(); ");
         self.write_json_array(args, &mut out)?;
-        out.push_str(&format!(
-            "let reply=sdk.request_json(String::from({op:?}), json).await?; {decode} }}"
-        ));
+        if let Some(wrapper) = capture {
+            let request =
+                format!("sdk::Host::request_json_detailed(sdk.host, {op:?}, &json).await");
+            out.push_str(&self.service_outcome(wrapper, op, &request, &decode)?);
+            out.push('}');
+        } else {
+            out.push_str(&format!(
+                "let reply=sdk.request_json(String::from({op:?}), json).await?; {decode} }}"
+            ));
+        }
         Ok(out)
     }
 
@@ -773,10 +917,51 @@ impl Lower<'_> {
             if i != 0 {
                 out.push_str("json.push(','); ");
             }
-            self.write_json(value, out)?;
+            if !self.write_nullish(value, None, out)? {
+                self.write_json(value, out)?;
+            }
         }
         out.push_str("json.push(']'); ");
         Ok(())
+    }
+
+    // Only field and array positions admit undefined. The former omit the
+    // key, the latter serialize a null. A standalone undefined is not JSON.
+    fn write_nullish(&mut self, node: Ast, prefix: Option<&str>, out: &mut String) -> Result<bool> {
+        let ty = self.checker.get_type_at_location(node);
+        let Some((shape, value)) = self.optional_operand(node)? else {
+            if ty.flags().contains(tsrs_checker::TypeFlags::Undefined) {
+                let effect = self.expression(node)?;
+                out.push_str(&format!("let _ = {effect}; "));
+                if prefix.is_none() {
+                    out.push_str(r#"json.push_str("null"); "#);
+                }
+                return Ok(true);
+            }
+            return Ok(false);
+        };
+        let writer = match self.kind(shape.inner) {
+            ValueKind::Number => "json_number",
+            ValueKind::Bool => "string",
+            ValueKind::Text => "json_string",
+            _ => return Err(self.error(node, "JSON optional values must be scalars")),
+        };
+        let field = prefix.unwrap_or("");
+        let present = format!("json.push_str(&sdk::{writer}(v));");
+        let missing = if shape.undefined && prefix.is_some() {
+            String::new()
+        } else {
+            format!(r#"{field}json.push_str("null");"#)
+        };
+        let content = if shape.mixed() {
+            format!(r#"match v {{ Some(v) => {{ {present} }}, None => json.push_str("null") }}"#)
+        } else {
+            present
+        };
+        out.push_str(&format!(
+            "match {value} {{ Some(v) => {{ {field}{content} }}, None => {{ {missing} }} }} "
+        ));
+        Ok(true)
     }
 
     // Supported object keys are non-index identifiers, so JS enumeration
@@ -787,22 +972,34 @@ impl Lower<'_> {
             Kind::NullKeyword => out.push_str(r#"json.push_str("null"); "#),
             Kind::ArrayLiteralExpression => self.write_json_array(node.elements(), out)?,
             Kind::ObjectLiteralExpression => {
-                out.push_str("json.push('{'); ");
-                for (i, &item) in node.properties().iter().enumerate() {
-                    let Some(key) =
-                        property(item).filter(|_| item.kind() == Kind::PropertyAssignment)
-                    else {
-                        return Err(self.error(item, "JSON requires explicit named fields"));
+                out.push_str("{ json.push('{'); let start = json.len(); ");
+                for &item in node.properties() {
+                    let Some(key) = property(item) else {
+                        return Err(self.error(item, "JSON requires named fields"));
                     };
-                    let comma = if i == 0 { "" } else { "," };
-                    out.push_str(&format!(r#"json.push_str("{comma}\"{key}\":"); "#));
-                    self.write_json(item.as_property_assignment().initializer(), out)?;
+                    let field = format!(
+                        r#"if json.len() != start {{ json.push(','); }} json.push_str("\"{key}\":"); "#
+                    );
+                    let value = match item.kind() {
+                        Kind::PropertyAssignment => item.as_property_assignment().initializer(),
+                        Kind::ShorthandPropertyAssignment => item.name().unwrap(),
+                        _ => return Err(self.error(item, "JSON requires named data fields")),
+                    };
+                    if !self.write_nullish(value, Some(&field), out)? {
+                        out.push_str(&field);
+                        self.write_json(value, out)?;
+                    }
                 }
-                out.push_str("json.push('}'); ");
+                out.push_str("json.push('}'); } ");
             }
             _ => {
                 let function = match self.kind_at(node) {
                     ValueKind::Number => "json_number",
+                    ValueKind::Null => {
+                        let value = self.expression(node)?;
+                        out.push_str(&format!(r#"let _ = {value}; json.push_str("null"); "#));
+                        return Ok(());
+                    }
                     ValueKind::Array => {
                         let ty = self.checker.get_type_at_location(node);
                         let item = self.array_item(ty, node)?;
@@ -830,7 +1027,7 @@ impl Lower<'_> {
         Ok(())
     }
 
-    fn decode_json(&mut self, ty: P<Type>, json: &str, node: Ast) -> Result<String> {
+    fn decode_json(&mut self, ty: P<Type>, json: &str, node: Ast, local: bool) -> Result<String> {
         // The decoder checks JSON primitives, not literal values. Reject narrow
         // types at every depth rather than trust an unchecked host response.
         let kind = self.kind(ty);
@@ -845,12 +1042,26 @@ impl Lower<'_> {
             ));
         }
         Ok(match kind {
+            ValueKind::Optional if local => {
+                let shape = self.maybe(ty).unwrap();
+                // Boolean is a union of two literals. Decode the whole
+                // non-nullish type, never just its first literal member.
+                let present = self.checker.get_non_nullable_type(ty);
+                let inner = self.decode_json(present, json, node, local)?;
+                let some = shape.wrap(inner);
+                if shape.null {
+                    let none = if shape.mixed() { "Some(None)" } else { "None" };
+                    format!("if ({json}).is_null() {{ {none} }} else {{ {some} }}")
+                } else {
+                    some
+                }
+            }
             ValueKind::Number => format!("sdk::decode_number({json})?"),
             ValueKind::Bool => format!("sdk::decode_boolean({json})?"),
             ValueKind::Text => format!("sdk::decode_string({json})?"),
             ValueKind::Array => {
                 let value = self.array_item(ty, node)?;
-                let inner = self.decode_json(value, "item", node)?;
+                let inner = self.decode_json(value, "item", node, local)?;
                 format!("sdk::decode_array({json}, |item| Ok({inner}))?")
             }
             ValueKind::Record => {
@@ -858,19 +1069,30 @@ impl Lower<'_> {
                 let mut fields = Vec::new();
                 for &symbol in self.checker.get_properties_of_type_exported(ty) {
                     let name = symbol.name();
-                    if symbol.flags().contains(SymbolFlags::Optional) {
+                    let optional = symbol.flags().contains(SymbolFlags::Optional);
+                    if optional && !local {
                         return Err(self.error(node, "JSON fields must be required"));
                     }
-                    let ty = self
-                        .checker
-                        .get_type_of_symbol_at_location(symbol, Some(node))
-                        .ok_or_else(|| {
-                            self.error(node, format!("cannot resolve JSON field {name}"))
-                        })?;
-                    let value = self.decode_json(ty, &format!("&({json})[{name:?}]"), node)?;
+                    let field = self.field_type(ty, name, node)?;
+                    let decode = self.decode_json(field, "item", node, local)?;
+                    if self.records[record].presence.contains(name) {
+                        fields.push(format!("has_{name}: object.contains_key({name:?})"));
+                    }
+                    let value = if optional {
+                        format!(
+                            "match object.get({name:?}) {{ Some(item) => {decode}, None => None }}"
+                        )
+                    } else {
+                        format!(
+                            r#"{{ let item = object.get({name:?}).ok_or("missing JSON field {name}")?; {decode} }}"#
+                        )
+                    };
                     fields.push(format!("f_{name}: {value}"));
                 }
-                format!("Record{record} {{ {} }}", fields.join(", "))
+                format!(
+                    r#"{{ let object = ({json}).as_object().ok_or("expected a JSON object")?; Record{record} {{ {} }} }}"#,
+                    fields.join(", ")
+                )
             }
             _ => return Err(self.error(node, "unsupported JSON result type")),
         })

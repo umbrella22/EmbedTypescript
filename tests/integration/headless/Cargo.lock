@@ -123,7 +123,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embedts-builder"
-version = "0.6.0-dev.2"
+version = "0.6.0-dev.3"
 dependencies = [
  "embedts-device",
  "embedts-runtime",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "embedts-runtime"
-version = "0.6.0-dev.2"
+version = "0.6.0-dev.3"
 dependencies = [
  "dragonbox_ecma",
  "embedts-device",

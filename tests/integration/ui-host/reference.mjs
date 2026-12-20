@@ -9,5 +9,5 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { main } = await import("./semantics.ts");
-main();
+const { main } = await import(process.argv[2] ?? "./semantics.ts");
+await main();

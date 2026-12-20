@@ -7,13 +7,15 @@
 **用 Cargo 和 npm 安装**。在空目录运行，需要 Rust 1.100+、Cargo 和本机链接器。npm 只用来获取 SDK，设备和后续原生编译都不需要 Node.js 或 Python。
 
 ```sh
-cargo install embedts-builder --version 0.6.0-dev.1 --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+cargo install embedts-builder --version '=0.6.0-dev.3' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.3
 cli=embedts
 sdk=node_modules/@embed-typescript/sdk/abi4
 ```
 
 模板导入 `@embedts/sdk/*`，所以指向保留此包名的 `abi4` 子目录。自建工程若导入 `@embed-typescript/sdk/*`，工作区的 `sdk` 应指向 npm 包根目录。不要在同一个工程混用两种导入名。
+
+**升级旧工程**：`init` 会复制 SDK，升级 npm 包不会自动更新工程中的副本。使用默认模板且未改动 SDK 时，可用同版 `abi4/` 或工具包 `sdk/` 的内容替换工程中的 `.embedts-src/sdk/`，保留应用源码和配置，再重新运行 `check` 和构建。
 
 **使用独立工具包**。跳过上述安装。到 [GitHub Releases](https://github.com/umbrella22/EmbedTypescript/releases) 选择带独立工具包的版本（从 `embedts-v0.6.0-dev.2` 预发布版开始），下载附件 `SHA256SUMS` 和符合本机的 `embedts-<版本>-<平台>.tar.gz`。Apple Silicon 选 `darwin-arm64`，Intel Mac 选 `darwin-x64`，Linux x86-64 选 `linux-x64`。核对压缩包的 SHA-256 后解到空目录。不要下载 GitHub 自动生成的 Source code；两个 `.tgz` 也不是原生 CLI 的必需品。工具包版本不代表同版已发布到 crates.io 或 npm。
 
@@ -113,7 +115,7 @@ cargo run --manifest-path examples/rust/Cargo.toml --locked
 
 ## 同一份 TS 接模拟服务、C 和 Rust 宿主
 
-以下命令需要 `0.6.0-dev.2` 或包含 `contract` 和 `--native-services` 的更新版本。可直接用上面的独立工具包，也可用 `cargo install embedts-builder --version '=0.6.0-dev.2' --locked` 安装 CLI，设置 `cli=embedts` 并将 `sdk` 指向同版工具包的 `sdk/`。这与开头 Cargo + npm 的 `dev.1` 组合不同。示例只做温度分类，不驱动硬件。先运行到桌面回放，再按需选择 C 或 Rust 路径。需要 Rust 工具链，C 路径另需 C11 编译器。
+沿用开头的 `cli` 和 `sdk`。以下命令使用 `dev.2` 起提供的 `contract` 和 `--native-services`。示例只做温度分类，不驱动硬件。先运行到桌面回放，再按需选择 C 或 Rust 路径。需要 Rust 工具链，C 路径另需 C11 编译器。
 
 ```sh
 "$cli" init room --template native --sdk "$sdk"

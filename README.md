@@ -1,6 +1,6 @@
 # EmbedTS
 
-**English** · [简体中文](README.zh-CN.md) &nbsp; / &nbsp; [Documentation](docs/README.md) · [Examples](examples/) · [SDK](packages/sdk/) · [CLI](crates/builder/) · [Architecture](docs/knowledge/architecture.md)
+**English** · [简体中文](README.zh-CN.md) &nbsp; / &nbsp; [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Examples](examples/) · [SDK](packages/sdk/) · [CLI](crates/builder/) · [Architecture](docs/knowledge/architecture.md)
 
 Write an embedded application in TypeScript or TSX. EmbedTS checks a supported subset of TypeScript, generates Rust, and compiles it ahead of time. The device runs native code without a JavaScript VM, browser, or frontend framework.
 
@@ -13,8 +13,8 @@ Choose one of the two paths below. Both need Rust 1.100+, Cargo and a host linke
 **Without a checkout.** In an empty directory, install the CLI and SDK. Add `--features scope` to `cargo install` for live simulation.
 
 ```sh
-cargo install embedts-builder --version 0.6.0-dev.1 --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+cargo install embedts-builder --version '=0.6.0-dev.3' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.3
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 embedts dev counter/scripts/main.tsx --input counter/.embedts-src/input.json --steps 24 --out replay
@@ -82,7 +82,7 @@ Change `* 2` to `* 3` in `artifacts/counter/scripts/main.tsx`, rename `Double` t
 
 **C or Rust.** Start with the [headless example](examples/headless/scripts/main.ts). The [host walkthrough](docs/integration/static-host.md) builds the same source for C, Rust, and an ESP32-C3 board. Static hosts supply the platform services; they do not need dangoOS or its app loader.
 
-**Native service bindings (source build).** Try `embedts init room --template native` for a standalone replay and working C and Rust hosts. Use `contract` to review fixed-size service signatures and `--native-services` to generate Rust or C bindings from existing declarations. See the [walkthrough](docs/guides/first-app.md) and [binding requirements](docs/integration/native-services.md). These commands require a CLI built from this revision.
+**Native service bindings.** Try `embedts init room --template native` for a standalone replay and working C and Rust hosts. Use `contract` to review fixed-size service signatures and `--native-services` to generate Rust or C bindings from existing declarations. See the [walkthrough](docs/guides/first-app.md) and [binding requirements](docs/integration/native-services.md).
 
 **Custom services without a display.** The [water meter example](examples/water-meter/README.md) runs one TypeScript task per reading, handles a full outbox, and links a simulated Rust host for desktop or bare-metal RV32. It does not depend on LVGL.
 
@@ -90,7 +90,7 @@ Change `* 2` to `* 3` in `artifacts/counter/scripts/main.tsx`, rename `Double` t
 
 | Task | Start here |
 | --- | --- |
-| Write an app | [First project](docs/guides/first-app.md) · [TSX](docs/guides/tsx.md) · [Canvas](docs/guides/canvas.md) · [Motion Lab](docs/guides/motion-lab.md) · [All examples](examples/) |
+| Write an app | [First project](docs/guides/first-app.md) · [TypeScript subset](docs/guides/typescript.md) · [TSX](docs/guides/tsx.md) · [Canvas](docs/guides/canvas.md) · [Motion Lab](docs/guides/motion-lab.md) · [All examples](examples/) |
 | Trace an update | [Counter internals](docs/knowledge/inside-counter.md) · [From signal to pixels](docs/knowledge/inside-a-frame.md) · [Measured S31 resource budgets](docs/knowledge/budgets.md) |
 | Work on the engine | [Compiler and CLI](crates/builder/) · [AOT lowering](crates/builder/src/aot/) · [Runtime](crates/runtime/) |
 | Integrate a host | [Device contracts](crates/device/) · [LVGL adapter](crates/ui-rslvgl/) · [Typed extensions](docs/integration/service-extensions.md) |
@@ -100,6 +100,6 @@ Cargo and pnpm both run from the repository root. For SDK and example developmen
 
 ## Compatibility and license
 
-`0.6.0-dev.1` is a development build. Pair the matching SDK with dangoOS 0.9.0 for S31 **ABI 4**. Rebuild ABI 3 and older images from source. Keep the app ID to reuse `/data/appdata/<id>`. `push` checks the firmware ABI and requested services before transfer. For a firmware upgrade, use the matching full package and follow its font and asset instructions; a full flash overwrites NOR.
+`0.6.0-dev.3` is a development build. Pair the matching SDK with dangoOS 0.9.0 for S31 **ABI 4**. Rebuild ABI 3 and older images from source. Keep the app ID to reuse `/data/appdata/<id>`. `push` checks the firmware ABI and requested services before transfer. For a firmware upgrade, use the matching full package and follow its font and asset instructions; a full flash overwrites NOR.
 
 [MIT](LICENSE). Examples retain their own licenses and source records. See [NOTICE](NOTICE.md).

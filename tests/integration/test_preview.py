@@ -33,6 +33,47 @@ class DesktopPreview(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads((self.root / output / 'trace.json').read_text())
 
+    def test_headless_language_example_and_telemetry_outside_the_workspace(self):
+        guide = (ROOT / 'docs/guides/typescript.md').read_text()
+        (self.root / 'sample.ts').write_text(guide.split('```ts\n', 1)[1].split('```', 1)[0])
+        data = self.dev('sample.ts', 'sample')
+        self.assertEqual(data['meta']['logs'], ['sample 0', 'sample -1', 'sample 6'])
+        source = self.root / 'telemetry.ts'
+        shutil.copy2(ROOT / 'tests/integration/headless/telemetry.ts', source)
+        reference = subprocess.run(['node', UI / 'reference.mjs', source.as_uri()],
+                                   cwd=self.root, capture_output=True, text=True, check=True)
+        data = self.dev(source.name, 'replay')
+        self.assertEqual(data['meta']['logs'], reference.stdout.splitlines())
+        self.assertEqual(data['meta']['app_live_bytes'], 0)
+        self.assertTrue(data['meta']['done'])
+        self.assertEqual(data['frames'], [])
+        image = self.root / 'telemetry.etapp'
+        subprocess.run([self.cli, 'build', source.name, '--target', 's31', '--sdk', 'sdk',
+                        '--out', image, '--offline', '--locked'], cwd=self.root, check=True)
+        info = json.loads(subprocess.check_output([self.cli, 'inspect', image], cwd=self.root))
+        self.assertEqual((info['target'], info['abi']), ('s31', 4))
+        self.assertEqual(info['image_bytes'], image.stat().st_size)
+
+    def test_language_guide_presence_and_window(self):
+        guide = (ROOT / 'docs/guides/typescript.md').read_text()
+        patch, window = [part.split('```', 1)[0] for part in guide.split('```ts\n')[2:4]]
+        (self.root / 'window.ts').write_text('import { print } from "@embedts/sdk/system";\n' + patch + """
+            export function main(): void {
+              print(apply({}));
+              print(apply({x: undefined}));
+              print(apply({x: null}));
+              print(apply({x: 0}));
+        """ + window + """
+              print(`${counts.get("samples")!} ${JSON.stringify(history)} ${cursor}`);
+            }
+        """)
+        data = self.dev('window.ts', 'window')
+        *rows, last = data['meta']['logs']
+        self.assertEqual([json.loads(row) for row in rows], [
+            dict(sent=False, x=7, shown=7), dict(sent=True, x=5, shown=5),
+            dict(sent=True, x=None, shown=-1), dict(sent=True, x=0, shown=0)])
+        self.assertEqual(last, '5 [8,3,0,5] 1')
+
     def test_headless_tape_is_ordered_versioned_and_excludes_payloads(self):
         meter = ROOT / 'examples/water-meter'
         source = meter / 'main.ts'
@@ -79,6 +120,53 @@ class DesktopPreview(unittest.TestCase):
         self.assertEqual(data['meta']['services'][0]['ms'], 25)
         self.dev('read.ts', 'bad', {'services':[dict(error, args=[1])]},
                  failure='service order or arguments differ')
+
+    def test_service_result_respects_tape_and_message_boundary(self):
+        shutil.copytree(ROOT / 'examples/water-meter/port', self.root / 'port')
+        (self.root / 'embedts.workspace.json').write_text('{"packages":["port"]}')
+        (self.root / 'result.ts').write_text("""
+            import { read } from "@example/water/meter";
+            import { serviceResult } from "@embedts/sdk/native";
+            import { print } from "@embedts/sdk/system";
+            export async function main(): Promise<void> {
+              const result = await serviceResult(read());
+              print(`${result.ok} ${result.value?.total ?? 0} ${result.error?.kind ?? "ok"} ${result.error?.code ?? 0}`);
+            }
+        """)
+        for index, (payload, expected) in enumerate([
+            (dict(ok=dict(total=10, checkpoint=0)), 'true 10 ok 0'),
+            (dict(error='denied (-13)'), 'false 0 host 0'),
+            (dict(ok=dict(total=False, checkpoint=0)), 'false 0 decode 0'),
+        ]):
+            step = dict(name='water.read', version=1, args=[], **payload)
+            data = self.dev('result.ts', f'result{index}', {'services': [step]})
+            self.assertEqual(data['meta']['logs'], [expected])
+            self.assertEqual(len(data['meta']['services']), 1)
+            self.assertEqual(data['meta']['app_live_bytes'], 0)
+        self.dev('result.ts', 'missing', failure='service order or arguments differ')
+        (self.root / 'local.ts').write_text("""
+            import { serviceResult } from "@embedts/sdk/native";
+            async function local(): Promise<number> { return 0; }
+            export async function main(): Promise<void> { await serviceResult(local()); }
+        """)
+        self.dev('local.ts', 'local', failure='importedExtension')
+
+    def test_optional_component_props(self):
+        (self.root / 'props.tsx').write_text("""
+            import {runPage} from "@embedts/sdk/view";
+            function Title(props: {title?: string | undefined}) {
+              const label = props.title ?? ("title" in props ? "explicit" : "absent");
+              return <view><label key="title" text={label} x={0} y={0} width={120} height={40}/></view>;
+            }
+            export async function main(): Promise<void> {
+              await runPage(() => <view><Title /></view>, action => {}, async () => false);
+              await runPage(() => <view><Title title={undefined} /></view>, action => {}, async () => false);
+              await runPage(() => <view><Title title="literal" /></view>, action => {}, async () => false);
+            }
+        """)
+        data = self.dev('props.tsx', 'props')
+        self.assertEqual([frame['nodes'][0]['text'] for frame in data['frames']
+                          if frame['kind'] == 'mount'], ['absent', 'explicit', 'literal'])
 
     def test_view_input_and_bad_event(self):
         fixture = json.loads((UI / 'signals.input.json').read_text())

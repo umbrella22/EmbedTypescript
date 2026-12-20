@@ -9,7 +9,7 @@ this package is **not** a Node.js runtime, compiler or simulator.
 With Rust 1.100+ and a host linker, run in an empty directory:
 
 ```sh
-cargo install embedts-builder --version VERSION --locked
+cargo install embedts-builder --version '=VERSION' --locked
 npm install --save-exact --ignore-scripts @embed-typescript/sdk@VERSION
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
@@ -29,5 +29,5 @@ install the CLI with `--features scope` (requires libclang and a C toolchain).
   `{"sdk":"node_modules/@embed-typescript/sdk"}` in `embedts.workspace.json` next to
   `node_modules`. Do not mix import scopes. Both manifests reference the same sources.
 
-[SDK reference](https://github.com/umbrella22/EmbedTypescript/tree/main/packages/sdk) ·
-[Getting started](https://github.com/umbrella22/EmbedTypescript/blob/main/docs/first-app.md)
+[SDK reference](https://github.com/umbrella22/EmbedTypescript/tree/sdk-vVERSION/packages/sdk) ·
+[Getting started](https://github.com/umbrella22/EmbedTypescript/blob/sdk-vVERSION/docs/guides/first-app.md)

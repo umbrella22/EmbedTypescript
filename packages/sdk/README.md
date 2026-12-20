@@ -5,7 +5,7 @@
 ## 从 npm 安装
 
 ```sh
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.1
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.3
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 ```
@@ -25,7 +25,7 @@ embedts check counter/scripts/main.tsx
 | `@embedts/sdk/numeric` | `f32`、`u32`、`f32Buffer` 和预留容量的 `numberArray` |
 | `@embedts/sdk/device` | 服务版本查询、二进制 `readTouch` / `readMotion` / `readBattery`、逻辑按键、反馈、音调及启动参数 |
 | `@embedts/sdk/canvas` | `cell` 网格、`contains` / `tapped` 命中、`meter` 与 `waveform`，使用已有 `Screen` |
-| `@embedts/sdk/native` | `emit`、JSON `request` / `requestVoid`、时钟与延时 |
+| `@embedts/sdk/native` | `emit`、JSON `request` / `requestVoid`、[扩展调用的 `serviceResult`](../../docs/integration/service-extensions.md)、时钟与延时 |
 
 `.tsx` 入口支持原生 `<view>`、组件、编译期行列/网格布局和画布绘图语句；`runView` 会在一批动作后刷新变化的控件。`Screen` 的颜色可写 `"#abc"`、`"#abcdef"` 或 `"rgb(12, 34, 56)"`，可复用的色板使用 `const ink = rgb("#abc")`。详见 [TSX 指南](../../docs/guides/tsx.md)和 [Canvas 指南](../../docs/guides/canvas.md)。
 

@@ -15,6 +15,18 @@ from stamp_toolchain import TAG
 
 REPO = 'umbrella22/EmbedTypescript'
 PLATFORMS = ('darwin-arm64', 'darwin-x64', 'linux-x64')
+CHANGELOG = Path(__file__).resolve().parents[1] / 'CHANGELOG.md'
+
+
+def release_changes(version):
+    # Use only the matching section from the trusted main checkout. Older
+    # toolchain tags without an entry still get the installation instructions.
+    if CHANGELOG.is_file():
+        for section in ('\n' + CHANGELOG.read_text(encoding='utf-8')).split('\n## ')[1:]:
+            heading, _, body = section.partition('\n')
+            if heading.partition(' — ')[0] == version and body.strip():
+                return body.strip() + '\n\n### Downloads\n\n'
+    return ''
 
 
 def request(path):
@@ -99,12 +111,12 @@ def publish(root, tag, version, hashes, run_id):
     except subprocess.CalledProcessError as error:
         if not error.output or str(json.loads(error.output).get('status')) != '404':
             raise
-        notes = (
+        notes = release_changes(version) + (
             f'Download the **.tar.gz** for your platform and verify it against **SHA256SUMS**. '
             'Extract it into an empty directory. Keep the native CLI beside the included SDK. '
             'See README.md inside the kit for the first app.\n\n'
             'The two .tgz files are optional local packages for the Node.js launcher and SDK. '
-            'This release does not publish to npm or crates.io.\n\n'
+            'Registry packages are published by separate workflows.\n\n'
             f'[Verified toolchain build](https://github.com/{REPO}/actions/runs/{run_id})'
         )
         flags = ['--prerelease', '--latest=false'] if prerelease else []
