@@ -1,5 +1,17 @@
 # EmbedTS Changelog
 
+## 0.6.0-dev.4 — 2026-12-22
+
+The optional EmbedScope simulator now builds with rs_lvgl_sys 0.13.0. S31 ABI 4 and static C ABI 1 are unchanged.
+
+### 模拟器与升级
+
+- 启用 `scope` 的构建器使用 `embedts-ui-rslvgl 0.1.2`，显式选择模拟器所需的字体和控件。构建器和适配器共享同一个 `rs_lvgl_sys`，本版锁定 0.13.0。
+- 使用原生预览时，运行 `cargo install embedts-builder --version '=0.6.0-dev.4' --locked --features scope`。独立工具包仍提供标准 CLI。
+- 构建器、运行时和 `@embed-typescript/sdk` 同步至 `0.6.0-dev.4`。npm 预发布通道为 `next`。本次未更改 SDK 接口或设备服务协议。
+
+[原生预览](https://github.com/umbrella22/EmbedTypescript/blob/embedts-v0.6.0-dev.4/docs/guides/preview.md) · [安装与升级](https://github.com/umbrella22/EmbedTypescript/blob/embedts-v0.6.0-dev.4/docs/guides/first-app.md) · [对比 dev.3](https://github.com/umbrella22/EmbedTypescript/compare/embedts-v0.6.0-dev.3...embedts-v0.6.0-dev.4)
+
 ## 0.6.0-dev.3 — 2026-12-20
 
 EmbedTS now distinguishes missing samples from zero readings and host failures from invalid replies. The native TypeScript subset expands without changing S31 ABI 4 or static C ABI 1.

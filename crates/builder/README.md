@@ -7,12 +7,12 @@
 需要 Rust 1.100+、Cargo 和系统链接器。标准 CLI 保留 USB 部署；实时模拟器额外需要 C 工具链和 libclang。只做模拟时可加 `--no-default-features`。不需要检出 EmbedTypescript、dangoOS 或 EmbedScope。
 
 ```sh
-cargo install embedts-builder --version '=0.6.0-dev.3' --locked --features scope
+cargo install embedts-builder --version '=0.6.0-dev.4' --locked --features scope
 embedts init counter --sdk /path/to/embedts-kit/sdk
 embedts dev counter/scripts/main.tsx --scope --port 0
 ```
 
-将示例路径替换为[同版工具包](https://github.com/umbrella22/EmbedTypescript/releases/tag/embedts-v0.6.0-dev.3)解压后的 `sdk/` 目录。SDK 不是 Rust 编译依赖。通过 npm 安装同版 SDK 后，也可使用 `--sdk node_modules/@embed-typescript/sdk/abi4`，模板导入的是 `@embedts/sdk`。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
+将示例路径替换为[同版工具包](https://github.com/umbrella22/EmbedTypescript/releases/tag/embedts-v0.6.0-dev.4)解压后的 `sdk/` 目录。SDK 不是 Rust 编译依赖。通过 npm 安装同版 SDK 后，也可使用 `--sdk node_modules/@embed-typescript/sdk/abi4`，模板导入的是 `@embedts/sdk`。已有工作区可沿用其 SDK 配置。`--scope` 输出的回环地址可交给 `escope -d` 或 Inspector，二者不需要链接构建器。
 
 ## 独立工具包
 
@@ -72,7 +72,7 @@ embedts push dist/APP_ID --port PORT --run
 
 `embedts.contract.libraries` 可选，列出由编译器直接降低的纯 TS 源码导出，如 `["./canvas"]`。这些模块只能在 SDK 包内做相对导入，不能复用原生能力的导出名。它不允许任意 npm 依赖。
 
-本地 `async` 函数须在调用处直接 `await`，不支持并发 Promise 或异步数组回调。`0.6.0-dev.3` 支持数据解构、可选字段、`??`、`catch (e)`、组合 `finally` 和无标签循环跳转。普通清理不保证在强制停止时运行；原生 panic、内存耗尽和 STOP 不属于可捕获错误。详见 [TypeScript 原生子集](../../docs/guides/typescript.md)。
+本地 `async` 函数须在调用处直接 `await`，不支持并发 Promise 或异步数组回调。`0.6.0-dev.4` 支持数据解构、可选字段、`??`、`catch (e)`、组合 `finally` 和无标签循环跳转。普通清理不保证在强制停止时运行；原生 panic、内存耗尽和 STOP 不属于可捕获错误。详见 [TypeScript 原生子集](../../docs/guides/typescript.md)。
 
 `app` 在生成的启动清单及报告中记录服务依赖。标准设备调用、显示、View 与存储推导为版本 1，保留手工给出的更高要求或 `optional` 声明。[类型化扩展](../../docs/integration/service-extensions.md) 使用声明版本和可选性；显式冲突在链接前拒绝。动态操作及原生 Rust 代码需要手工声明。推导按编译到的调用保守收集，不按分支判定运行时可达性。可选服务应先查询 `await supports(name, 1)` 并实现降级。`build` 单文件没有启动清单；需要安装协商时使用 `app` 和 `push`。协议见[服务版本](../../docs/integration/host-abi.md)。
 

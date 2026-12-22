@@ -5,7 +5,7 @@
 ## 从 npm 安装
 
 ```sh
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.3
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.4
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 ```
