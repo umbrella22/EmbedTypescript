@@ -22,7 +22,7 @@ name = "embedts"
 path = "src/main.rs"
 
 [dependencies]
-embedts-ui-rslvgl = { path = "../ui-rslvgl", version = "0.1.1", optional = true, features = ["escope"] }
+embedts-ui-rslvgl = { path = "../ui-rslvgl", version = "0.1.2", optional = true, features = ["escope"] }
 escope-agent = { version = "0.6", optional = true }
 escope-protocol = { version = "0.6", optional = true }
 escope-lvgl = { version = "0.6", optional = true }

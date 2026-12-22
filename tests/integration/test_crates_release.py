@@ -53,6 +53,32 @@ class CrateRelease(unittest.TestCase):
         order = ['1.0.0-dev.2', '1.0.0-dev.10', '1.0.0', '1.1.0-alpha']
         self.assertEqual(sorted(reversed(order), key=release.version_key), order)
 
+    def test_standalone_adapter_tag_rejects_extra_packages(self):
+        adapter = 'embedts-ui-rslvgl'
+        versions = dict.fromkeys(release.ORDER, '0.6.0-dev.3')
+        versions.update({'embedts-device': '0.1.1', adapter: '0.1.2'})
+        tag = 'crates-v0.1.2'
+        release.check_tag(tag, versions, {adapter: 'sha'})
+        with self.assertRaises(ValueError):
+            release.check_tag(tag, versions, {adapter: 'sha', 'embedts-builder': 'other'})
+        with patch.object(release, 'cargo') as cargo, patch.object(release, 'archive', return_value=b'ui'), \
+                patch.object(release, 'pending', return_value=True) as pending:
+            plan = release.rehearse('.', versions, tag)
+            self.assertEqual(plan, {adapter: release.digest(b'ui')})
+            pending.assert_called_once_with(adapter, '0.1.2', b'ui')
+            self.assertEqual(cargo.call_args_list, [
+                call('.', 'package', '-p', adapter, '--no-verify'),
+                call('.', 'publish', '--dry-run', '--all-features', '-p', adapter),
+            ])
+
+    def test_workspace_tag_keeps_multi_package_release(self):
+        versions = dict.fromkeys(release.ORDER, '1.0.0')
+        release.check_tag('crates-v1.0.0', versions, dict.fromkeys(release.ORDER, 'sha'))
+        with patch.object(release, 'cargo') as cargo, patch.object(release, 'archive', return_value=b'data'), \
+                patch.object(release, 'pending', return_value=True):
+            self.assertEqual(set(release.rehearse('.', versions, 'crates-v1.0.0')), set(release.ORDER))
+            self.assertIn(call('.', 'package', '--workspace', '--no-verify'), cargo.call_args_list)
+
     def test_no_manual_publish_moved_tag_or_off_main_commit(self):
         tag = 'crates-v1.0.0'
         env = dict(GITHUB_SHA='abc', GITHUB_EVENT_NAME='push', GITHUB_REPOSITORY=release.REPO,

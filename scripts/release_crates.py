@@ -135,10 +135,21 @@ def archive(root, name, version):
     return (root / 'target/package' / f'{name}-{version}.crate').read_bytes()
 
 
-def rehearse(root, versions):
-    cargo(root, 'package', '--workspace', '--no-verify')
+def release_scope(tag, versions):
+    # A tag unique to the standalone UI adapter must never ship the toolchain.
+    adapter = 'embedts-ui-rslvgl'
+    matches = [name for name, version in versions.items() if tag == f'crates-v{version}']
+    if matches == [adapter]:
+        return {adapter: versions[adapter]}
+    return versions
+
+
+def rehearse(root, versions, tag=None):
+    selected = release_scope(tag, versions)
+    packages = ['--workspace'] if selected == versions else ['-p', 'embedts-ui-rslvgl']
+    cargo(root, 'package', *packages, '--no-verify')
     plan = {}
-    for name, version in versions.items():
+    for name, version in selected.items():
         data = archive(root, name, version)
         if pending(name, version, data):
             plan[name] = digest(data)
@@ -154,6 +165,8 @@ def check_tag(tag, versions, plan):
         raise ValueError('expected crates-v<version>')
     version = tag.removeprefix('crates-v')
     version_key(version)
+    if not set(plan) <= set(release_scope(tag, versions)):
+        raise ValueError('package outside the tag release scope')
     if version not in {versions[name] for name in plan or versions}:
         raise ValueError('tag must match a release version')
 
@@ -211,7 +224,7 @@ def main():
             check_commit(args.tag)
             publish(root, versions, plan)
         else:
-            plan = rehearse(root, versions)
+            plan = rehearse(root, versions, args.tag)
             if args.tag:
                 check_tag(args.tag, versions, plan)
                 if os.environ.get('GITHUB_EVENT_NAME') == 'push':
