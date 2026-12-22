@@ -13,9 +13,8 @@ escope = ["dep:escope-lvgl", "dep:escope-protocol"]
 
 [dependencies]
 embedts-device = { path = "../device", version = "0.1.1", features = ["view"] }
-rs_lvgl_sys = { version = "0.8", default-features = false }
+rs_lvgl_sys = { version = ">=0.8, <0.14", default-features = false, features = [
+    "widget-bar", "widget-slider", "widget-switch", "widget-image",
+] }
 escope-lvgl = { version = "0.6", default-features = false, optional = true }
 escope-protocol = { version = "0.6", default-features = false, optional = true }
-
-[dev-dependencies]
-rs_lvgl_sys = { version = "0.8", default-features = false, features = ["use-vendored-config"] }
