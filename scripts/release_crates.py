@@ -136,6 +136,13 @@ def archive(root, name, version):
 
 
 def release_scope(tag, versions):
+    # A CLI-only retry must use published dependencies, even when their
+    # versions coincide with the CLI release. Never move the original tag.
+    if tag and tag.endswith('+builder'):
+        builder = 'embedts-builder'
+        if builder not in versions or tag != f'crates-v{versions[builder]}+builder':
+            raise ValueError('builder tag must match the CLI version')
+        return {builder: versions[builder]}
     # A tag unique to the standalone UI adapter must never ship the toolchain.
     adapter = 'embedts-ui-rslvgl'
     matches = [name for name, version in versions.items() if tag == f'crates-v{version}']
@@ -146,10 +153,17 @@ def release_scope(tag, versions):
 
 def rehearse(root, versions, tag=None):
     selected = release_scope(tag, versions)
-    packages = ['--workspace'] if selected == versions else ['-p', 'embedts-ui-rslvgl']
+    packages = ['--workspace'] if selected == versions else ['-p', next(iter(selected))]
     cargo(root, 'package', *packages, '--no-verify')
     plan = {}
     for name, version in selected.items():
+        # Only the CLI ships a consumer lock. A rebuilt library can have
+        # identical sources but a different generated lock and checksum.
+        # Keep unpublished dependencies local and resolve skipped ones
+        # from the registry, just as the dry run and final upload will.
+        if name == 'embedts-builder' and len(plan) < len(selected) - 1:
+            pending_packages = [arg for pkg in (*plan, name) for arg in ('-p', pkg)]
+            cargo(root, 'package', *pending_packages, '--no-verify')
         data = archive(root, name, version)
         if pending(name, version, data):
             plan[name] = digest(data)
@@ -163,7 +177,7 @@ def rehearse(root, versions, tag=None):
 def check_tag(tag, versions, plan):
     if not tag or not tag.startswith('crates-v'):
         raise ValueError('expected crates-v<version>')
-    version = tag.removeprefix('crates-v')
+    version = tag.removeprefix('crates-v').removesuffix('+builder')
     version_key(version)
     if not set(plan) <= set(release_scope(tag, versions)):
         raise ValueError('package outside the tag release scope')

@@ -71,6 +71,42 @@ class CrateRelease(unittest.TestCase):
                 call('.', 'publish', '--dry-run', '--all-features', '-p', adapter),
             ])
 
+    def test_builder_tag_only_packages_the_matching_cli(self):
+        versions = dict.fromkeys(release.ORDER, '1.0.0-dev.5')
+        tag = 'crates-v1.0.0-dev.5+builder'
+        builder = 'embedts-builder'
+        with patch.object(release, 'cargo') as cargo, patch.object(release, 'archive', return_value=b'cli'), \
+                patch.object(release, 'pending', return_value=True) as pending:
+            plan = release.rehearse('.', versions, tag)
+            self.assertEqual(plan, {builder: release.digest(b'cli')})
+            pending.assert_called_once_with(builder, versions[builder], b'cli')
+            self.assertEqual(cargo.call_args_list, [
+                call('.', 'package', '-p', builder, '--no-verify'),
+                call('.', 'publish', '--dry-run', '--all-features', '-p', builder),
+            ])
+        release.check_tag(tag, versions, plan)
+        for other in ['crates-v1.0.0+builder', 'crates-v1.0.0-dev.5+unknown']:
+            with self.assertRaises(ValueError):
+                release.check_tag(other, versions, plan)
+        with self.assertRaises(ValueError):
+            release.check_tag(tag, versions, {**plan, 'embedts-runtime': 'other'})
+
+    def test_builder_lock_uses_registry_for_skipped_adapter(self):
+        versions = dict.fromkeys(release.ORDER, '1.0.0')
+        selection = ('-p', 'embedts-device', '-p', 'embedts-runtime', '-p', 'embedts-builder')
+        with patch.object(release, 'cargo') as cargo, \
+                patch.object(release, 'archive', side_effect=lambda *args: (
+                    b'registry' if cargo.call_count == 2 else b'local')), \
+                patch.object(release, 'pending', side_effect=[True, True, False, True]):
+            plan = release.rehearse('.', versions, 'crates-v1.0.0')
+        self.assertEqual(cargo.call_args_list, [
+            call('.', 'package', '--workspace', '--no-verify'),
+            call('.', 'package', *selection, '--no-verify'),
+            call('.', 'publish', '--dry-run', '--all-features', *selection),
+        ])
+        self.assertEqual(plan['embedts-builder'], release.digest(b'registry'))
+        self.assertNotIn('embedts-ui-rslvgl', plan)
+
     def test_workspace_tag_keeps_multi_package_release(self):
         versions = dict.fromkeys(release.ORDER, '1.0.0')
         release.check_tag('crates-v1.0.0', versions, dict.fromkeys(release.ORDER, 'sha'))
