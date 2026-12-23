@@ -4,6 +4,15 @@ use tsrs_ast::{Kind, SymbolFlags};
 use tsrs_checker::Type;
 use tsrs_core::P;
 
+// Keep admission and reactive analysis on the same built-in signatures.
+pub(super) fn math_arity(name: &str) -> usize {
+    match name {
+        "floor" | "abs" | "fround" | "sqrt" | "sin" | "cos" => 1,
+        "min" | "max" | "atan2" => 2,
+        _ => 0,
+    }
+}
+
 impl Lower<'_> {
     pub(super) fn arguments(&mut self, args: &[Ast]) -> Result<Vec<String>> {
         args.iter().map(|&arg| self.expression(arg)).collect()
@@ -409,11 +418,7 @@ impl Lower<'_> {
             ));
         }
         if self.global(base, "Math") {
-            let arity = match name {
-                "floor" | "abs" | "fround" | "sqrt" | "sin" | "cos" => 1,
-                "min" | "max" | "atan2" => 2,
-                _ => 0,
-            };
+            let arity = math_arity(name);
             if arity == 0 || args.len() != arity {
                 return Err(self.error(node, "unsupported Math operation"));
             }

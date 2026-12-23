@@ -28,6 +28,8 @@ fn main() {
         ("dashboard", PathBuf::from("dashboard/scripts/main.tsx")),
         ("signals", PathBuf::from("signals.tsx")),
         ("stability", PathBuf::from("stability.tsx")),
+        ("components", PathBuf::from("components.tsx")),
+        ("math_projection", PathBuf::from("math_projection.tsx")),
         ("guard_order", PathBuf::from("guard_order.tsx")),
         ("pulse", PathBuf::from("pulse/scripts/main.tsx")),
         ("page", PathBuf::from("page.tsx")),
@@ -60,7 +62,10 @@ fn main() {
             assert_eq!(generated.matches(start).count(), 1);
             generated = generated.replace(start, &format!("{start} super::count(\"compute\");"));
         }
-        if matches!(name, "signals" | "stability") {
+        if matches!(
+            name,
+            "signals" | "stability" | "math_projection" | "components"
+        ) {
             // Count actual evaluated nodes in this fixture, not the number of
             // renderer calls. No counters or callbacks are linked on device.
             generated = generated.replace("sdk::view::Node::from_parts(", "super::measured_node(");

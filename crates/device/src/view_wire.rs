@@ -236,6 +236,19 @@ pub fn encode_render<'a>(changes: impl IntoIterator<Item = Change<'a>>) -> Resul
         if fields == 0 {
             continue;
         }
+        // Reserve before the first header so a multi-rectangle edit can fit
+        // in one allocation. Leave tiny edits and invalid lists on the usual
+        // path, including the original validation order.
+        if let Some(canvas) = &change.canvas {
+            let count = canvas.rects.len();
+            if (2..=RECTS_MAX).contains(&count) {
+                let header = if bytes.is_empty() { 2 } else { 0 };
+                let geometry =
+                    8 * (change.position.is_some() as usize + change.size.is_some() as usize);
+                // Index + fields, then count + clear color and five words per rect.
+                bytes.reserve(header + 2 + geometry + 3 + 10 * count);
+            }
+        }
         if bytes.is_empty() {
             bytes.extend_from_slice(&[RENDER, 0]);
         }

@@ -253,6 +253,23 @@ fn output_versions_require_a_guard_that_can_skip_and_must_not_force_cold_reads()
                 </view>, action=>{{}}, async()=>false);
             }}"#))]).unwrap()
     };
+    let rounded = "Math.floor(n.get() / 10)";
+    let code = compile(rounded, "`${level.get()}`");
+    assert!(code.contains(".to_bits()") && !code.contains("::stable("));
+    // Never evaluate a cold read just to build a guard. A complete raw
+    // bypass has no use for a second guard either.
+    for text in [
+        "show.get() ? `${level.get()}` : 'off'",
+        "`${n.get()}:${level.get()}`",
+    ] {
+        let code = compile(rounded, text);
+        assert!(code.contains("let v=[v0_n.version()") && !code.contains(".to_bits()"));
+    }
+    let code = compile("Math.abs(show.get() ? n.get() : 1)", "`${level.get()}`");
+    assert!(code.contains("::memo(") && !code.contains(".to_bits()"));
+    let code = compile("Math.max(0, Math.sin(n.get()))", "`${level.get()}`");
+    assert!(!code.contains("seen_") && !code.contains("::memo("));
+
     let level = "n.get() < 30 ? 'low' : 'ok'";
     let code = compile(level, "level.get()");
     assert_eq!(code.matches("::stable(").count(), 1);
@@ -400,7 +417,11 @@ fn embedded_canvas_is_one_keyed_node_and_never_an_implicit_screen() {
     };
     let rect = r##"<rect width={9} y={1} x={-3} height={2} fill="#abc" />"##;
     let src = lower(&rect.repeat(32)).unwrap();
-    assert_eq!(src.matches("list.rect(").count(), 32);
+    assert_eq!(src.matches("sdk::view::Paint::literal(").count(), 32);
+    assert_eq!(src.matches("list.append_static(").count(), 1);
+    assert_eq!(src.matches("list.rect(").count(), 0);
+    let dynamic = lower(&rect.replace("-3", "1+2").repeat(32)).unwrap();
+    assert_eq!(dynamic.matches("list.rect(").count(), 32);
     assert_eq!(src.matches("sdk::view::Node::from_parts(").count(), 1);
     assert!(!src.contains("jsx_screen"));
     for (child, expected) in [
@@ -422,4 +443,76 @@ fn embedded_canvas_is_one_keyed_node_and_never_an_implicit_screen() {
     }
     assert!(tsx(r#"const v=<view><canvas screen={s}/></view>;"#).is_err());
     assert!(tsx(r##"<canvas key="x" clear="#000" x={0} y={0} width={1} height={1}/>;"##).is_err());
+}
+
+#[test]
+fn component_slots_follow_symbols_and_fall_back_before_skipping_effects() {
+    let lower = |body: &str, arg: &str| {
+        check(&[
+            ("main.tsx", &format!(r#"
+                import {{runPage,signal}} from "@embedts/sdk/view";
+                import {{Row as Readout}} from "./Row";
+                import {{print}} from "@embedts/sdk/system";
+                function trace(x: string): string {{ print(x); return x; }}
+                export async function main(): Promise<void> {{
+                    const p=signal("idle");
+                    await runPage(() => <view><Readout status={{{arg}}}/></view>, a=>{{}},async()=>false);
+                }}"#)),
+            ("Row.tsx", &format!(r#"import {{print}} from "@embedts/sdk/system";
+                export function Row(p: {{status: string}}) {{ {body} }}"#)),
+        ]).unwrap()
+    };
+    let label = r#"<label key="mode" text={p.status} x={0} y={0} width={90} height={20}/>"#;
+    let simple = format!("return <view>{label}</view>;");
+    let src = lower(&simple, "p.get()");
+    assert!(src.contains("Frame::Patch(") && !src.contains("Frame::Full("));
+    for (body,arg) in [
+        (simple.clone(),"trace(p.get())"),
+        (format!("print(p.status); {simple}"),"p.get()"),
+        (format!(r#"return <view onMount="log">{label}</view>;"#),"p.get()"),
+        (format!("return <view>{}{}</view>;",label,label.replace("mode","again")),"p.get()"),
+        (r#"return <view><label key="x" text="unused" x={0} y={0} width={20} height={20}/></view>;"#.into(),"trace(p.get())"),
+    ] {
+        assert!(lower(&body,arg).contains("Frame::Full("),"{body} {arg}");
+    }
+}
+
+#[test]
+fn expanded_slots_never_overflow_the_page_mask() {
+    for count in [32, 33] {
+        let labels = (0..count - 1)
+            .map(|i| {
+                format!(
+                    r#"<label key="k{i}" text="x" x={{0}} y={{{i}}} width={{40}} height={{1}}/>"#
+                )
+            })
+            .collect::<String>();
+        let code = check(&[("main.tsx",&format!(r#"
+            import {{runPage}} from "@embedts/sdk/view";
+            function Keys() {{ return <view>{labels}</view>; }}
+            export async function main(): Promise<void> {{
+                await runPage(()=><view><Keys/><label key="end" text="Y" x={{40}} y={{0}} width={{40}} height={{1}}/></view>, a=>{{}},async()=>false);
+            }}"#))]).unwrap();
+        assert_eq!(code.contains("Frame::Patch("), count == 32);
+        assert_eq!(code.contains("Frame::Full("), count == 33);
+    }
+}
+
+#[test]
+fn constant_paint_runs_do_not_cross_dynamic_or_invalid_rectangles() {
+    let render = |mid: &str| {
+        let first = r##"<rect x={0} y={2} width={65535} height={1} fill="#fb0"/>"##;
+        let last = r##"<rect x={32767} y={1} width={2} height={0} fill="rgb(0,0,255)"/>"##;
+        tsx(&format!(r##"const n=2;
+          const v=<view><canvas key="swatch" clear="#000" x={{0}} y={{0}} width={{100}} height={{30}}>
+              {first}{first}<rect x={{{mid}}} y={{0}} width={{1}} height={{1}} fill="#fff"/>{last}{last}
+          </canvas></view>;"##)).unwrap()
+    };
+    for mid in ["n", "32768", "1.5"] {
+        let src = render(mid);
+        assert_eq!(src.matches("list.append_static(").count(), 2);
+        assert_eq!(src.matches("list.rect(").count(), 1);
+        assert!(src.find("list.append_static(") < src.find("list.rect("));
+        assert!(src.rfind("list.append_static(") > src.find("list.rect("));
+    }
 }

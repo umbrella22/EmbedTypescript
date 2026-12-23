@@ -54,12 +54,13 @@ type Bounds = [i32; 4];
 
 enum Widget {
     Node(String, Option<Sources>),
-    Component(String),
+    Component(String, Ast),
 }
 
 #[derive(Default)]
 struct Tree {
     widgets: Vec<Widget>,
+    forwarded: HashMap<Ast, Ast>,
     keys: HashSet<String>,
     paint: Vec<String>,
     tiles: Option<Vec<String>>,
@@ -271,7 +272,7 @@ impl Lower<'_> {
                 hook("onUnmount")?
             );
         }
-        if tree.page && tree.widgets.iter().all(|w| matches!(w, Widget::Node(..))) {
+        if tree.page && self.flatten_page(tree) {
             return Ok(self.page_renderer(tree, &hooks));
         }
         // Preserve the single allocation for a static list; consume unique
@@ -283,7 +284,7 @@ impl Lower<'_> {
         for child in tree.widgets.drain(..) {
             match child {
                 Widget::Node(value, _) => out.push_str(&format!("nodes.push({value}); ")),
-                Widget::Component(value) => {
+                Widget::Component(value, _) => {
                     out.push_str(&format!("nodes.extend(({value}).into_vec()); "))
                 }
             }
@@ -295,6 +296,115 @@ impl Lower<'_> {
         } else {
             Ok(out)
         }
+    }
+
+    // Keep the ordinary checked component calls intact unless every component
+    // can be mapped to fixed page slots. Preserve the original service checks
+    // and runtime validation of duplicate keys across component boundaries.
+    fn flatten_page(&mut self, tree: &mut Tree) -> bool {
+        if tree.widgets.iter().all(|w| matches!(w, Widget::Node(..))) {
+            return true;
+        }
+        let mut slots = Vec::new();
+        for widget in &tree.widgets {
+            match widget {
+                Widget::Node(value, deps) => slots.push(Widget::Node(value.clone(), deps.clone())),
+                Widget::Component(_, node) => {
+                    let Some(children) = self.component_slots(*node) else {
+                        return false;
+                    };
+                    slots.extend(children);
+                }
+            }
+            if slots.len() > embedts_device::view_wire::WIDGETS_MAX {
+                return false;
+            }
+        }
+        tree.widgets = slots;
+        true
+    }
+
+    // A single return, no lifecycle or nested calls, and one direct use per
+    // scalar prop. Never substitute source text or rebind a caller identifier.
+    fn component_slots(&mut self, node: Ast) -> Option<Vec<Widget>> {
+        let call = self.element(node).ok()?;
+        let id = self.symbol(call.name).ok()?;
+        let decl = self.functions[&id];
+        let body = decl.body()?;
+        let &[ret] = body.statements() else {
+            return None;
+        };
+        if ret.kind() != Kind::ReturnStatement {
+            return None;
+        }
+        let root = self
+            .element(super::unparenthesized(
+                ret.as_return_statement().expression()?,
+            ))
+            .ok()?;
+        if root.name.text() != "view" || root.props.iter().any(|(k, _)| *k != "theme") {
+            return None;
+        }
+        let param = match decl.parameters() {
+            [] => None,
+            [p] => Some(self.symbol(p.name()?).ok()?),
+            _ => return None,
+        };
+        // Start from the component's own theme, never the caller's layout.
+        let mut local = Tree {
+            page: true,
+            ..Default::default()
+        };
+        if let Some(theme) = root.get("theme") {
+            local.theme = self.theme(theme).ok()?;
+        }
+        let mut args: HashMap<_, _> = call.props.into_iter().collect();
+        let mut pending = root.children.clone();
+        while let Some(child) = pending.pop() {
+            let e = self.element(child).ok()?;
+            match e.name.text() {
+                "grid" | "column" | "row" => pending.extend(e.children),
+                "label" | "button" | "progress" | "slider" | "switch" | "icon" => (),
+                _ => return None,
+            }
+            for (name, expr) in e.props {
+                use Kind::*;
+                let read = super::unparenthesized(expr);
+                match read.kind() {
+                    StringLiteral
+                    | NoSubstitutionTemplateLiteral
+                    | NumericLiteral
+                    | TrueKeyword
+                    | FalseKeyword => continue,
+                    PropertyAccessExpression => (),
+                    _ => return None,
+                }
+                let field = read.as_property_access_expression();
+                let base = super::unparenthesized(field.expression());
+                if base.kind() != Identifier || self.symbol(base).ok()? != param? {
+                    return None;
+                }
+                let arg = args.remove(field.name().text())?;
+                let kind = match name {
+                    "text" => ValueKind::Text,
+                    "value" => ValueKind::Number,
+                    "checked" => ValueKind::Bool,
+                    _ => return None,
+                };
+                if self.kind_at(read) != kind || self.kind_at(arg) != kind {
+                    return None;
+                }
+                self.dependencies(arg, &mut Sources::default())?;
+                local.forwarded.insert(expr, arg);
+            }
+        }
+        if !args.is_empty() {
+            return None;
+        }
+        for child in root.children {
+            self.widget(child, None, &mut local).ok()?;
+        }
+        (!local.widgets.is_empty()).then_some(local.widgets)
     }
 
     fn page_renderer(&mut self, tree: &mut Tree, hooks: &str) -> String {
@@ -564,7 +674,14 @@ impl Lower<'_> {
     }
 
     fn widget(&mut self, node: Ast, slot: Option<Bounds>, tree: &mut Tree) -> Result<()> {
-        let e = self.element(node)?;
+        let mut e = self.element(node)?;
+        if !tree.forwarded.is_empty() {
+            for (_, v) in &mut e.props {
+                if let Some(arg) = tree.forwarded.get(v) {
+                    *v = *arg;
+                }
+            }
+        }
         let tag = e.name.text();
         if !tree.canvas && slot.is_none() && tag.starts_with(char::is_uppercase) {
             if tree.clicks.is_some() {
@@ -573,7 +690,8 @@ impl Lower<'_> {
                     "for function components pass a named action handler to runView",
                 ));
             }
-            tree.widgets.push(Widget::Component(self.component(&e)?));
+            tree.widgets
+                .push(Widget::Component(self.component(&e)?, node));
             return Ok(());
         }
         if slot.is_some() && BOX.iter().any(|k| e.get(k).is_some()) {
@@ -811,6 +929,42 @@ impl Lower<'_> {
         Ok(())
     }
 
+    // Only fold representable integer literals and literal colors. Anything
+    // else must still evaluate and validate at its original paint position.
+    fn paint_literal(rect: &Element) -> Option<String> {
+        let number = |name| {
+            let value = super::unparenthesized(rect.get(name)?);
+            match value.kind() {
+                Kind::NumericLiteral => value.text().parse::<i32>().ok(),
+                Kind::PrefixUnaryExpression => {
+                    let unary = value.as_prefix_unary_expression();
+                    if unary.operator() != Kind::MinusToken
+                        || unary.operand().kind() != Kind::NumericLiteral
+                    {
+                        return None;
+                    }
+                    unary.operand().text().parse::<i32>().ok()?.checked_neg()
+                }
+                _ => None,
+            }
+        };
+        let x = i16::try_from(number("x")?).ok()?;
+        let y = i16::try_from(number("y")?).ok()?;
+        let w = u16::try_from(number("width")?).ok()?;
+        let h = u16::try_from(number("height")?).ok()?;
+        let fill = super::unparenthesized(rect.get("fill")?);
+        if !matches!(
+            fill.kind(),
+            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
+        ) {
+            return None;
+        }
+        let color = super::color::parse(fill.text())?;
+        Some(format!(
+            "sdk::view::Paint::literal({x},{y},{w},{h},{color})"
+        ))
+    }
+
     // A child of View is a single passive native widget, not an implicit
     // screen.open(). Keep the parent and all rects in the same signal guard.
     fn embedded_canvas(&mut self, e: &Element, mut out: String, tree: &mut Tree) -> Result<()> {
@@ -827,6 +981,16 @@ impl Lower<'_> {
             "let mut list=sdk::view::Paint::new(p_clear, {})?; ",
             e.children.len()
         ));
+        let mut run = Vec::new();
+        let flush = |out: &mut String, run: &mut Vec<String>| {
+            if !run.is_empty() {
+                out.push_str(&format!(
+                    "list.append_static(const {{ &[{}] }})?; ",
+                    run.join(",")
+                ));
+                run.clear();
+            }
+        };
         for &child in &e.children {
             let r = self.element(child)?;
             if r.name.text() != "rect" || !r.children.is_empty() {
@@ -837,6 +1001,11 @@ impl Lower<'_> {
             for field in fields {
                 r.require(self, field)?;
             }
+            if let Some(literal) = Self::paint_literal(&r) {
+                run.push(literal);
+                continue;
+            }
+            flush(&mut out, &mut run);
             out.push_str("{ ");
             for &(name, expr) in &r.props {
                 tracked = tracked && self.dependencies(expr, &mut sources).is_some();
@@ -849,6 +1018,7 @@ impl Lower<'_> {
             }
             out.push_str("list.rect(p_x,p_y,p_width,p_height,p_fill)?; } ");
         }
+        flush(&mut out, &mut run);
         out.push_str("sdk::view::Node::from_parts(p_key,Default::default(),[p_x,p_y,p_width,p_height],None)?.painted(list)? }");
         tree.widgets
             .push(Widget::Node(out, tracked.then_some(sources)));

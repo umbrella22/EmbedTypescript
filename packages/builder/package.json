@@ -1,7 +1,7 @@
 {
   "name": "@embedts/builder",
   "private": true,
-  "version": "0.6.0-dev.4",
+  "version": "0.6.0-dev.5",
   "bin": {
     "embedts": "bin/embedts.mjs",
     "embedts-toolchain": "bin/toolchain.mjs"

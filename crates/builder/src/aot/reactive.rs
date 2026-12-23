@@ -11,12 +11,18 @@ pub(super) struct Input {
 }
 type Signals = BTreeSet<Input>;
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Guard {
+    Revision(String),
+    Number(String),
+}
+
 // Don't flatten level.get() and battery.get() into the same edge: only
 // the former can be guarded by a stable level. Keys are unique Rust locals.
 #[derive(Clone, Default)]
 pub(super) struct Sources {
     direct: Signals,
-    projections: BTreeMap<String, Signals>,
+    projections: BTreeMap<Guard, Signals>,
 }
 
 impl Sources {
@@ -34,12 +40,21 @@ impl Sources {
 
     pub(super) fn guard(&self, observed: &mut HashSet<String>) -> Vec<String> {
         let mut key = versions(&self.direct);
-        for (name, inputs) in &self.projections {
+        for (guard, inputs) in &self.projections {
             // If every possible input change already invalidates this node
             // via a bypass, another revision would never save a node build.
             if !inputs.is_subset(&self.direct) {
-                observed.insert(name.clone());
-                key.push(format!("output_{name}.version()?"));
+                match guard {
+                    Guard::Revision(name) => {
+                        observed.insert(name.clone());
+                        key.push(format!("output_{name}.version()?"));
+                    }
+                    // Match same_number: signed zeros differ, all NaNs compare equal.
+                    // The initial mount also forces slots with a zero key.
+                    Guard::Number(name) => key.push(format!(
+                        "{{ let n={name}()?; if n.is_nan() {{ f64::NAN.to_bits() }} else {{ n.to_bits() }} }}"
+                    )),
+                }
             }
         }
         key
@@ -254,6 +269,19 @@ impl Lower<'_> {
             // Don't stack a second revision on a projection-only key.
             // A single boolean input already has only two states.
             let single_bool = inputs.len() == 1 && inputs.first().unwrap().boolean;
+            // For simple numeric projections, reuse the node's u64 guard slot
+            // instead of retaining a second input snapshot and output revision.
+            if !inputs.is_empty() && self.scalar_math(body) && self.direct_number(body) {
+                let read = self.closure(arg, false, None)?;
+                let (id, local) = self.bind(name, Storage::Value)?;
+                let mut output = Sources::default();
+                output
+                    .projections
+                    .insert(Guard::Number(local.clone()), inputs);
+                self.reactive.insert(id, Reactive::Computed(Some(output)));
+                self.line(format!("let {local} = {read};"));
+                return Ok(true);
+            }
             if !sources.direct.is_empty() && !single_bool && bounded_result(body, kind) {
                 let literal_text = kind == ValueKind::Text;
                 let read = if literal_text {
@@ -266,7 +294,9 @@ impl Lower<'_> {
                 };
                 let (id, local) = self.bind(name, Storage::Value)?;
                 let mut output = Sources::default();
-                output.projections.insert(local.clone(), inputs);
+                output
+                    .projections
+                    .insert(Guard::Revision(local.clone()), inputs);
                 self.reactive.insert(id, Reactive::Computed(Some(output)));
                 self.body.push(Line::Projection(Box::new(Projection {
                     indent: "    ".repeat(self.indent),
@@ -363,6 +393,66 @@ impl Lower<'_> {
         }
     }
 
+    // Match only known globals with the expected scalar signature.
+    // This check alone cannot establish purity. Inspect every argument.
+    fn scalar_math(&mut self, node: Ast) -> bool {
+        let node = unparenthesized(node);
+        if node.kind() != Kind::CallExpression {
+            return false;
+        }
+        let call = node.as_call_expression();
+        if call.question_dot_token().is_some()
+            || call.expression().kind() != Kind::PropertyAccessExpression
+        {
+            return false;
+        }
+        let member = call.expression().as_property_access_expression();
+        let name = member.name().text();
+        let args = call.arguments().nodes();
+        member.question_dot_token().is_none()
+            && matches!(name, "floor" | "abs" | "min" | "max")
+            && args.len() == super::calls::math_arity(name)
+            && self.global(member.expression(), "Math")
+            && args
+                .iter()
+                .all(|&arg| self.kind_at(arg) == ValueKind::Number)
+    }
+
+    // Only after dependencies() has proved purity. A guard may run on
+    // every wake. Exclude strings, branches and chains of computed reads
+    // so that checking a number cannot allocate or expand a dependency DAG.
+    fn direct_number(&mut self, node: Ast) -> bool {
+        let node = unparenthesized(node);
+        if self.kind_at(node) != ValueKind::Number {
+            return false;
+        }
+        match node.kind() {
+            Kind::NumericLiteral => true,
+            Kind::PrefixUnaryExpression => {
+                self.direct_number(node.as_prefix_unary_expression().operand())
+            }
+            Kind::BinaryExpression => {
+                let expr = node.as_binary_expression();
+                self.direct_number(expr.left()) && self.direct_number(expr.right())
+            }
+            Kind::CallExpression => {
+                let call = node.as_call_expression();
+                let args = call.arguments().nodes();
+                if !args.is_empty() {
+                    // Only scalar_math calls with arguments passed the purity check.
+                    return args.iter().all(|&arg| self.direct_number(arg));
+                }
+                let base = call
+                    .expression()
+                    .as_property_access_expression()
+                    .expression();
+                self.symbol(unparenthesized(base))
+                    .is_ok_and(|id| matches!(self.reactive.get(&id), Some(Reactive::Signal(_))))
+            }
+            _ => false,
+        }
+    }
+
     // Only prove expressions with no side effects. Both conditional branches
     // contribute, so switching branches cannot lose the next invalidation.
     pub(super) fn dependencies(&mut self, node: Ast, out: &mut Sources) -> Option<()> {
@@ -424,6 +514,12 @@ impl Lower<'_> {
             }
             CallExpression => {
                 let call = node.as_call_expression();
+                if self.scalar_math(node) {
+                    for &arg in call.arguments().nodes() {
+                        self.dependencies(arg, out)?;
+                    }
+                    return Some(());
+                }
                 if !call.arguments().nodes().is_empty()
                     || call.expression().kind() != PropertyAccessExpression
                 {

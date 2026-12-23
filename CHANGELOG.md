@@ -1,5 +1,21 @@
 # EmbedTS Changelog
 
+## 0.6.0-dev.5 — 2026-12-23
+
+EmbedTS skips redundant TSX work across simple components, precompiles static Canvas rectangles and reduces request buffer growth. S31 ABI 4 and static C ABI 1 are unchanged.
+
+### TSX 与 Canvas
+
+- 简单函数组件支持 `runPage` 逐节点更新。编译器能追踪参数可静态分析的 `Math.floor`、`Math.abs`、双参数 `Math.min` 和 `Math.max`。计算结果没变时，只依赖这个结果的标签可以跳过重复构造。
+- 内嵌 Canvas 中连续的字面量矩形可预编译为有序指令块，动态矩形仍按原顺序求值。
+- `embedts-device 0.1.2` 在编码含 2 至 32 个矩形的 Canvas 更新时提前预留空间。桌面回放同一组 48 个挂载与更新请求，编码缓冲区的扩容次数从 290 次降至 16 次，输出字节完全一致。这项测量只覆盖请求编码。
+
+### 升级
+
+使用 `0.6.0-dev.5` 构建器重新构建应用。运行时与 `@embed-typescript/sdk` 同步到该版本，npm 预发布通道为 `next`。现有 SDK 调用和宿主协议保持不变。使用增量更新时，建议同时比较异步任务大小和堆占用。
+
+[TSX 组件](https://github.com/umbrella22/EmbedTypescript/blob/embedts-v0.6.0-dev.5/docs/guides/tsx.md#函数组件里的局部更新) · [Canvas](https://github.com/umbrella22/EmbedTypescript/blob/embedts-v0.6.0-dev.5/docs/guides/canvas.md) · [对比 dev.4](https://github.com/umbrella22/EmbedTypescript/compare/embedts-v0.6.0-dev.4...embedts-v0.6.0-dev.5)
+
 ## 0.6.0-dev.4 — 2026-12-22
 
 The optional EmbedScope simulator now builds with rs_lvgl_sys 0.13.0. S31 ABI 4 and static C ABI 1 are unchanged.

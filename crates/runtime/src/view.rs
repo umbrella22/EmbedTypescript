@@ -112,21 +112,42 @@ impl Node {
 }
 
 /// Build a bounded local display list, never a second pixel plane. AOT emits
-/// one append per rectangle, avoiding a large temporary array on the stack.
+/// consecutive literal rectangles in read-only blocks. Dynamic rectangles
+/// still use the checked append path at their original painter positions.
 #[cfg(feature = "view-canvas")]
 pub struct Paint(wire::Canvas);
 #[cfg(feature = "view-canvas")]
 impl Paint {
-    fn rgb565(v: f64) -> Result<u16> {
-        let c = super::u32_value(v)?;
-        Ok((((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x1f)) as u16)
+    const fn rgb565(c: u32) -> u16 {
+        (((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x1f)) as u16
     }
+
+    #[doc(hidden)]
+    pub const fn literal(x: i16, y: i16, width: u16, height: u16, color: u32) -> wire::Rect {
+        wire::Rect {
+            x,
+            y,
+            width,
+            height,
+            rgb565: Self::rgb565(color),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn append_static(&mut self, rects: &'static [wire::Rect]) -> Result<()> {
+        if rects.len() > wire::RECTS_MAX - self.0.rects.len() {
+            return Err("too many canvas rectangles".into());
+        }
+        self.0.rects.extend_from_slice(rects);
+        Ok(())
+    }
+
     pub fn new(clear: f64, count: usize) -> Result<Self> {
         if count > wire::RECTS_MAX {
             return Err("too many canvas rectangles".into());
         }
         Ok(Self(wire::Canvas {
-            clear: Self::rgb565(clear)?,
+            clear: Self::rgb565(super::u32_value(clear)?),
             rects: Vec::with_capacity(count),
         }))
     }
@@ -140,7 +161,7 @@ impl Paint {
             y: i32_value(y)?.try_into().map_err(|_| err)?,
             width: i32_value(w)?.try_into().map_err(|_| err)?,
             height: i32_value(h)?.try_into().map_err(|_| err)?,
-            rgb565: Self::rgb565(color)?,
+            rgb565: Self::rgb565(super::u32_value(color)?),
         });
         Ok(())
     }
@@ -447,4 +468,40 @@ pub async fn run<H: Host>(
         }
         sdk.sleep(20.0).await?;
     }
+}
+
+#[cfg(all(test, feature = "view-canvas"))]
+#[test]
+fn literal_runs_match_checked_paint_and_reject_overflow_atomically() {
+    const A: wire::Rect = Paint::literal(-32768, 32767, 65535, 0, 0xff88c9ea);
+    const B: wire::Rect = Paint::literal(2, 0, 1, 20, 0x0000ff00);
+    let mut fast = Paint::new(0., 32).unwrap();
+    fast.append_static(&[A, B]).unwrap();
+    fast.rect(4., 1., 3., 4., 255.).unwrap();
+    fast.append_static(&[B, A]).unwrap();
+    let mut slow = Paint::new(0., 32).unwrap();
+    for r in [A, B, Paint::literal(4, 1, 3, 4, 255), B, A] {
+        let c = if r == A {
+            0xff88c9eau32
+        } else if r == B {
+            0xff00
+        } else {
+            255
+        };
+        slow.rect(
+            r.x.into(),
+            r.y.into(),
+            r.width.into(),
+            r.height.into(),
+            c.into(),
+        )
+        .unwrap();
+    }
+    assert_eq!(fast.0, slow.0);
+    assert_eq!(fast.0.rects[1].rgb565, 0x07e0);
+    assert!(fast.append_static(&[A; 28]).is_err());
+    assert_eq!(fast.0, slow.0);
+    fast.append_static(&[A; 27]).unwrap();
+    assert!(fast.rect(0., 0., 0., 0., 0.).is_err());
+    assert_eq!(fast.0.rects.len(), wire::RECTS_MAX);
 }

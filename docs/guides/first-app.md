@@ -7,8 +7,8 @@
 **用 Cargo 和 npm 安装**。在空目录运行，需要 Rust 1.100+、Cargo 和本机链接器。npm 只用来获取 SDK，设备和后续原生编译都不需要 Node.js 或 Python。
 
 ```sh
-cargo install embedts-builder --version '=0.6.0-dev.4' --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.4
+cargo install embedts-builder --version '=0.6.0-dev.5' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.5
 cli=embedts
 sdk=node_modules/@embed-typescript/sdk/abi4
 ```

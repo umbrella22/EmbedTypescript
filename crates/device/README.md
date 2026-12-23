@@ -25,6 +25,6 @@ impl Device for Keypad {
 2. 在 `request_device` 解码 `Command::decode(op, arg)`，拒绝非法命令，安排 `dispatch(&provider, command).await`。`None` 是服务不可用；输出的 `Some(false)` 是请求未被接受；`Battery.valid=false` 表示没有有效样本。三者语义不同。
 3. 宿主持有 `Packet`，通过 `reply_service` 借出 `as_slice()` 到下一次请求或 STOP 为止。输入等待须可被 STOP 取消，退出时释放订阅。时钟、画布、存储和加载器由宿主另行实现。不要把 Rust 对象跨 C ABI 传递。
 
-[键盘模拟器](tests/providers.rs) 验证缺失服务不会触发输出；[完整模拟宿主](../../tests/integration/ui-host/motion.rs) 执行真实 TS 降级代码。运行 `cargo test -p embedts-device --locked --offline`。宿主直接依赖 `embedts-device = "0.1.1"`。dangoOS 从 crates.io 解析并通过 `Cargo.lock` 固定版本与校验和，固件不启用 `codegen`。
+[键盘模拟器](tests/providers.rs) 验证缺失服务不会触发输出；[完整模拟宿主](../../tests/integration/ui-host/motion.rs) 执行真实 TS 降级代码。运行 `cargo test -p embedts-device --locked --offline`。宿主直接依赖 `embedts-device = "0.1.2"`。dangoOS 从 crates.io 解析并通过 `Cargo.lock` 固定版本与校验和，固件不启用 `codegen`。
 
 **边界**：本 crate 可移植不等于 `.etapp` 跨 CPU 通用。当前 CLI 的目标、重定位与 USB 安装仍属于 S31 后端。其他架构还需目标工具链、加载器和相应部署传输。详见[线上协议](../../docs/integration/host-abi.md)。

@@ -117,7 +117,55 @@ fn embedded_display_lists_are_bounded_and_self_delimiting() {
         ]
     );
     assert!(mount(33).is_err() && render(33).is_err());
-    for n in [0, 1, 32] {
+    let empty = |index| Change {
+        index,
+        position: None,
+        size: None,
+        value: None,
+        text: None,
+        canvas: None,
+    };
+    assert_eq!(wire::encode_render([empty(0)]).unwrap(), None);
+    let packet = wire::encode_render([
+        empty(0),
+        Change {
+            text: Some("23"),
+            ..empty(1)
+        },
+        Change {
+            position: Some([-1, 2]),
+            size: Some([32, 64]),
+            canvas: Some(list(2)),
+            ..empty(2)
+        },
+        Change {
+            canvas: Some(list(32)),
+            ..empty(3)
+        },
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(&packet[..8], &[2, 3, 1, 4, 2, 0, b'2', b'3']);
+    let Request::Render(changes) = Request::decode(&packet).unwrap() else {
+        panic!()
+    };
+    assert_eq!(changes[1].position, Some([-1, 2]));
+    assert_eq!(changes[1].size, Some([32, 64]));
+    assert_eq!(changes[1].canvas, Some(list(2)));
+    assert_eq!(changes[2].canvas, Some(list(32)));
+    assert_eq!(wire::encode_render(changes).unwrap().unwrap(), packet);
+    let oversized = "a".repeat(wire::REQUEST_BYTES_MAX);
+    for n in [2, 33] {
+        assert_eq!(
+            wire::encode_render([Change {
+                text: Some(&oversized),
+                canvas: Some(list(n)),
+                ..empty(0)
+            }]),
+            Err("view request exceeds its byte limit")
+        );
+    }
+    for n in [0, 1, 2, 32] {
         for (mut packet, offset) in [(mount(n).unwrap(), 3), (render(n).unwrap().unwrap(), 4)] {
             let list_on_host = match Request::decode(&packet).unwrap() {
                 Request::Mount(mut v) => v.pop().unwrap().canvas,

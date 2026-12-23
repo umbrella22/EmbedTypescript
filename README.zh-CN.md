@@ -13,8 +13,8 @@
 **不检出源码**。在空目录安装 CLI 和 SDK。需要实时模拟时，给 `cargo install` 加上 `--features scope`。
 
 ```sh
-cargo install embedts-builder --version '=0.6.0-dev.4' --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.4
+cargo install embedts-builder --version '=0.6.0-dev.5' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.5
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 embedts dev counter/scripts/main.tsx --input counter/.embedts-src/input.json --steps 24 --out replay
@@ -100,6 +100,6 @@ Cargo 和 pnpm 均从仓库根目录运行。修改 SDK 和示例时参阅[开�
 
 ## 兼容性与许可
 
-`0.6.0-dev.4` 为开发版本。S31 使用 **ABI 4**，请配套使用同版 SDK 和 dangoOS 0.9.0。ABI 3 及更早的应用需从源码重新编译，保留应用 ID 可继续使用 `/data/appdata/<id>`。`push` 在传输前校验固件 ABI 和所需服务。跨代升级固件请使用匹配的 full 包，并按说明安装字体和团子资源；完整刷写会覆盖 NOR。
+`0.6.0-dev.5` 为开发版本。S31 使用 **ABI 4**，请配套使用同版 SDK 和 dangoOS 0.9.0。ABI 3 及更早的应用需从源码重新编译，保留应用 ID 可继续使用 `/data/appdata/<id>`。`push` 在传输前校验固件 ABI 和所需服务。跨代升级固件请使用匹配的 full 包，并按说明安装字体和团子资源；完整刷写会覆盖 NOR。
 
 项目使用 [MIT 许可证](LICENSE)。各示例保留独立的许可和来源记录，详见 [NOTICE](NOTICE.md)。
