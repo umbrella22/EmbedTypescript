@@ -1,5 +1,10 @@
 # EmbedTS Changelog
 
+## embedts-ui-rslvgl 0.2.0 — 2026-12-23
+
+- The standalone UI adapter requires `rs_lvgl_sys` 0.17.x and uses EmbedScope 0.7 for optional inspection. Upgrade the host's direct rs_lvgl dependencies together. Check `cargo tree -i rs_lvgl_sys` for a single provider.
+- The local preview and host tests use the same dependency versions. The compiler, CLI and SDK stay at 0.6.0-dev.5. S31 ABI 4 is unchanged.
+
 ## 0.6.0-dev.5 — 2026-12-23
 
 EmbedTS skips redundant TSX work across simple components, precompiles static Canvas rectangles and reduces request buffer growth. S31 ABI 4 and static C ABI 1 are unchanged.

@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "embedts-ui-rslvgl"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "embedts-device",
  "escope-lvgl",
@@ -276,27 +276,27 @@ dependencies = [
 
 [[package]]
 name = "escope-agent"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4226bae3a54d2415d17c5ffaaae154623c4635b9703a6bccd7587f456b2562e7"
+checksum = "09456c319a145f45ede35fc27be35aaeb5264fdb651038141234c6cbb13ea425"
 dependencies = [
  "escope-protocol",
 ]
 
 [[package]]
 name = "escope-lvgl"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "145e53c6c356096d98f8fe10ff68e38e42a84050c10fdf427d34e62c14e3bbfa"
+checksum = "02b2efb91f25e6a1e5e2f4048abfdfae7da71436e80983ea9c0c0a15b59e5499"
 dependencies = [
  "escope-protocol",
 ]
 
 [[package]]
 name = "escope-protocol"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68c02f958ff5569ed1bafda393ca18b2d12ff29cbb1e7fe2657e3d7c62155e92"
+checksum = "b6dfe595591a3eca47b56914e03841dac275fa40befa7d8b0047af3fc6dfcf1d"
 dependencies = [
  "minicbor",
 ]
@@ -683,9 +683,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rs_lvgl_sys"
-version = "0.13.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baf58d3320d60bf4541332d648829f5057b62409afde37c17ee39e7fb3badba8"
+checksum = "c915b877c8571280741cc1b1e291fb4ebfd92d731e1196d22f92fdf4606d18ae"
 dependencies = [
  "bindgen",
  "cc",

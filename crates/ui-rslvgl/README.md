@@ -8,7 +8,7 @@
 
 启用 `escope` 后，`Adapter` 实现 `escope_lvgl::TreeSource`。布局变化刷新节点 revision，外部布局或样式更新后由宿主调用 `layout_changed`。节点读取得在 LVGL 线程上执行，宿主保留 EmbedScope 传输和画面采集。
 
-使用 `embedts-ui-rslvgl = "0.1.2"` 时，可与宿主共用 `rs_lvgl_sys 0.13.0`。宿主在时钟与堆就绪后显式初始化 LVGL。应用和适配器必须使用同一个原生库，用 `cargo tree -i rs_lvgl_sys` 核对来源。升级后重新编译宿主。
+使用 `embedts-ui-rslvgl = "0.2.0"` 时，需要与宿主共用 `rs_lvgl_sys 0.17.x`。从 0.1.2 升级时，请同步升级宿主的 rs_lvgl 依赖。可选的 `escope` 功能使用 EmbedScope 0.7。宿主在时钟与堆就绪后显式初始化 LVGL。应用和适配器必须使用同一个原生库，用 `cargo tree -i rs_lvgl_sys` 核对来源。升级后重新编译宿主。
 
 适配器使用核心的 label、button，显式启用 bar、slider、switch、image。自定义 LVGL 配置也要包含这些控件。预览工具的 `scope` 功能另需 Montserrat 16、28、48。`Adapter::new` 默认单屏预算 16；配置 `.with_budget(32)` 后才能声明 `view.widgets32` v1。宿主通过 `unsafe with_fonts([body, title, heading])` 绑定三个字体槽，字体必须活得比适配器久。值事件与样式使用 `view.controls` v1，显式释放使用 `view.unmount` v1。测试使用 vendored LVGL 配置，在主机的内存显示器上检查控件创建、点击、更新和退出。
 

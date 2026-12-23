@@ -22,11 +22,11 @@ name = "embedts"
 path = "src/main.rs"
 
 [dependencies]
-embedts-ui-rslvgl = { path = "../ui-rslvgl", version = "0.1.2", optional = true, features = ["escope"] }
-escope-agent = { version = "0.6", optional = true }
-escope-protocol = { version = "0.6", optional = true }
-escope-lvgl = { version = "0.6", optional = true }
-rs_lvgl_sys = { version = ">=0.8.1, <0.14", optional = true, default-features = false, features = [
+embedts-ui-rslvgl = { path = "../ui-rslvgl", version = "0.2.0", optional = true, features = ["escope"] }
+escope-agent = { version = "0.7", optional = true }
+escope-protocol = { version = "0.7", optional = true }
+escope-lvgl = { version = "0.7", optional = true }
+rs_lvgl_sys = { version = "0.17.0", optional = true, default-features = false, features = [
     "font-montserrat-16", "font-montserrat-28", "font-montserrat-48",
 ] }
 embedts-device = { path = "../device", version = "0.1.2", features = ["view"] }
