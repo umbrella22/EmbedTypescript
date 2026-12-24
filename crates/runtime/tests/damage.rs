@@ -2,7 +2,10 @@
 #[path = "../../builder/src/preview/surface.rs"]
 mod surface;
 use embedts_device::damage;
-use embedts_runtime::sdk::{self, Host, scene::Tile};
+use embedts_runtime::sdk::{
+    self, Host,
+    scene::{Primitive, Tile},
+};
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -14,14 +17,26 @@ use surface::Surface;
 struct Display {
     surface: RefCell<Surface>,
     fail: Cell<bool>,
+    fail_draw: Cell<bool>,
+    closes: Cell<u32>,
+    submissions: Cell<u32>,
+    plan: Cell<(Option<usize>, Option<&'static str>)>,
     buffers: u8,
+    measure: Cell<bool>,
+    first: Cell<Option<[i32; 6]>>,
 }
 impl Display {
     fn new(buffers: u8) -> Self {
         Self {
             surface: RefCell::new(Surface::new(43, 29)),
             fail: Cell::new(false),
+            fail_draw: Cell::new(false),
+            closes: Cell::new(0),
+            submissions: Cell::new(0),
+            plan: Cell::new((None, None)),
             buffers,
+            measure: Cell::new(false),
+            first: Cell::new(None),
         }
     }
     fn screen(&self) -> sdk::Screen<'_, Self> {
@@ -49,18 +64,42 @@ impl Host for Display {
             f_framebuffer_count: self.buffers.into(),
         })
     }
+    fn close(&self) {
+        self.closes.set(self.closes.get() + 1);
+    }
+    fn frame_plan(&self, count: Option<usize>, reason: Option<&'static str>) {
+        self.plan.set((count, reason));
+    }
     fn begin(&self, c: u32) -> sdk::Result<()> {
+        self.first.set(None);
         self.surface.borrow_mut().begin(c);
         Ok(())
     }
     fn draw(&self, d: sdk::Draw) -> sdk::Result<()> {
+        if self.fail_draw.replace(false) {
+            return Err("paint rejected".into());
+        }
         assert_eq!(d.operation, 0);
+        if self.first.get().is_none() {
+            self.first.set(Some(d.coordinates));
+        }
         self.surface
             .borrow_mut()
             .fill(d.coordinates[..4].try_into().unwrap(), d.color);
         Ok(())
     }
+    fn scene_bounds(&self, command: &Primitive) -> Option<[i32; 4]> {
+        match command {
+            Primitive::Text(x, y, _, _, _) if self.measure.get() => Some([*x, *y, *x + 4, *y + 6]),
+            _ => None,
+        }
+    }
+    fn text(&self, x: i32, y: i32, _: &str, _: i32, c: u32) -> sdk::Result<()> {
+        self.surface.borrow_mut().fill([x, y, 4, 6], c);
+        Ok(())
+    }
     async fn present(&self) -> sdk::Result<bool> {
+        self.submissions.set(self.submissions.get() + 1);
         if self.fail.replace(false) {
             return Err("cancelled".into());
         }
@@ -237,4 +276,103 @@ fn dropped_or_rejected_partial_publication_cannot_be_the_next_baseline() {
     assert!(!ready(pending).unwrap());
     assert!(ready(paint(1)).unwrap());
     assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
+}
+
+fn mixed(x: i32, color: u32) -> [Primitive; 2] {
+    [
+        rect([-9, 0, 40, 12], 0xff987654).into(),
+        Primitive::Text(x, 3, "X".into(), 8, color),
+    ]
+}
+
+#[test]
+fn mixed_requires_opaque_commands_known_bounds_and_one_buffer() {
+    for (buffers, measure, color) in [(1, false, BG), (2, true, BG), (1, true, 0x70ffffff)] {
+        let host = Display::new(buffers);
+        host.measure.set(measure);
+        let screen = host.screen();
+        for _ in 0..2 {
+            assert!(ready(screen.mixed(BG.into(), mixed(3, color)).unwrap()).unwrap());
+            let reason = if buffers != 1 {
+                "unsupported_surface"
+            } else if !measure {
+                "unknown_bounds"
+            } else {
+                "non_opaque"
+            };
+            assert_eq!(host.plan.get(), (Some(2), Some(reason)));
+            assert_eq!(host.first.get(), Some([-9, 0, 40, 12, 0, 0]));
+            assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
+        }
+    }
+}
+
+#[test]
+fn mixed_never_reuses_a_cancelled_failed_or_unmeasurable_frame() {
+    let host = Display::new(1);
+    host.measure.set(true);
+    let screen = host.screen();
+    let frame = |x| screen.mixed(BG.into(), mixed(x, BG)).unwrap();
+    let full = || {
+        assert!(ready(frame(1)).unwrap());
+        assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
+        assert!(!ready(frame(1)).unwrap());
+    };
+    full();
+    assert!(ready(frame(2)).unwrap());
+    assert_eq!(host.surface.borrow().damage, Some([1, 3, 6, 9]));
+    drop(frame(12));
+    full();
+    host.fail.set(true);
+    assert!(ready(frame(8)).is_err());
+    full();
+    let pending = frame(12);
+    host.surface.borrow_mut().damage = None;
+    assert!(!ready(pending).unwrap());
+    full();
+    host.measure.set(false);
+    assert!(ready(frame(2)).unwrap());
+    host.measure.set(true);
+    full();
+    assert!(ready(screen.scene(BG.into(), &[]).unwrap()).unwrap());
+    full();
+    let other = screen.clone();
+    other.begin(BG.into()).unwrap();
+    ready(other.present()).unwrap();
+    full();
+}
+
+#[test]
+fn failed_paint_releases_the_lease_without_submitting_or_reusing_a_partial_frame() {
+    for kind in 0..3 {
+        let host = Display::new(1);
+        host.measure.set(true);
+        let screen = host.screen();
+        let alias = screen.clone();
+        let tile = rect([2, 3, 4, 5], 0xff55aaaa);
+        host.fail_draw.set(true);
+        let failed = match kind {
+            0 => screen
+                .paint_frame(BG.into(), None, "dynamic_drawing", || {
+                    screen.fill_rect(0., 0., 1., 1., BG.into())
+                })
+                .is_err(),
+            1 => screen.scene(BG.into(), &[tile]).is_err(),
+            _ => screen.mixed(BG.into(), mixed(2, BG)).is_err(),
+        };
+        assert!(failed);
+        assert_eq!(host.submissions.get(), 0);
+        assert!(alias.begin(0.).is_err());
+        assert!(ready(alias.present()).is_err());
+        alias.close();
+        screen.close();
+        assert_eq!(host.closes.get(), 1);
+
+        let reopened = host.screen();
+        assert_eq!(ready(reopened.scene(BG.into(), &[tile]).unwrap()), Ok(true));
+        assert_eq!(host.surface.borrow().damage, Some([0, 0, 43, 29]));
+        assert_eq!(host.plan.get(), (Some(1), None));
+        assert_eq!(host.submissions.get(), 1);
+        reopened.close();
+    }
 }

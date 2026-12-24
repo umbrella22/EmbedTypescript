@@ -1,0 +1,31 @@
+[workspace]
+exclude = ["app"]
+
+[package]
+name = "pfd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["tsx"]
+gallery = ["tsx", "pfd-native/gallery"]
+frame-trace = ["tsx"]
+tsx = ["dep:embedts-app"]
+tiled-transfer = ["pfd-native/tiled-transfer"]
+
+[dependencies]
+embedts-app = { path = "app", optional = true }
+pfd-native = { path = "../native" }
+rs_lvgl = { version = "0.18.0", default-features = false, features = ["alloc"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+escope-protocol = { version = "0.8.0" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+codegen-units = 1

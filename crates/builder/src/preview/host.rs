@@ -116,6 +116,7 @@ struct Desktop {
     prepaid: Cell<u64>,
     surface: RefCell<Option<Surface>>,
     drawing: Cell<bool>,
+    plan: Cell<Option<(Option<usize>, Option<&'static str>)>>,
     first: Cell<bool>,
     widgets: RefCell<Option<Vec<Value>>>,
     fixture: RefCell<Fixture>,
@@ -399,8 +400,45 @@ impl sdk::Host for Desktop {
         if self.drawing.replace(true) {
             return Err("frame already open".into());
         }
+        self.plan.set(None);
         surface.begin(c);
         Ok(())
+    }
+    fn frame_plan(&self, commands: Option<usize>, fallback: Option<&'static str>) {
+        self.plan.set(Some((commands, fallback)));
+    }
+    #[cfg(feature = "scene")]
+    fn scene_bounds(&self, command: &sdk::scene::Primitive) -> Option<[i32; 4]> {
+        use sdk::scene::Primitive::*;
+        match command {
+            Rect(_) => None,
+            Line([x, y, u, v], _) => Some([
+                (*x).min(*u),
+                (*y).min(*v),
+                (*x).max(*u).saturating_add(1),
+                (*y).max(*v).saturating_add(1),
+            ]),
+            Triangle([x, y, u, v, a, b], _) => Some([
+                (*x).min(*u).min(*a),
+                (*y).min(*v).min(*b),
+                (*x).max(*u).max(*a).saturating_add(1),
+                (*y).max(*v).max(*b).saturating_add(1),
+            ]),
+            Rounded([x, y, w, h, r], _) if *w > 0 && *h > 0 && *r >= 0 => {
+                Some([*x, *y, x.saturating_add(*w), y.saturating_add(*h)])
+            }
+            // The desktop rasterizer uses fixed-width ASCII cells. Do not
+            // generalize this metric to device fonts or control characters.
+            Text(x, y, text, size, _)
+                if (8..=64).contains(size) && text.bytes().all(|b| (32..=126).contains(&b)) =>
+            {
+                let width = i32::try_from(text.len())
+                    .ok()?
+                    .checked_mul((*size + 1) / 2)?;
+                Some([*x, *y, x.saturating_add(width), y.saturating_add(*size)])
+            }
+            _ => None,
+        }
     }
     fn draw(&self, d: sdk::Draw) -> Result<()> {
         let _scope = memory::Scope::enter(false);
@@ -487,6 +525,10 @@ impl sdk::Host for Desktop {
                 // Keep the self-contained bounding-box RLE for trace readers.
                 let mut frame =
                     json!({"kind":"canvas","damage":damage,"writes":s.writes,"runs":runs});
+                if let Some((commands, reason)) = self.plan.take() {
+                    frame["expanded_commands"] = json!(commands);
+                    frame["scene_fallback_reason"] = json!(reason);
+                }
                 if !first && s.windows.regions().len() > 1 {
                     frame["regions"] = json!(regions.collect::<Vec<_>>());
                 }
@@ -533,6 +575,7 @@ fn main() -> Result<()> {
         prepaid: Cell::new(0),
         surface: RefCell::new(None),
         drawing: Cell::new(false),
+        plan: Cell::new(None),
         first: Cell::new(true),
         widgets: RefCell::new(None),
         fixture: RefCell::new(fixture),
@@ -591,6 +634,7 @@ fn main() -> Result<()> {
     let mut polls = 0;
     let mut max_poll_us = 0;
     let mut frames = String::new();
+    let mut fallbacks = std::collections::BTreeMap::new();
     for step in 0..steps {
         let start = Instant::now();
         let result = {
@@ -601,6 +645,9 @@ fn main() -> Result<()> {
         max_poll_us = max_poll_us.max(elapsed);
         polls += 1;
         if let Some(mut frame) = host.frame.take() {
+            if let Some(reason) = frame["scene_fallback_reason"].as_str() {
+                *fallbacks.entry(reason.to_owned()).or_insert(0usize) += 1;
+            }
             frame["step"] = json!(step);
             frame["heap"] = json!(memory::snapshot());
             frame["canvas_bytes"] = json!(
@@ -636,6 +683,9 @@ fn main() -> Result<()> {
         "unused_view":fixture.view.len(), "unused_motion":fixture.motion.len()
     });
     fixture.services.report(&mut meta);
+    for (reason, count) in fallbacks {
+        println!("scene_fallback={reason} frames={count}");
+    }
     println!(
         "polls={polls} complete={done} virtual_ms={} unused_view={} unused_motion={}",
         host.clock.get(),

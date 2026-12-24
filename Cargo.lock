@@ -208,7 +208,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embedts-builder"
-version = "0.6.0-dev.5"
+version = "0.6.0-dev.6"
 dependencies = [
  "crc32fast",
  "embedts-device",
@@ -240,7 +240,7 @@ version = "0.1.2"
 
 [[package]]
 name = "embedts-runtime"
-version = "0.6.0-dev.5"
+version = "0.6.0-dev.6"
 dependencies = [
  "dragonbox_ecma",
  "embedts-device",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "embedts-ui-rslvgl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedts-device",
  "escope-lvgl",
@@ -276,27 +276,27 @@ dependencies = [
 
 [[package]]
 name = "escope-agent"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09456c319a145f45ede35fc27be35aaeb5264fdb651038141234c6cbb13ea425"
+checksum = "b28796f570d42768a4542dda40c7986d11f63d2538405369ea283440189f2414"
 dependencies = [
  "escope-protocol",
 ]
 
 [[package]]
 name = "escope-lvgl"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02b2efb91f25e6a1e5e2f4048abfdfae7da71436e80983ea9c0c0a15b59e5499"
+checksum = "7cd2c969609ff48e95d55981c4ac2596906d8805341094e61374aa4990c34c6c"
 dependencies = [
  "escope-protocol",
 ]
 
 [[package]]
 name = "escope-protocol"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6dfe595591a3eca47b56914e03841dac275fa40befa7d8b0047af3fc6dfcf1d"
+checksum = "906c202123f3c67ec5028fcbaaaf55e1091709061823782c5eeb5244bdf7db13"
 dependencies = [
  "minicbor",
 ]
@@ -683,9 +683,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rs_lvgl_sys"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c915b877c8571280741cc1b1e291fb4ebfd92d731e1196d22f92fdf4606d18ae"
+checksum = "0d7467680d91ff06e452a2b798b4a7db9e3832e8e67562756e90c44c4eadee0d"
 dependencies = [
  "bindgen",
  "cc",

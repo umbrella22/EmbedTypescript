@@ -203,6 +203,19 @@ impl Lower<'_> {
                 continue;
             };
             consumed += 1;
+            if self.kind(target) == ValueKind::Frame {
+                if !self.drawing || self.kind_at(arg) != ValueKind::Frame {
+                    return Err(self.error(
+                        arg,
+                        "pass the current Frame directly inside its drawing scope",
+                    ));
+                }
+                values.push(
+                    self.immutable_local(arg)
+                        .ok_or_else(|| self.error(arg, "pass the current Frame directly"))?,
+                );
+                continue;
+            }
             values.push(if defaulted {
                 let boundary = self
                     .checker

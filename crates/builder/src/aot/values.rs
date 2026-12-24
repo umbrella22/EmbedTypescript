@@ -12,6 +12,14 @@ const EMPTY_ARRAY: &str = "sdk::Array::<core::convert::Infallible>::new()";
 impl Lower<'_> {
     pub(super) fn expression_as(&mut self, node: Ast, target: P<Type>) -> Result<String> {
         let kind = self.kind(target);
+        // Only the callback and direct helper arguments introduce a borrow.
+        // A type annotation cannot create or extend its lifetime.
+        if kind == ValueKind::Frame {
+            return Err(self.error(
+                node,
+                "Frame cannot escape its synchronous drawing scope or be created from a Screen",
+            ));
+        }
         if !matches!(
             kind,
             ValueKind::Record | ValueKind::Array | ValueKind::Optional

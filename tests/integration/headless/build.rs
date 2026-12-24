@@ -15,6 +15,8 @@ fn main() {
         ("extension", "extension.ts"),
         ("outcome", "outcome.ts"),
         ("telemetry", "telemetry.ts"),
+        ("templates", "templates.ts"),
+        ("integers", "integers.ts"),
         ("bounds", "bounds.ts"),
         ("cleanup", "cleanup.ts"),
     ] {

@@ -13,8 +13,8 @@ Choose one of the two paths below. Both need Rust 1.100+, Cargo and a host linke
 **Without a checkout.** In an empty directory, install the CLI and SDK. Add `--features scope` to `cargo install` for live simulation.
 
 ```sh
-cargo install embedts-builder --version '=0.6.0-dev.5' --locked
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.5
+cargo install embedts-builder --version '=0.6.0-dev.6' --locked
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.6
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts check counter/scripts/main.tsx
 embedts dev counter/scripts/main.tsx --input counter/.embedts-src/input.json --steps 24 --out replay
@@ -100,6 +100,6 @@ Cargo and pnpm both run from the repository root. For SDK and example developmen
 
 ## Compatibility and license
 
-`0.6.0-dev.5` is a development build. Pair the matching SDK with dangoOS 0.9.0 for S31 **ABI 4**. Rebuild ABI 3 and older images from source. Keep the app ID to reuse `/data/appdata/<id>`. `push` checks the firmware ABI and requested services before transfer. For a firmware upgrade, use the matching full package and follow its font and asset instructions; a full flash overwrites NOR.
+`0.6.0-dev.6` is a development build. Pair the matching SDK with dangoOS 0.11.0 for S31 **ABI 4**. Rebuild ABI 3 and older images from source. Keep the app ID to reuse `/data/appdata/<id>`. `push` checks the firmware ABI and requested services before transfer. For a firmware upgrade, use the matching full package and follow its font and asset instructions; a full flash overwrites NOR.
 
 [MIT](LICENSE). Examples retain their own licenses and source records. See [NOTICE](NOTICE.md).

@@ -409,3 +409,83 @@ fn pending_finally_preserves_returns_overrides_errors_and_releases_timers_on_sto
     );
     assert_eq!(board.timer.get(), None);
 }
+
+#[allow(unused_imports, unused_variables, unused_parens, non_snake_case)]
+mod templates {
+    include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+}
+
+#[test]
+fn templates_preserve_order_and_stop_at_the_first_error() {
+    let board = Board::default();
+    let ctx = sdk::Context {
+        host: &board,
+        args: &Value::Null,
+    };
+    assert_eq!(
+        Instance::default().start(templates::main(&ctx)),
+        Poll::Ready(Ok(()))
+    );
+    assert_eq!(
+        &*board.messages.borrow(),
+        &[
+            "温度 12° true false 0",
+            "片段 2",
+            "1e-7 / 1e+21 / Infinity / NaN",
+            "3"
+        ]
+    );
+    let generated = include_str!(concat!(env!("OUT_DIR"), "/templates.rs"));
+    assert!(!generated.contains("sdk::concat("));
+    assert!(generated.contains("sdk::string("));
+}
+
+#[allow(unused_imports, unused_variables, unused_parens, non_snake_case)]
+mod integers {
+    include!(concat!(env!("OUT_DIR"), "/integers.rs"));
+}
+
+#[test]
+fn integer_fast_paths_preserve_number_semantics_and_checked_reads() {
+    let board = Board::default();
+    let ctx = sdk::Context {
+        host: &board,
+        args: &Value::Null,
+    };
+    assert_eq!(
+        Instance::default().start(integers::main(&ctx)),
+        Poll::Ready(Ok(()))
+    );
+    assert_eq!(
+        &*board.messages.borrow(),
+        &[
+            "5091",
+            "-2 true 31 31",
+            "-1 true 32 32",
+            "0 true 33 33",
+            "0 true 34 34",
+            "-1 Error: invalid array index 4",
+            "11",
+            "-Infinity -Infinity -0.6666666666666666 -4000000000",
+            "-Infinity -1 -0.3333333333333333 -2000000000",
+            "Infinity Infinity 0 0",
+            "-Infinity",
+            "2147483648",
+            "2147483645 2147483648",
+            "2147483646 2147483649",
+            "2147483647 2147483650",
+            "-2147483648 -2147483651",
+            "1",
+            "3",
+            "5",
+            "33",
+            "34",
+            "35",
+        ]
+    );
+    let code = include_str!(concat!(env!("OUT_DIR"), "/integers.rs"));
+    assert!(code.contains(".div_euclid("));
+    assert!(code.contains("sdk::get_at_index("));
+    assert!(code.contains("sdk::at_index("));
+    assert!(code.contains("sdk::remainder("));
+}

@@ -1,5 +1,7 @@
 # 用 TSX 写原生控件
 
+使用同一份源码构建的 CLI 和 SDK 时，推荐用 [`reactive` 标量字段](../knowledge/graphics-components.md#什么时候需要响应式字段)保存可写状态，用 [`computed`](#局部求值) 声明只读计算属性。
+
 运行[计数器模板](first-app.md)即可开始。手动创建工程时，将入口改为 `scripts/main.tsx`，同步 `launcher.json` 的 `entry`，编辑器使用 `"jsx": "preserve"`。在工程根目录运行 `embedts check scripts/main.tsx`，再用[桌面回放](replay.md)查看结果。打包 S31 应用时运行 `embedts app . --out ../build`。具名相对导入可以混用 `.ts` 和 `.tsx`，无需 JSX 插件。SDK 提供 JSX 类型，Rust 构建器从检查过的语法树直接生成代码。设备不加载 JS、React、Vue、虚拟 DOM 或样式表。
 
 ## 一屏原生控件
@@ -26,7 +28,7 @@ export async function main(): Promise<void> {
 - 单参数形式要求直接返回 `<view>`，内联 `onClick` 是无参数、同步、返回 `void` 的箭头函数。使用块体，不要返回 `count++` 的数值。
 - 复用页面时，定义返回 `<view>` 的同步具名函数，接收零个参数或一份必填字段的 props 记录。用 `<Panel count={count} />` 作为根或 `<view>` 的直接子项。组件内按钮使用 `onClick="inc"`，父级通过 `await runView(() => <Panel count={count} />, action => { if (action === "inc") count++; })` 处理动作。见 [组件](../../tests/integration/ui-host/Counter.tsx) 和 [调用](../../tests/integration/ui-host/reactive.tsx)。
 - 控件使用非空字面量 `key`。基础宿主每屏 16 个控件，支持 `view.widgets32` v1 可到 32 个，键全局唯一，顺序、类型和动作固定。动态值写在 `text={...}` 等属性里。不要使用任意 HTML、子文本、属性展开或动态子树。
-- **源码版**：原生 View 的节点快照直接引用应用里的字面量键、动作名、图标和固定文字。`text={hot.get() ? "高" : "低"}` 只选择一个静态引用；若某一支是动态拼出的字符串，只有选中那一支才计算并持有结果。字段仍按内容比较，发送给宿主时仍按原协议编码。Canvas 即时绘制不经过这条路径。
+- **dev.6**：原生 View 的节点快照直接引用应用里的字面量键、动作名、图标和固定文字。`text={meter.hot ? "高" : "低"}` 只选择一个静态引用；若某一支是动态拼出的字符串，只有选中那一支才计算并持有结果。字段仍按内容比较，发送给宿主时仍按原协议编码。Canvas 即时绘制不经过这条路径。
 
 ## 用 runPage 管理页面生命周期
 
@@ -52,34 +54,52 @@ export async function main(): Promise<void> {
 
 ## 局部求值
 
-动手实验：[为什么第二次 Reset 没有重画？](../knowledge/inside-counter.md) 从输入回放追到 `Signal::set`、`memo` 和控件更新位图。
+把传感器读数写进字段。需要显示时，调用计算属性读取当前结果。
 
-`import { signal, computed } from "@embedts/sdk/view"`。用 `const count = signal(0)`、`const doubled = computed(() => count.get() * 2)` 声明；事件或异步回调中 `count.set(count.get() + 1)`。在 `runPage` 直接返回的 `<view>` 中使用 ``<label key="n" text={`总计 ${doubled.get()}`} />``（置于布局内）。[完整例子](../../tests/integration/ui-host/signals.tsx)。
+```ts
+import { reactive, computed } from "@embedts/sdk/view";
+import { print } from "@embedts/sdk/system";
 
-- 状态限数字、字符串与布尔值。句柄只在词法作用域内使用，不支持赋给别名或作为 props 传递。`.set` 不触发同步渲染，连续修改在下一次唤醒合并；同值不置脏，数字区分正负零、合并 NaN。
-- 编译器追踪字面量、`.get()`、模板、算术、比较、布尔运算及条件的两条分支。`computed` 可以写表达式，也可以用 `if / else`、嵌套块和 `return`。只有能证明所有路径均返回且无副作用时才按源版本缓存。普通 `let`、打印、写入、抛错、未知调用等不能证明安全的情况仍逐次执行。非直接返回的页面仍做全量求值和字段差分。`runView` 的轮询语义不变。
+export function main() {
+  const meter = reactive({ tenths: 237 });
+  const degrees = computed(() => Math.floor(meter.tenths / 10));
+  const caption = computed(() => `${degrees()} C`);
+
+  const first = caption();
+  meter.tenths = 241;
+  print(first);     // 23 C
+  print(caption()); // 24 C
+}
+```
+
+- `meter.tenths` 可以读写，`degrees()` 与 `caption()` 只能读取。赋给 `first` 或传给组件的值是当时的快照。在 TSX 中写 `<label key="temp" text={caption()} />`，下次求值才会读到新值。写入本身不会触发同步刷新。连续修改可以在下次唤醒一起显示。
+- 状态与计算结果限数字、字符串、布尔值。用 `const` 直接绑定，不能把句柄赋给别名或作为 props 传递。同值写入不更新版本，数字区分正负零、合并 NaN。对象内已有的纯 getter 也可以直接读取。
+- `computed` 接收同步无参箭头函数，支持表达式、`if / else`、嵌套块和 `return`，所有路径都要有返回值。编译器跟踪字段、其他计算属性、模板、算术、比较、布尔运算和条件分支。可以调用只依赖必填标量参数、仅返回一条纯表达式的同步辅助函数。辅助函数内不能再调用其他自定义函数。
+- 直接调用计算属性时，无法追踪的依赖会报错。把设备采样、打印、写入等操作移到计算之外，再把结果写进状态。现有 `signal` 的 `.get() / .set()` 和 `computed` 的 `.get()` 仍可用。不可追踪的旧计算用 `.get()` 读取时每次都会执行，迁移前先拆出副作用。`Signal<T>` 不能作为可调用的 `Computed<T>` 使用。
+
+[跨模块示例](../../tests/integration/test_computed_calls.py)覆盖快照、分支和新旧读取方式混用。[为什么第二次 Reset 没有重画？](../knowledge/inside-counter.md) 从输入回放追到 `Signal::set`、`memo` 和控件更新位图。
 
 ### 哪些变化能停在计算属性？
 
-以下说明**源码版**如何复用计算结果。应用不需要改写 SDK 调用，旧版的实际求值次数可能不同。
+以下说明dev.6如何在直接返回 `<view>` 的 `runPage` 中复用计算结果。非直接返回的页面仍做全量求值和字段差分。`runView` 的轮询语义不变。
 
 ```tsx
-const battery = signal(100);
+const battery = reactive({ percent: 100 });
 const level = computed(() => {
-  if (battery.get() >= 80) return "充足";
-  if (battery.get() >= 30) return "正常";
+  if (battery.percent >= 80) return "充足";
+  if (battery.percent >= 30) return "正常";
   return "低电量";
 });
 // runPage 直接返回的 view 布局内：
-// <label key="level" text={level.get()} />
-// <label key="mixed" text={`${level.get()} · ${battery.get()}%`} />
+// <label key="level" text={level()} />
+// <label key="mixed" text={`${level()} · ${battery.percent}%`} />
 ```
 
-99 → 98 时，`level` 要重新判断一次；输出仍是“充足”，只读档位的标签跳过，混合标签直接依赖 `battery`，仍更新到 98%。80 → 79 时两个标签一起更新。无需修改 SDK 调用。[完整对照程序](../../tests/integration/ui-host/stability.tsx)。
+99 → 98 时，`level` 要重新判断一次；输出仍是“充足”，只读档位的标签跳过，混合标签直接依赖 `battery`，仍更新到 98%。80 → 79 时两个标签一起更新。[使用旧读取方式的对照程序](../../tests/integration/ui-host/stability.tsx)。
 
-`0.6.0-dev.5` 还会追踪全局 `Math.floor(x)`、`Math.abs(x)`、`Math.min(x, y)`、`Math.max(x, y)`。参数必须是可追踪的数字表达式，任何一个参数里有无法证明纯净的调用，就保留原来的求值顺序。升级编译器后重新构建应用即可使用，无需修改 SDK 或宿主。
+可追踪的数学调用包括全局 `Math.floor(x)`、`Math.abs(x)`、`Math.min(x, y)`、`Math.max(x, y)`。参数必须是可追踪的数字表达式。
 
-例如，`const degrees = computed(() => Math.floor(tenths.get() / 10))` 把十分之一度换成整数度。读数从 231 变到 239 时，只显示 `degrees` 的标签可以跳过格式化和构造，同时显示原始读数的标签仍会更新。到 240 时两者都要更新。[可运行的对照用例](../../tests/integration/ui-host/math_projection.tsx)还覆盖嵌套限幅、正负零和带副作用的分支。
+例如，`const degrees = computed(() => Math.floor(meter.tenths / 10))` 把十分之一度换成整数度。读数从 231 变到 239 时，只显示 `degrees` 的标签可以跳过格式化和构造，同时显示原始读数的标签仍会更新。到 240 时两者都要更新。[可运行的对照用例](../../tests/integration/ui-host/math_projection.tsx)还覆盖嵌套限幅、正负零和带副作用的分支。
 
 - 对直接读取数字信号、只做数值运算且最外层为上述函数的计算属性，编译器可在唤醒时重算数字，用节点已有的检查位置记录上次结果。数字比较沿用信号的正负零和 NaN 规则。此方式省去独立的计算快照，但检查本身会执行算术，新增依赖也可能增大异步任务。每次都改变显示值时，分配次数可能不变。
 - 编译器先筛选比较结果、分支返回固定值等候选。只有平面 `runPage` 中确有节点能靠它跳过求值，才加独立输出版本。普通乘法、单个布尔源的一对一映射、所有消费者都直接依赖全部源等仍用输入缓存。候选中的纯字面量字符串可缓存为静态文本，真正取值时才构造 `String`。
@@ -89,7 +109,7 @@ const level = computed(() => {
 
 ### 函数组件里的局部更新
 
-`0.6.0-dev.5` 编译器可以把直接返回 `<view>` 的简单组件展开到 `runPage` 的槽位中。[车间电表](../../tests/integration/ui-host/components.tsx)把固定标题和读数拆成两个组件。电量从 12 变到 19 时，原始读数会更新，显示整数档位的标签仍显示 1。到了 20，两个读数才一起更新。如果宿主报告开关被拨动，业务没有接受，下一次提交仍会恢复开关状态。
+`0.6.0-dev.6` 编译器可以把直接返回 `<view>` 的简单组件展开到 `runPage` 的槽位中。[车间电表](../../tests/integration/ui-host/components.tsx)把固定标题和读数拆成两个组件。电量从 12 变到 19 时，原始读数会更新，显示整数档位的标签仍显示 1。到了 20，两个读数才一起更新。如果宿主报告开关被拨动，业务没有接受，下一次提交仍会恢复开关状态。
 
 - 组件函数体只含一条返回语句，布局固定，可以有自己的字面量主题。标题等固定内容首次挂载时构造。传给组件的可追踪表达式可通过一次直接的属性读取绑定到 `text`、`checked` 或 `value`。每个参数字段只使用一次。
 - 组件自身有生命周期动作、嵌套组件、重复或未使用的参数、未知调用，或展开后超过 32 个槽位时，整页保留原有的完整构造和字段差分。页面本身的生命周期、组件的主题边界和宿主的控件预算不变。

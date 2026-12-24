@@ -60,6 +60,9 @@ impl Lower<'_> {
     }
 
     pub(super) fn for_loop(&mut self, node: Ast) -> Result<()> {
+        if self.integer_loop(node)? {
+            return Ok(());
+        }
         let expr = node.as_for_statement();
         self.line("{");
         self.indent += 1;

@@ -39,6 +39,56 @@ impl Lower<'_> {
             }
         }
         let symbol = self.symbol(callee)?;
+        if let Some(super::reactive::Reactive::Computed(deps)) = self.reactive.get(&symbol) {
+            if awaited || json_cast || node.type_argument_list().is_some() || !args.is_empty() {
+                return Err(self.error(
+                    node,
+                    "call a computed value synchronously without arguments",
+                ));
+            }
+            if deps.is_none() {
+                return Err(self.error(node,
+                    "calling a computed value requires a pure, traceable expression; move effects and sampling out of computed"));
+            }
+            return Ok(format!("{}()?", self.bindings[&symbol].name));
+        }
+        if matches!(
+            self.reactive.get(&symbol),
+            Some(super::reactive::Reactive::Tracker(_))
+        ) {
+            if awaited
+                || json_cast
+                || node.type_argument_list().is_some()
+                || !(1..=8).contains(&args.len())
+            {
+                return Err(self.error(
+                    node,
+                    "call a change tracker synchronously with 1..8 scalar inputs",
+                ));
+            }
+            let signature: Vec<_> = args.iter().map(|&arg| self.kind_at(arg)).collect();
+            let Some(super::reactive::Reactive::Tracker(shape)) = self.reactive.get_mut(&symbol)
+            else {
+                unreachable!()
+            };
+            if shape.get_or_insert_with(|| signature.clone()) != &signature {
+                return Err(self.error(node, "use one fixed argument signature per change tracker"));
+            }
+            let mut keys = Vec::new();
+            for (&arg, kind) in args.iter().zip(signature) {
+                let value = self.expression(arg)?;
+                keys.push(match kind {
+                    ValueKind::Number => format!("sdk::reactive::number_key({value})"),
+                    ValueKind::Bool => value,
+                    _ => return Err(self.error(arg, "track only numbers and booleans")),
+                });
+            }
+            let name = &self.bindings[&symbol].name;
+            return Ok(format!(
+                "{{ let key=({},); {name}.replace(Some(key)) != Some(key) }}",
+                keys.join(",")
+            ));
+        }
         let external = self.imports.get(&symbol).copied();
         if external == Some("serviceResult") {
             let bad_call = |this: &Self| {
@@ -411,10 +461,14 @@ impl Lower<'_> {
             ));
         }
         let receiver = self.kind_at(base);
-        if awaited != (receiver == ValueKind::Screen && name == "present") {
+        if awaited != (receiver == ValueKind::Screen && matches!(name, "present" | "frame")) {
             return Err(self.error(
                 node,
-                "screen.present() must be awaited; other calls must be synchronous",
+                if name == "frame" {
+                    "screen.frame() must be awaited"
+                } else {
+                    "screen.present() must be awaited"
+                },
             ));
         }
         if self.global(base, "Math") {
@@ -432,6 +486,9 @@ impl Lower<'_> {
                         && self.kind_at(division.left()) == ValueKind::Number
                     {
                         if let Ok(divisor) = divisor.text().parse::<std::num::NonZeroU32>() {
+                            if let Some(code) = self.integer_floor(division.left(), divisor.get()) {
+                                return Ok(code);
+                            }
                             let dividend = self.expression(division.left())?;
                             return Ok(format!("sdk::floor_div({dividend}, {divisor})"));
                         }
@@ -454,7 +511,22 @@ impl Lower<'_> {
                 }
             }
         }
+        if receiver == ValueKind::Frame {
+            if !self.drawing || matches!(name, "frame" | "begin" | "present" | "close" | "info") {
+                return Err(self.error(
+                    node,
+                    "Frame only supports drawing inside its synchronous scope",
+                ));
+            }
+            let target = self
+                .immutable_local(base)
+                .ok_or_else(|| self.error(base, "use the Frame parameter directly"))?;
+            return self.screen_call(node, &target, name, args);
+        }
         if receiver == ValueKind::Screen {
+            if self.drawing {
+                return Err(self.error(node, "use the borrowed Frame inside drawing code"));
+            }
             let target = match self.immutable_local(base) {
                 Some(local) => local,
                 None => self.expression(base)?,
@@ -520,6 +592,7 @@ impl Lower<'_> {
         let (method, arity, suffix) = match name {
             // The surface ABI supplies a clear color. Alpha zero leaves the one
             // framebuffer's pixels and its damage list unchanged.
+            "frame" => return self.frame_call(node, target, args),
             "begin" if args.is_empty() => return Ok(format!("({target}).begin(0.0_f64)?")),
             "begin" => ("begin", 1, "?"),
             "info" => ("info", 0, "?"),

@@ -54,11 +54,24 @@ export function runView(view: () => View<string>): Promise<void>;
 /** Named actions for views assembled from reusable function components. */
 export function runView(view: () => View<string>, onAction: (action: string) => void): Promise<void>;
 
-/** Owner-local scalar state. Declare each signal or computed with const. */
-export interface Computed<T> { get(): T }
-export interface Signal<T> extends Computed<T> { set(next: T): void }
+/** Direct const binding only. Use scalar fields by name, without aliases or nesting.
+ * A getter returns one pure scalar expression. It can read data and earlier getters via this. */
+export function reactive<T extends object>(initial: T): T;
+/** An owner-local comparison against the previous call. True on the first call.
+ * Bind directly to const. Use one fixed sequence of 1..8 numbers or booleans.
+ * This observes inputs only, not whether the host published a frame. */
+export function trackChanges(): (first: number | boolean, ...rest: (number | boolean)[]) => boolean;
+
+/** Call to read a pure scalar derivation. Pass its value to components. */
+export interface Computed<T> {
+  (): T;
+  /** Legacy read. Untracked expressions evaluate on every get(). */
+  get(): T;
+}
+/** Legacy scalar state. Prefer reactive fields for new applications. */
+export interface Signal<T> { get(): T; set(next: T): void }
 export function signal(initial: number): Signal<number>;
 export function signal(initial: string): Signal<string>;
 export function signal(initial: boolean): Signal<boolean>;
-/** A pure expression is memoized by its source signals. Unknown reads recompute. */
+/** Bind directly to const. Calling the result requires a pure, traceable computation. */
 export function computed<T extends number | string | boolean>(read: () => T): Computed<T>;

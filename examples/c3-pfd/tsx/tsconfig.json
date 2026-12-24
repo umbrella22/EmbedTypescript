@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@pfd/board/gallery": ["./sensors/gallery.d.ts"],
+      "@pfd/board/sensors": ["./sensors/index.d.ts"],
+      "@embedts/sdk/*": ["../../../packages/sdk/src/api/*"]
+    }
+  },
+  "include": ["scripts/**/*.tsx"]
+}

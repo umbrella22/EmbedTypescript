@@ -3,6 +3,12 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
+      "@pfd/board/gallery": [
+        "./examples/c3-pfd/tsx/sensors/gallery.d.ts"
+      ],
+      "@pfd/board/sensors": [
+        "./examples/c3-pfd/tsx/sensors/index.d.ts"
+      ],
       "@example/water/meter": [
         "./examples/water-meter/port/index.d.ts"
       ],
@@ -51,6 +57,8 @@
     "packages/sdk/src/**/*.ts",
     "examples/**/*.ts",
     "examples/**/*.tsx",
+    "tests/integration/editor/**/*.ts",
+    "tests/integration/editor/**/*.tsx",
     "tests/integration/benchmarks/particle-display/**/*.ts"
   ]
 }

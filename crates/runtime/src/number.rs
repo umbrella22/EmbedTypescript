@@ -10,9 +10,9 @@ const IMPLICIT_BIT: u64 = 1 << FRACTION_BITS;
 // Decode exact integer magnitudes without the soft-float casts and
 // comparison that RV32 otherwise needs to validate a draw coordinate.
 #[inline]
-fn integer_magnitude(bits: u64, exponent_limit: u32) -> Option<u64> {
+fn integer_magnitude(bits: u64) -> Option<u64> {
     let exponent = ((bits >> FRACTION_BITS) as u32 & 0x7ff).wrapping_sub(1023);
-    if exponent >= exponent_limit {
+    if exponent > FRACTION_BITS {
         return (bits & !SIGN == 0).then_some(0);
     }
     let significand = (bits & (IMPLICIT_BIT - 1)) | IMPLICIT_BIT;
@@ -22,7 +22,21 @@ fn integer_magnitude(bits: u64, exponent_limit: u32) -> Option<u64> {
 }
 
 fn u32_magnitude(bits: u64) -> Option<u32> {
-    integer_magnitude(bits, u32::BITS).map(|value| value as u32)
+    // Keep the leading bit and 31 fraction bits. All lower bits must be
+    // zero for any uint32 magnitude. Both variable shifts now fit in a
+    // single machine word even on RV32.
+    let exponent = ((bits >> FRACTION_BITS) as u32 & 0x7ff).wrapping_sub(1023);
+    if exponent >= 32 {
+        return (bits & !SIGN == 0).then_some(0);
+    }
+    const DROP: u32 = FRACTION_BITS - 31;
+    if bits & ((1 << DROP) - 1) != 0 {
+        return None;
+    }
+    let significand = (bits >> DROP) as u32 | (1 << 31);
+    let shift = 31 - exponent;
+    let integer = significand >> shift;
+    (integer << shift == significand).then_some(integer)
 }
 
 pub fn i32_value(value: f64) -> Result<i32, String> {
@@ -48,7 +62,7 @@ pub fn u32_value(value: f64) -> Result<u32, String> {
 pub fn remainder(value: f64, divisor: f64) -> f64 {
     let bits = value.to_bits();
     if let Some(denominator) = u32_magnitude(divisor.to_bits()).filter(|&n| n != 0)
-        && let Some(magnitude) = integer_magnitude(bits, FRACTION_BITS + 1)
+        && let Some(magnitude) = integer_magnitude(bits)
     {
         let remainder = match u32::try_from(magnitude) {
             Ok(small) => small % denominator,
@@ -110,6 +124,17 @@ mod tests {
                 check(value + delta);
             }
             check(value);
+        }
+
+        // Check the low bits discarded by both stages of the uint32 path.
+        for shift in 0..32 {
+            let n = f64::from(1u32 << shift);
+            for bits in [n.to_bits() - 1, n.to_bits(), n.to_bits() + 1] {
+                check(f64::from_bits(bits));
+                check(-f64::from_bits(bits));
+            }
+            check(n + 0.5);
+            check(-n - 0.5);
         }
 
         let mut bits = 0x6a09_e667_f3bc_c909_u64;

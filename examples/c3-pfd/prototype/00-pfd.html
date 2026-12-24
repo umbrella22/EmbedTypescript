@@ -1,0 +1,2096 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ESP32-C3 240×320 LVGL 飞行姿态 &amp; 辅助显示设计稿 (Astra Handoff)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #060a10;
+      --bg-1: #0c121c;
+      --bg-2: #121b29;
+      --bg-3: #192538;
+      --border: #233349;
+      --border-hi: #355075;
+      --text-0: #eef4fc;
+      --text-1: #a4b8d1;
+      --text-2: #6b829e;
+      --accent: #38bdf8;
+      --accent-dim: #0c3552;
+      --amber: #f8cc00;
+      --green: #22e088;
+      --red: #f84848;
+      --cyan: #30c8f8;
+      --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      /* LVGL Montserrat approximation for realistic 240x320 typography sizing */
+      --lv-font: "Montserrat", "Inter", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --scrollbar-thumb: #2b3e58;
+      --scrollbar-track: #0b111a;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      accent-color: var(--accent);
+    }
+
+    @supports not (scrollbar-color: auto) {
+      *::-webkit-scrollbar { width: 10px; height: 10px; }
+      *::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 5px; }
+      *::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1100px 560px at 14% -8%, rgba(56, 189, 248, 0.09), transparent 60%),
+        radial-gradient(900px 480px at 88% 0%, rgba(248, 204, 0, 0.05), transparent 55%),
+        var(--bg-0);
+      color: var(--text-0);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .shell {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 18px 20px 46px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: linear-gradient(140deg, #146cc4 0%, #0f4e94 52%, #854c1e 52%, #5c3210 100%);
+      border: 1px solid var(--border-hi);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.2);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-sub {
+      color: var(--text-1);
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+
+    .hw-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-1);
+    }
+
+    .pill strong { color: var(--text-0); font-weight: 600; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .dot-green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot-amber { background: var(--amber); }
+    .dot-cyan { background: var(--cyan); }
+
+    /* Workspace Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(520px, 1.06fr) minmax(390px, 0.94fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1060px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(19, 29, 44, 0.94), rgba(11, 17, 27, 0.97));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .card-hd {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: rgba(17, 26, 39, 0.88);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.65px;
+      color: var(--text-1);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-body { padding: 14px; }
+
+    /* Controls & Buttons */
+    .seg-group {
+      display: inline-flex;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-1);
+      font-family: var(--sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .seg-btn:hover { color: var(--text-0); background: rgba(255,255,255,0.04); }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--accent-dim);
+      color: #e0f2fe;
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+    }
+
+    .chip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-1);
+      color: var(--text-1);
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: all 120ms ease;
+    }
+
+    .chip-btn:hover { border-color: var(--border-hi); color: var(--text-0); }
+    .chip-btn[aria-pressed="true"] {
+      background: rgba(56, 189, 248, 0.15);
+      border-color: rgba(56, 189, 248, 0.62);
+      color: #e0f2fe;
+    }
+
+    .copy-btn {
+      border: 1px solid var(--border-hi);
+      background: var(--bg-2);
+      color: var(--text-0);
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: var(--bg-3); }
+
+    .seg-btn:focus-visible, .chip-btn:focus-visible, .copy-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Preview Stage */
+    .stage-area {
+      display: grid;
+      grid-template-columns: auto 192px;
+      gap: 16px;
+      align-items: start;
+      justify-content: center;
+    }
+
+    @media (max-width: 740px) {
+      .stage-area { grid-template-columns: 1fr; justify-items: center; }
+    }
+
+    .device-bezel {
+      position: relative;
+      padding: 16px 14px 18px;
+      border-radius: 18px;
+      background: linear-gradient(160deg, #1b2432 0%, #0d121a 100%);
+      border: 1px solid #30445d;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .bezel-top {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-2);
+      letter-spacing: 0.45px;
+      padding: 0 2px;
+    }
+
+    .screen-frame {
+      position: relative;
+      background: #020407;
+      padding: 4px;
+      border-radius: 6px;
+      border: 1px solid #26364b;
+      box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.9);
+      overflow: hidden;
+    }
+
+    /* Scaled wrapper for exact 240x320 LVGL Screen */
+    .lv-scale-box {
+      position: relative;
+      width: calc(240px * var(--lv-scale, 1.5));
+      height: calc(320px * var(--lv-scale, 1.5));
+      overflow: hidden;
+    }
+
+    /* Exact 240x320 LVGL Root Container */
+    .lv-screen {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 240px;
+      height: 320px;
+      transform-origin: top left;
+      transform: scale(var(--lv-scale, 1.5));
+      background: #080c12;
+      color: #eef4fc;
+      font-family: var(--lv-font);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Zone 1: Top Status & HDG (240x28) */
+    .lv-top {
+      height: 28px;
+      flex: 0 0 28px;
+      background: #0b111a;
+      border-bottom: 1px solid #1e2c3e;
+      padding: 0 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .lv-mode-pill {
+      min-width: 42px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: #22e088;
+      color: #05110b;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .lv-hdg-wrap {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .lv-cardinal {
+      font-size: 10px;
+      font-weight: 600;
+      color: #6b829e;
+      width: 14px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lv-hdg-box {
+      width: 54px;
+      height: 20px;
+      border-radius: 4px;
+      background: #05080d;
+      border: 1px solid #30c8f8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lv-bat-wrap {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .lv-led {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22e088;
+      box-shadow: 0 0 5px rgba(34, 224, 136, 0.8);
+      flex-shrink: 0;
+    }
+
+    .lv-bat-txt {
+      font-size: 10px;
+      font-weight: 700;
+      color: #22e088;
+      font-variant-numeric: tabular-nums;
+      min-width: 25px;
+      text-align: right;
+    }
+
+    .lv-bar-mini {
+      width: 18px;
+      height: 6px;
+      border-radius: 2px;
+      background: #172334;
+      border: 1px solid #2b3f59;
+      overflow: hidden;
+      padding: 1px;
+    }
+
+    .lv-bar-mini-fill {
+      height: 100%;
+      width: 86%;
+      background: #22e088;
+      border-radius: 1px;
+    }
+
+    /* Zone 2: Primary Attitude Row (240x172) */
+    .lv-main {
+      height: 172px;
+      flex: 0 0 172px;
+      display: flex;
+      flex-direction: row;
+      background: #080c12;
+      position: relative;
+    }
+
+    .lv-side {
+      width: 42px;
+      flex: 0 0 42px;
+      height: 172px;
+      background: #0b111a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 2px 5px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .lv-side-left { border-right: 1px solid #1e2c3e; }
+    .lv-side-right { border-left: 1px solid #1e2c3e; }
+
+    .lv-side-hd {
+      text-align: center;
+      line-height: 1.1;
+      z-index: 2;
+    }
+
+    .lv-side-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: #30c8f8;
+      letter-spacing: 0.4px;
+    }
+
+    .lv-side-unit {
+      font-size: 8px;
+      color: #6b829e;
+      display: block;
+    }
+
+    .lv-tape-svg {
+      position: absolute;
+      inset: 24px 0 22px 0;
+      width: 42px;
+      height: 126px;
+      pointer-events: none;
+    }
+
+    .lv-readout-box {
+      z-index: 3;
+      width: 36px;
+      height: 24px;
+      border-radius: 4px;
+      background: #04070b;
+      border: 1px solid #d5e4f5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.65);
+    }
+
+    .lv-side-right .lv-readout-box {
+      width: 32px;
+      margin-right: 4px;
+      font-size: 12px;
+    }
+
+    .lv-side-foot {
+      z-index: 2;
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #a4b8d1;
+    }
+
+    .lv-horizon-host {
+      width: 156px;
+      flex: 0 0 156px;
+      height: 172px;
+      position: relative;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+      background: #05090e;
+    }
+
+    .lv-horizon-host:active { cursor: grabbing; }
+
+    .lv-horizon-svg {
+      width: 156px;
+      height: 172px;
+      display: block;
+    }
+
+    /* Zone 3: Auxiliary Deck (240x94) */
+    .lv-aux {
+      height: 94px;
+      flex: 0 0 94px;
+      background: #080c12;
+      border-top: 1px solid #1e2c3e;
+      padding: 5px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      overflow: hidden;
+    }
+
+    /* Aux Preset 1: Cards + Bars + Arc */
+    .lv-aux-row3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+      height: 39px;
+    }
+
+    .lv-mini-card {
+      background: #0e1622;
+      border: 1px solid #1f2f44;
+      border-radius: 5px;
+      padding: 3px 5px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .lv-mc-k {
+      font-size: 9px;
+      font-weight: 600;
+      color: #7890ad;
+      letter-spacing: 0.3px;
+      line-height: 1;
+    }
+
+    .lv-mc-v {
+      font-size: 13px;
+      font-weight: 700;
+      color: #eef4fc;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lv-aux-row2 {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 5px;
+      height: 40px;
+    }
+
+    .lv-bar-card {
+      background: #0e1622;
+      border: 1px solid #1f2f44;
+      border-radius: 5px;
+      padding: 4px 6px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .lv-bar-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .lv-bar-lbl {
+      display: flex;
+      justify-content: space-between;
+      font-size: 9px;
+      font-weight: 600;
+      color: #8aa2bf;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lv-bar-lbl span:last-child { color: #eef4fc; }
+
+    .lv-pbar {
+      height: 5px;
+      border-radius: 3px;
+      background: #172334;
+      overflow: hidden;
+    }
+
+    .lv-pbar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: #f8cc00;
+    }
+
+    .lv-arc-card {
+      background: #0e1622;
+      border: 1px solid #1f2f44;
+      border-radius: 5px;
+      padding: 3px 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .lv-led-col {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 9px;
+      font-weight: 600;
+      color: #9cb2cc;
+      line-height: 1;
+    }
+
+    .lv-led-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Aux Preset 2: Chart */
+    .lv-chart-box {
+      flex: 1;
+      background: #0d1521;
+      border: 1px solid #1f2f44;
+      border-radius: 6px;
+      padding: 4px 6px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .lv-chart-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 600;
+      color: #9cb2cc;
+      line-height: 1;
+    }
+
+    /* Aux Preset 3: 6-Cell Grid */
+    .lv-grid6 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      gap: 5px;
+      flex: 1;
+    }
+
+    /* Zone 4: Bottom Footer (240x26) */
+    .lv-foot {
+      height: 26px;
+      flex: 0 0 26px;
+      background: #060a0f;
+      border-top: 1px solid #1e2c3e;
+      padding: 0 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.2px;
+    }
+
+    /* Overlay Canvas on top of scaled LVGL Screen */
+    #lvOverlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    /* Right Stats Column inside Stage Card */
+    .side-metrics {
+      width: 192px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stat-card {
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+
+    .stat-k {
+      font-size: 10px;
+      color: var(--text-2);
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+    }
+
+    .stat-v {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-0);
+      margin-top: 2px;
+    }
+
+    .stat-sub {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-2);
+      margin-top: 1px;
+    }
+
+    .stat-good { color: var(--green); }
+    .stat-warn { color: var(--amber); }
+    .stat-bad { color: var(--red); }
+
+    .toggle-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Sliders Panel */
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .slider-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 14px;
+    }
+
+    @media (max-width: 560px) {
+      .slider-grid { grid-template-columns: 1fr; }
+    }
+
+    .ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .ctrl-hd {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 11.5px;
+    }
+
+    .ctrl-hd label { color: var(--text-1); }
+    .ctrl-hd output {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-0);
+    }
+
+    /* Accessible modern range slider */
+    input[type="range"] {
+      --slider-track-size: 5px;
+      --slider-thumb-size: 14px;
+      --slider-track-radius: 999px;
+      --slider-thumb-radius: 50%;
+      --slider-track-color: #243449;
+      --slider-fill-color: #38bdf8;
+      --slider-thumb-color: #e0f2fe;
+      --attr-min: 0;
+      --attr-max: 100;
+      --control-value: 50;
+      --slider-progress: calc(
+        (var(--control-value) - var(--attr-min)) /
+        (var(--attr-max) - var(--attr-min)) * 100%
+      );
+
+      appearance: none;
+      inline-size: 100%;
+      block-size: 24px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: linear-gradient(
+        to right,
+        var(--slider-fill-color) var(--slider-progress),
+        var(--slider-track-color) var(--slider-progress)
+      );
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+      border: 2px solid var(--slider-fill-color);
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+    }
+
+    input[type="range"]::-moz-range-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-track-color);
+    }
+
+    input[type="range"]::-moz-range-progress {
+      block-size: var(--slider-track-size);
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-fill-color);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      border: 2px solid var(--slider-fill-color);
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+    }
+
+    input[type="range"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    /* Callouts & Tables */
+    .callout {
+      padding: 11px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(7, 11, 17, 0.62);
+      margin-top: 12px;
+    }
+
+    .callout-accent {
+      border-color: rgba(56, 189, 248, 0.42);
+      background: rgba(12, 53, 82, 0.24);
+    }
+
+    .callout-green {
+      border-color: rgba(34, 224, 136, 0.38);
+      background: rgba(16, 78, 52, 0.18);
+    }
+
+    .callout h3 { margin: 0 0 6px; font-size: 13px; color: var(--text-0); }
+    .callout p, .callout ul { margin: 0; color: var(--text-1); }
+    .callout ul { padding-left: 18px; margin-top: 5px; }
+    .callout li { margin-bottom: 4px; }
+
+    .spec-section { margin-top: 18px; }
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 8px 12px;
+      background: rgba(17, 26, 39, 0.88);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab-panel { display: none; padding: 16px; }
+    .tab-panel.active { display: block; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th {
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+      background: rgba(7, 11, 17, 0.55);
+    }
+
+    td code, li code, p code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: rgba(56, 189, 248, 0.09);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #bae6fd;
+    }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+    .swatch {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid rgba(255,255,255,0.28);
+      vertical-align: -2px;
+      margin-right: 6px;
+    }
+
+    pre.code-block {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #05080d;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: #d7e7f9;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+
+    .badge-ok { background: rgba(34, 224, 136, 0.14); color: var(--green); border: 1px solid rgba(34, 224, 136, 0.35); }
+    .badge-info { background: rgba(56, 189, 248, 0.14); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-warn { background: rgba(248, 204, 0, 0.14); color: var(--amber); border: 1px solid rgba(248, 204, 0, 0.35); }
+    .muted { color: var(--text-2); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <path d="M2 10H7L10 13L13 10H18" stroke="#F8CC00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="10" cy="10" r="1.5" fill="#F8CC00"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ESP32-C3 240×320 LVGL 飞行姿态 &amp; 辅助显示设计稿</h1>
+          <div class="brand-sub">Pure LVGL 9.6 / rs_lvgl_ui 0.16 Native Widgets · Zero-Canvas RAM · Montserrat 10/12/14/16 · Handoff for Astra</div>
+        </div>
+      </div>
+      <div class="hw-pills">
+        <span class="pill"><span class="dot dot-green"></span>Panel <strong>240×320 (Portrait)</strong></span>
+        <span class="pill"><span class="dot dot-cyan"></span>Canvas RAM <strong>0 B</strong></span>
+        <span class="pill"><span class="dot dot-amber"></span>Partial Buf <strong id="hdrBuf">3840 px (16L)</strong></span>
+        <span class="pill">Format <strong id="hdrFmt">RGB565</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Left: 240x320 LVGL Live Prototype -->
+      <section class="card" aria-label="240×320 LVGL 原生控件原型预览">
+        <div class="card-hd">
+          <span class="card-title">240×320 LVGL 原生界面预览 (拖拽姿态球测试)</span>
+          <div class="seg-group" role="group" aria-label="姿态球渲染路径">
+            <button type="button" class="seg-btn" data-att="drawmain" aria-pressed="true">LVGL DRAW_MAIN (G5)</button>
+            <button type="button" class="seg-btn" data-att="vector" aria-pressed="false">纯 widget-line (HUD)</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="stage-area">
+            <div class="device-bezel">
+              <div class="bezel-top">
+                <span>240 × 320 · LVGL 9.6</span>
+                <span id="scaleLabel">1.5× (360×480)</span>
+              </div>
+              <div class="screen-frame">
+                <div class="lv-scale-box" id="scaleBox" style="--lv-scale: 1.5">
+                  <!-- Exact 240x320 LVGL Screen Tree -->
+                  <div class="lv-screen" id="lvScreen">
+                    <!-- Zone 1: Top Status & Heading (240x28) -->
+                    <div class="lv-top">
+                      <span class="lv-mode-pill" id="lvModePill">STAB</span>
+                      <div class="lv-hdg-wrap">
+                        <span class="lv-cardinal" id="lvHdgL">W</span>
+                        <span class="lv-hdg-box" id="lvHdgVal">274°</span>
+                        <span class="lv-cardinal" id="lvHdgR">N</span>
+                      </div>
+                      <div class="lv-bat-wrap">
+                        <span class="lv-led" id="lvLinkLed"></span>
+                        <span class="lv-bat-txt" id="lvBatTxt">86%</span>
+                        <div class="lv-bar-mini"><div class="lv-bar-mini-fill" id="lvBatBar"></div></div>
+                      </div>
+                    </div>
+
+                    <!-- Zone 2: Primary Attitude Row (240x172) -->
+                    <div class="lv-main">
+                      <!-- Left Strip: IAS (42x172) -->
+                      <div class="lv-side lv-side-left">
+                        <div class="lv-side-hd">
+                          <span class="lv-side-title">IAS</span>
+                          <span class="lv-side-unit">KT</span>
+                        </div>
+                        <svg class="lv-tape-svg" id="svgIasTape" viewBox="0 0 42 126"></svg>
+                        <div class="lv-readout-box" id="lvIasBox">64</div>
+                        <div class="lv-side-foot" id="lvGsFoot">GS 61</div>
+                      </div>
+
+                      <!-- Center Attitude Viewport (156x172) -->
+                      <div class="lv-horizon-host" id="horizonHost" title="按住左键拖拽直接控制 Pitch / Roll">
+                        <svg class="lv-horizon-svg" id="svgHorizon" viewBox="0 0 156 172"></svg>
+                      </div>
+
+                      <!-- Right Strip: ALT + VSI (42x172) -->
+                      <div class="lv-side lv-side-right">
+                        <div class="lv-side-hd">
+                          <span class="lv-side-title">ALT</span>
+                          <span class="lv-side-unit">M</span>
+                        </div>
+                        <svg class="lv-tape-svg" id="svgAltTape" viewBox="0 0 42 126"></svg>
+                        <div class="lv-readout-box" id="lvAltBox">148</div>
+                        <div class="lv-side-foot" id="lvVsiFoot">+2.4</div>
+                      </div>
+                    </div>
+
+                    <!-- Zone 3: Auxiliary Telemetry Deck (240x94) -->
+                    <div class="lv-aux" id="lvAux">
+                      <!-- Rendered dynamically per Aux Preset (Cards+Bars+Arc / Chart / 6-Grid) -->
+                    </div>
+
+                    <!-- Zone 4: Bottom Footer (240x26) -->
+                    <div class="lv-foot" id="lvFoot">
+                      <span style="color:#22e088" id="ft1">30 FPS</span>
+                      <span style="color:#30c8f8" id="ft2">14 ms</span>
+                      <span style="color:#a4b8d1" id="ft3">11 FL</span>
+                      <span style="color:#f8cc00" id="ft4">HEAP 198K</span>
+                    </div>
+                  </div>
+                  <canvas id="lvOverlay" width="360" height="480"></canvas>
+                </div>
+              </div>
+              <div class="bezel-top">
+                <span id="bezelRenderTag">LV_EVENT_DRAW_MAIN · 0B CANVAS</span>
+                <span id="cursorCoord">xy: --, --</span>
+              </div>
+            </div>
+
+            <!-- Hardware & Optimization Telemetry Sidebar -->
+            <aside class="side-metrics" aria-label="240×320 LVGL 渲染预算">
+              <div class="stat-card">
+                <div class="stat-k">LVGL Canvas RAM</div>
+                <div class="stat-v stat-good">0 B</div>
+                <div class="stat-sub">对比 ARGB8888 Canvas 省 107 KB</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-k">Active Nodes (固定树)</div>
+                <div class="stat-v" id="stNodes">24 nodes</div>
+                <div class="stat-sub">0 create / 0 delete per frame</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-k">Dirty Area / 76,800px</div>
+                <div class="stat-v" id="stDirtyArea">38.4%</div>
+                <div class="stat-sub" id="stDirtyPx">29,480 px/frame</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-k">Partial Flush Tiles</div>
+                <div class="stat-v" id="stFlushes">11 / 20</div>
+                <div class="stat-sub" id="stTileDetail">16 lines · 7.5 KB buf</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-k">SPI Bus @40MHz</div>
+                <div class="stat-v" id="stSpiMs">11.8 ms</div>
+                <div class="stat-sub" id="stTxBytes">58.9 KB/frame (RGB565)</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-k">Est. C3 Frame Time</div>
+                <div class="stat-v stat-good" id="stFrameMs">~24 ms</div>
+                <div class="stat-sub">RV32IMC 软件渲染估算</div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Display & Overlay Toggles -->
+          <div class="toggle-row">
+            <div class="seg-group" role="group" aria-label="辅助区预设">
+              <button type="button" class="seg-btn" data-aux="mixed" aria-pressed="true">辅助区: 仪表+Bar+Arc</button>
+              <button type="button" class="seg-btn" data-aux="chart" aria-pressed="false">辅助区: LVGL Chart</button>
+              <button type="button" class="seg-btn" data-aux="grid" aria-pressed="false">辅助区: 6格 Grid</button>
+            </div>
+            <div class="seg-group" role="group" aria-label="缩放比例">
+              <button type="button" class="seg-btn" data-scale="1" aria-pressed="false">1:1 实寸</button>
+              <button type="button" class="seg-btn" data-scale="1.5" aria-pressed="true">1.5×</button>
+              <button type="button" class="seg-btn" data-scale="2" aria-pressed="false">2×</button>
+            </div>
+            <div class="seg-group" role="group" aria-label="LVGL 局部缓冲行数">
+              <button type="button" class="seg-btn" data-buf="1920" aria-pressed="false">8L (1920px)</button>
+              <button type="button" class="seg-btn" data-buf="3840" aria-pressed="true">16L (3840px)</button>
+              <button type="button" class="seg-btn" data-buf="7680" aria-pressed="false">32L (7680px)</button>
+            </div>
+            <div class="seg-group" role="group" aria-label="像素格式">
+              <button type="button" class="seg-btn" data-fmt="rgb565" aria-pressed="true">RGB565</button>
+              <button type="button" class="seg-btn" data-fmt="rgb888" aria-pressed="false">RGB888</button>
+            </div>
+            <div class="seg-group" role="group" aria-label="底栏模式">
+              <button type="button" class="seg-btn" data-foot="perf" aria-pressed="true">底栏: C3 性能</button>
+              <button type="button" class="seg-btn" data-foot="aux" aria-pressed="false">底栏: 链路/GPS</button>
+            </div>
+            <button type="button" class="chip-btn" id="btnOverlayDirty" aria-pressed="false">LVGL 脏区 Tile</button>
+            <button type="button" class="chip-btn" id="btnOverlayTree" aria-pressed="false">Astra 控件分区框</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Flight Simulator Controls -->
+      <section class="card" aria-label="飞行测试激励与控制">
+        <div class="card-hd">
+          <span class="card-title">测试激励场景 (Flight &amp; LVGL Benchmark)</span>
+          <button type="button" class="copy-btn" id="btnReset">归零姿态</button>
+        </div>
+        <div class="card-body">
+          <div class="scenario-grid" role="group" aria-label="自动测试场景">
+            <button type="button" class="chip-btn" data-scene="cruise" aria-pressed="true">巡航动态</button>
+            <button type="button" class="chip-btn" data-scene="acro" aria-pressed="false">特技高压</button>
+            <button type="button" class="chip-btn" data-scene="idle" aria-pressed="false">仅数值刷新</button>
+            <button type="button" class="chip-btn" data-scene="warn" aria-pressed="false">失速/告警</button>
+            <button type="button" class="chip-btn" data-scene="manual" aria-pressed="false">手动控制</button>
+          </div>
+
+          <div class="slider-grid">
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slPitch">Pitch 俯仰角</label><output id="outPitch" for="slPitch">+6.0°</output></div>
+              <input id="slPitch" type="range" min="-45" max="45" step="0.5" value="6">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slRoll">Roll 横滚角</label><output id="outRoll" for="slRoll">-12.0°</output></div>
+              <input id="slRoll" type="range" min="-90" max="90" step="0.5" value="-12">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slHdg">HDG 航向角</label><output id="outHdg" for="slHdg">274°</output></div>
+              <input id="slHdg" type="range" min="0" max="359" step="1" value="274">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slIas">IAS 空速 (kt)</label><output id="outIas" for="slIas">64</output></div>
+              <input id="slIas" type="range" min="0" max="160" step="1" value="64">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slAlt">ALT 高度 (m)</label><output id="outAlt" for="slAlt">148</output></div>
+              <input id="slAlt" type="range" min="0" max="999" step="1" value="148">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slVsi">VSI 升降率 (m/s)</label><output id="outVsi" for="slVsi">+2.4</output></div>
+              <input id="slVsi" type="range" min="-9.9" max="9.9" step="0.1" value="2.4">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slSlip">SLIP 侧滑球</label><output id="outSlip" for="slSlip">0.00</output></div>
+              <input id="slSlip" type="range" min="-1" max="1" step="0.05" value="0">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slThr">THR 油门 (%)</label><output id="outThr" for="slThr">72%</output></div>
+              <input id="slThr" type="range" min="0" max="100" step="1" value="72">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slBat">BAT 电量 (%)</label><output id="outBat" for="slBat">86%</output></div>
+              <input id="slBat" type="range" min="0" max="100" step="1" value="86">
+            </div>
+            <div class="ctrl">
+              <div class="ctrl-hd"><label for="slG">G-Load 过载</label><output id="outG" for="slG">1.15G</output></div>
+              <input id="slG" type="range" min="0" max="4" step="0.05" value="1.15">
+            </div>
+          </div>
+
+          <div class="callout callout-green">
+            <h3>为什么 240×320 必须走「零 Canvas + 原生 LVGL 控件」？</h3>
+            <ul>
+              <li><strong>内存铁律</strong>：在 240×320 上，哪怕只给中间 <code>156×172</code> 开一个 <code>rs_lvgl_ui::Canvas</code>（ARGB8888 4B/px），就需要 <strong>107.3 KiB 连续堆</strong>——在 C3 上直接 OOM。</li>
+              <li><strong>零缓冲方案</strong>：用 <code>Custom</code> 挂 <code>LV_EVENT_DRAW_MAIN</code>，在 LVGL 分块刷每个 16 行 Tile 时直接调 <code>lv_draw_triangle</code> / <code>lv_draw_line</code>；或切换为 <strong>纯 <code>widget-line</code> + <code>widget-arc</code></strong>，Canvas RAM 恒为 <strong>0 B</strong>。</li>
+              <li><strong>真压测价值</strong>：顶栏、侧边数值盒、下方 <code>ProgressBar / Arc / Led / Chart / Grid</code> 全部是标准 <code>rs_lvgl_ui</code> 节点，能真实压测 reconciler、style delta、字体渲染与脏矩形裁剪。</li>
+            </ul>
+          </div>
+
+          <div class="callout callout-accent">
+            <h3>建议给 Astra 的 3 组对照压测</h3>
+            <ul>
+              <li><strong>对照 1（姿态渲染路径）</strong>：<code>LV_EVENT_DRAW_MAIN</code>（蓝天/棕地多边形） vs <code>纯 widget-line</code>（无自定义 C 回调）。</li>
+              <li><strong>对照 2（动态局部刷新）</strong>：<code>特技高压</code>（全姿态+侧条动） vs <code>仅数值刷新</code>（姿态区 0 失效，仅文字盒与 Bar 局部重绘）。</li>
+              <li><strong>对照 3（辅助区控件组合）</strong>：<code>仪表+Bar+Arc</code> vs <code>LVGL Chart 实时波形</code> vs <code>6格 Grid 文本刷新</code>。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Engineering Handoff Specs -->
+    <section class="card spec-section" aria-label="LVGL 240×320 工程交接规范">
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="seg-btn" role="tab" data-tab="tree" aria-selected="true" aria-pressed="true">1. 240×320 LVGL 控件树与字号规范</button>
+        <button type="button" class="seg-btn" role="tab" data-tab="oss" aria-selected="false" aria-pressed="false">2. 开源社区设计对照</button>
+        <button type="button" class="seg-btn" role="tab" data-tab="rust" aria-selected="false" aria-pressed="false">3. Astra Rust 代码骨架 (rs_lvgl_ui 0.16)</button>
+      </div>
+
+      <!-- Tab 1: Widget Tree & Fonts -->
+      <div class="tab-panel active" id="tab-tree">
+        <div class="two-col">
+          <div>
+            <h3 style="margin:0 0 8px;font-size:13px">竖屏 240×320 分区与对应 <code>rs_lvgl_ui</code> 控件</h3>
+            <table>
+              <thead>
+                <tr><th>分区</th><th>尺寸 (px)</th><th>LVGL / rs_lvgl_ui 控件</th><th>字体 &amp; 刷新特点</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Zone 1 顶栏</strong></td>
+                  <td><code>240 × 28</code></td>
+                  <td><code>row</code> + 模式 <code>label</code> + 航向盒 <code>container/label</code> + <code>led</code> + <code>progress_bar</code></td>
+                  <td><code>Montserrat 10 / 14</code>；仅航向/电量变动时局部失效</td>
+                </tr>
+                <tr>
+                  <td><strong>Zone 2L 空速条</strong></td>
+                  <td><code>42 × 172</code></td>
+                  <td>不透明 <code>column</code> + 刻度(<code>scale</code>/<code>custom</code>) + 读数盒 <code>label</code></td>
+                  <td><code>Montserrat 10 / 14</code>；与姿态球零重叠，无 Alpha 混色</td>
+                </tr>
+                <tr>
+                  <td><strong>Zone 2C 姿态球</strong></td>
+                  <td><code>156 × 172</code></td>
+                  <td><code>custom</code> (<code>LV_EVENT_DRAW_MAIN</code>) 或 <code>container</code> + <code>line</code> + <code>arc</code></td>
+                  <td><strong>0 B Canvas</strong>；走 LVGL 原生局部 Tile 矢量渲染</td>
+                </tr>
+                <tr>
+                  <td><strong>Zone 2R 高度+VSI</strong></td>
+                  <td><code>42 × 172</code></td>
+                  <td>不透明 <code>column</code> + 读数盒 <code>label</code> + 垂直 VSI <code>progress_bar</code></td>
+                  <td><code>Montserrat 10 / 12</code>；独立不透明侧条</td>
+                </tr>
+                <tr>
+                  <td><strong>Zone 3 辅助区</strong></td>
+                  <td><code>240 × 94</code></td>
+                  <td>3 选 1：<code>Card + ProgressBar + Arc + Led</code> / <code>Chart</code> / <code>2×3 Grid</code></td>
+                  <td><code>Montserrat 10 / 14</code>；重点压测多控件增量更新</td>
+                </tr>
+                <tr>
+                  <td><strong>Zone 4 底栏</strong></td>
+                  <td><code>240 × 26</code></td>
+                  <td><code>row</code> + 4 个固定 key <code>label</code>（FPS / ms / Flush / Heap）</td>
+                  <td><code>Montserrat 10</code>；实时展示 C3 帧指标</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <h3 style="margin:0 0 8px;font-size:13px">LVGL 原生字体与高对比色板（RGB565 无色带）</h3>
+            <table>
+              <thead>
+                <tr><th>用途 / 语义</th><th>配置 / 色值</th><th>说明</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>字号阶梯</strong></td><td><code>font-montserrat-10</code><br><code>font-montserrat-12</code><br><code>font-montserrat-14</code></td><td>仅启用 10/12/14 三个常用字号（关闭 28/48 省 Flash），全部使用等宽/清晰数字排版</td></tr>
+                <tr><td><span class="swatch" style="background:#080c12"></span>Root / Panel</td><td><code>Color::rgb(8, 12, 18)</code><br><code>Color::rgb(14, 22, 34)</code></td><td>纯不透明深色底，禁用全局阴影 <code>shadow_width</code> 以省 CPU</td></tr>
+                <tr><td><span class="swatch" style="background:#146cc4"></span>Sky Blue</td><td><code>Color::rgb(20, 108, 196)</code></td><td>Garmin G5 航空天空蓝（<code>DRAW_MAIN</code> 多边形填充）</td></tr>
+                <tr><td><span class="swatch" style="background:#854c1e"></span>Earth Brown</td><td><code>Color::rgb(133, 76, 30)</code></td><td>航空大地棕，与天空蓝在 RGB565 下边界锐利</td></tr>
+                <tr><td><span class="swatch" style="background:#f8cc00"></span>Reticle Amber</td><td><code>Color::rgb(248, 204, 0)</code></td><td>固定飞机准星、滚转指针、油门条</td></tr>
+                <tr><td><span class="swatch" style="background:#22e088"></span>Nominal / Alert</td><td><code>Color::rgb(34, 224, 136)</code><br><code>Color::rgb(248, 72, 72)</code></td><td>正常状态绿 / 超限告警红（±28° 俯仰、±45° 滚转、低电）</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: OSS References -->
+      <div class="tab-panel" id="tab-oss">
+        <table>
+          <thead>
+            <tr><th>开源社区参考</th><th>适合 240×320 LVGL 的亮点</th><th>适配改造点</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Garmin G5 / <code>ccrawford/CC_G5</code></strong></td>
+              <td>最经典的紧凑玻璃座舱构图：顶滚转弧+侧滑块、中央蓝天棕地+黄准星、左右空速/高度读数盒</td>
+              <td>将 320×240 横屏重构为 <strong>240×320 竖屏</strong>：上方 200px 完整保留标准 PFD，下方 120px 专供辅助仪表/波形/性能条</td>
+            </tr>
+            <tr>
+              <td><strong>Dynon D3 Pocket Panel</strong></td>
+              <td>竖向手持便携 EFIS 比例、大号清晰数字盒与高反差天地分界</td>
+              <td>读数盒直接用 LVGL <code>container(radius: 4, border: 1)</code> + <code>Montserrat 14</code>，省去复杂滚动鼓面动画</td>
+            </tr>
+            <tr>
+              <td><strong><code>QFlightInstruments</code> (<code>qfi_EADI</code>)</strong></td>
+              <td>标准俯仰梯视觉编码（正角实线+折耳、负角虚线）、VSI 垂直指示条</td>
+              <td>保留正实负虚编码规范，在 <code>LV_EVENT_DRAW_MAIN</code> 中用 Q12 定点 sin/cos 计算端点，直接调 <code>lv_draw_line</code></td>
+            </tr>
+            <tr>
+              <td><strong>Betaflight / iNav HUD</strong></td>
+              <td>纯矢量线条 HUD，无需大面积天地填充，极低重绘负担</td>
+              <td>对应顶部的 <strong>「纯 widget-line (HUD)」</strong> 切换，给 Astra 零自定义 C 回调的纯声明式对照组</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Tab 3: Astra Rust Blueprint -->
+      <div class="tab-panel" id="tab-rust">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span class="muted" style="font-size:12px">面向 <code>rs_lvgl_ui 0.16</code> 的 240×320 固定骨架树蓝图（零 Canvas、零每帧节点增删）：</span>
+          <button type="button" class="copy-btn" id="btnCopyRust">复制 Rust 蓝图</button>
+        </div>
+        <pre class="code-block" id="rustCode"></pre>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const SCREEN_W = 240;
+      const SCREEN_H = 320;
+      const NS = 'http://www.w3.org/2000/svg';
+
+      const state = {
+        attMode: 'drawmain', // 'drawmain' | 'vector'
+        auxMode: 'mixed',    // 'mixed' | 'chart' | 'grid'
+        footMode: 'perf',    // 'perf' | 'aux'
+        scale: 1.5,          // 1 | 1.5 | 2
+        bufPx: 3840,         // 1920 (8L) | 3840 (16L) | 7680 (32L)
+        fmt: 'rgb565',       // 'rgb565' | 'rgb888'
+        scene: 'cruise',     // 'cruise' | 'acro' | 'idle' | 'warn' | 'manual'
+        showDirty: false,
+        showTree: false,
+        pitch: 6.0,
+        roll: -12.0,
+        hdg: 274,
+        ias: 64,
+        alt: 148,
+        vsi: 2.4,
+        slip: 0.0,
+        thr: 72,
+        bat: 86,
+        gLoad: 1.15,
+        tick: 0
+      };
+
+      const prevSnap = { pitch: 0, roll: 0, hdg: 0, ias: 0, alt: 0, vsi: 0, thr: 0, bat: 0, gLoad: 0 };
+      const histRoll = new Array(32).fill(0);
+      const histPitch = new Array(32).fill(0);
+
+      function svgEl(tag, attrs = {}) {
+        const el = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+        return el;
+      }
+
+      // 1. Render Center Attitude SVG (156x172) — faithful to LVGL LV_EVENT_DRAW_MAIN / widget-line
+      function renderHorizon() {
+        const svg = document.getElementById('svgHorizon');
+        const W = 156, H = 172, cx = 78, cy = 86;
+        const pxPerDeg = 2.45;
+        const isVec = state.attMode === 'vector';
+        const rad = (-state.roll * Math.PI) / 180;
+        const cosR = Math.cos(rad);
+        const sinR = Math.sin(rad);
+
+        const toScr = (lx, ly) => {
+          const py = ly + state.pitch * pxPerDeg;
+          return [cx + lx * cosR - py * sinR, cy + lx * sinR + py * cosR];
+        };
+
+        const parts = [];
+        parts.push(`<defs>
+          <clipPath id="attClip"><rect x="0" y="0" width="${W}" height="${H}"/></clipPath>
+          <clipPath id="ladderClip"><rect x="18" y="28" width="120" height="116" rx="4"/></clipPath>
+        </defs>`);
+
+        if (!isVec) {
+          // Sky & Ground rotated polygons (mirrors LVGL lv_draw_triangle / rotated rect in DRAW_MAIN)
+          const big = 320;
+          const [s1x, s1y] = toScr(-big, -big);
+          const [s2x, s2y] = toScr(big, -big);
+          const [h1x, h1y] = toScr(-big, 0);
+          const [h2x, h2y] = toScr(big, 0);
+          const [g1x, g1y] = toScr(-big, big);
+          const [g2x, g2y] = toScr(big, big);
+
+          parts.push(`<g clip-path="url(#attClip)">`);
+          parts.push(`<polygon points="${s1x},${s1y} ${s2x},${s2y} ${h2x},${h2y} ${h1x},${h1y}" fill="#146cc4"/>`);
+          parts.push(`<polygon points="${h1x},${h1y} ${h2x},${h2y} ${g2x},${g2y} ${g1x},${g1y}" fill="#854c1e"/>`);
+          parts.push(`<line x1="${h1x}" y1="${h1y}" x2="${h2x}" y2="${h2y}" stroke="#ffffff" stroke-width="1.6"/>`);
+          parts.push(`</g>`);
+        } else {
+          // Pure widget-line vector HUD on opaque black
+          const [h1x, h1y] = toScr(-120, 0);
+          const [h2x, h2y] = toScr(120, 0);
+          parts.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#05090e"/>`);
+          parts.push(`<g clip-path="url(#attClip)">`);
+          parts.push(`<line x1="${h1x}" y1="${h1y}" x2="${h2x}" y2="${h2y}" stroke="#22e088" stroke-width="1.5"/>`);
+          parts.push(`</g>`);
+        }
+
+        // Pitch Ladder (QFlightInstruments solid above / dashed below with horizon ticks & degree labels)
+        const lineCol = isVec ? '#22e088' : '#ffffff';
+        parts.push(`<g clip-path="url(#ladderClip)">`);
+        for (let deg = -30; deg <= 30; deg += 5) {
+          if (deg === 0) continue;
+          const major = (deg % 10) === 0;
+          const half = major ? 24 : 11;
+          const ly = -deg * pxPerDeg;
+          const [x0, y0] = toScr(-half, ly);
+          const [x1, y1] = toScr(half, ly);
+          const dash = deg < 0 ? ' stroke-dasharray="4 3"' : '';
+          parts.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${lineCol}" stroke-width="${major ? 1.4 : 1}"${dash}/>`);
+          if (major) {
+            const tick = deg > 0 ? 4.5 : -4.5;
+            const [tx0, ty0] = toScr(-half, ly + tick);
+            const [tx1, ty1] = toScr(half, ly + tick);
+            parts.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${tx0.toFixed(1)}" y2="${ty0.toFixed(1)}" stroke="${lineCol}" stroke-width="1.4"/>`);
+            parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${tx1.toFixed(1)}" y2="${ty1.toFixed(1)}" stroke="${lineCol}" stroke-width="1.4"/>`);
+            const [lx, lyTxt] = toScr(half + 9, ly + 3);
+            parts.push(`<text x="${lx.toFixed(1)}" y="${lyTxt.toFixed(1)}" fill="${lineCol}" font-size="9" font-weight="700" text-anchor="middle">${Math.abs(deg)}</text>`);
+          }
+        }
+        parts.push(`</g>`);
+
+        // Extreme Attitude Warning Chevrons (Garmin G5 / MicroPilot style)
+        const extreme = Math.abs(state.pitch) >= 28 || Math.abs(state.roll) >= 45;
+        if (extreme && (state.tick % 16) < 11) {
+          const wy = state.pitch >= 0 ? 34 : 142;
+          const dir = state.pitch >= 0 ? 1 : -1;
+          parts.push(`<polyline points="${cx - 12},${wy} ${cx},${wy + dir * 10} ${cx + 12},${wy}" fill="none" stroke="#f84848" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`);
+          parts.push(`<polyline points="${cx - 12},${wy + dir * 6} ${cx},${wy + dir * 16} ${cx + 12},${wy + dir * 6}" fill="none" stroke="#f84848" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`);
+        }
+
+        // Top Roll Bank Arc (±60, ±45, ±30, ±20, ±10, 0)
+        const arcR = 66;
+        const arcCy = 76;
+        parts.push(`<path d="M ${cx - Math.sin(Math.PI / 3) * arcR} ${arcCy - Math.cos(Math.PI / 3) * arcR} A ${arcR} ${arcR} 0 0 1 ${cx + Math.sin(Math.PI / 3) * arcR} ${arcCy - Math.cos(Math.PI / 3) * arcR}" fill="none" stroke="${isVec ? '#1a5a3a' : 'rgba(255,255,255,0.45)'}" stroke-width="1.2"/>`);
+        const bankMarks = [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60];
+        for (const a of bankMarks) {
+          const ar = (a * Math.PI) / 180;
+          const len = (a === 0 || Math.abs(a) === 30 || Math.abs(a) === 60) ? 6 : 4;
+          const x0 = cx + Math.sin(ar) * (arcR - len);
+          const y0 = arcCy - Math.cos(ar) * (arcR - len);
+          const x1 = cx + Math.sin(ar) * arcR;
+          const y1 = arcCy - Math.cos(ar) * arcR;
+          const col = a === 0 ? '#f8cc00' : (Math.abs(a) >= 45 ? '#f84848' : lineCol);
+          parts.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${col}" stroke-width="${a === 0 ? 2 : 1.3}"/>`);
+        }
+
+        // Moving Bank Triangle + Slip/Skid Bar
+        const bClamped = Math.max(-60, Math.min(60, state.roll));
+        const br = (bClamped * Math.PI) / 180;
+        const bx = cx + Math.sin(br) * (arcR - 9);
+        const by = arcCy - Math.cos(br) * (arcR - 9);
+        const slipX = state.slip * 8;
+        parts.push(`<g transform="translate(${bx.toFixed(1)},${by.toFixed(1)}) rotate(${bClamped.toFixed(1)})">
+          <polygon points="0,-4 -4.5,3 4.5,3" fill="#f8cc00" stroke="#05080d" stroke-width="0.9"/>
+          <rect x="${(-5 + slipX).toFixed(1)}" y="5" width="10" height="3" rx="1" fill="#ffffff" stroke="#05080d" stroke-width="0.8"/>
+        </g>`);
+
+        // Fixed Center Aircraft Reference Reticle (Amber with dark outline for max contrast)
+        parts.push(`<g>
+          <path d="M ${cx - 34} ${cy} H ${cx - 11} V ${cy + 6}" fill="none" stroke="#05080d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M ${cx + 34} ${cy} H ${cx + 11} V ${cy + 6}" fill="none" stroke="#05080d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M ${cx - 34} ${cy} H ${cx - 11} V ${cy + 6}" fill="none" stroke="#f8cc00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M ${cx + 34} ${cy} H ${cx + 11} V ${cy + 6}" fill="none" stroke="#f8cc00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="${cx - 3}" y="${cy - 3}" width="6" height="6" rx="1.5" fill="#f8cc00" stroke="#05080d" stroke-width="1.2"/>
+        </g>`);
+
+        // Subtle inner frame
+        parts.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="${isVec ? '#174832' : '#1e2c3e'}" stroke-width="1"/>`);
+
+        svg.innerHTML = parts.join('');
+      }
+
+      // 2. Render Left IAS & Right ALT+VSI SVG Tapes
+      function renderTapes() {
+        const iasSvg = document.getElementById('svgIasTape');
+        const iasParts = [];
+        const ias = state.ias;
+        const baseIas = Math.floor(ias / 5) * 5;
+        for (let v = baseIas - 30; v <= baseIas + 30; v += 5) {
+          if (v < 0) continue;
+          const y = 63 - (v - ias) * 2.3;
+          if (y < 4 || y > 122) continue;
+          const major = (v % 10) === 0;
+          iasParts.push(`<line x1="${major ? 32 : 36}" y1="${y.toFixed(1)}" x2="41" y2="${y.toFixed(1)}" stroke="${major ? '#c8daf0' : '#4a627d'}" stroke-width="1.2"/>`);
+          if (major && Math.abs(y - 63) > 16) {
+            iasParts.push(`<text x="29" y="${(y + 3).toFixed(1)}" fill="#7f96b3" font-size="9" font-weight="600" text-anchor="end">${v}</text>`);
+          }
+        }
+        iasSvg.innerHTML = iasParts.join('');
+
+        const altSvg = document.getElementById('svgAltTape');
+        const altParts = [];
+        const alt = state.alt;
+        const baseAlt = Math.floor(alt / 10) * 10;
+        for (let v = baseAlt - 60; v <= baseAlt + 60; v += 10) {
+          if (v < 0) continue;
+          const y = 63 - (v - alt) * 1.15;
+          if (y < 4 || y > 122) continue;
+          const major = (v % 20) === 0;
+          altParts.push(`<line x1="1" y1="${y.toFixed(1)}" x2="${major ? 9 : 6}" y2="${y.toFixed(1)}" stroke="${major ? '#c8daf0' : '#4a627d'}" stroke-width="1.2"/>`);
+          if (major && Math.abs(y - 63) > 16) {
+            altParts.push(`<text x="11" y="${(y + 3).toFixed(1)}" fill="#7f96b3" font-size="8.5" font-weight="600" text-anchor="start">${v}</text>`);
+          }
+        }
+        // VSI vertical bar along x=36..40 (height 106, center 63)
+        altParts.push(`<rect x="36" y="10" width="4" height="106" rx="2" fill="#172334"/>`);
+        altParts.push(`<line x1="34" y1="63" x2="41" y2="63" stroke="#6b829e" stroke-width="1"/>`);
+        const vsiH = Math.min(50, Math.abs(state.vsi) * 5.2);
+        if (state.vsi >= 0) {
+          altParts.push(`<rect x="36" y="${(63 - vsiH).toFixed(1)}" width="4" height="${vsiH.toFixed(1)}" rx="1.5" fill="#22e088"/>`);
+        } else {
+          altParts.push(`<rect x="36" y="63" width="4" height="${vsiH.toFixed(1)}" rx="1.5" fill="#f8cc00"/>`);
+        }
+        altSvg.innerHTML = altParts.join('');
+      }
+
+      // 3. Render Auxiliary Zone (240x94) — 3 LVGL Widget Presets
+      function renderAuxDeck() {
+        const aux = document.getElementById('lvAux');
+        const rollStr = `${state.roll >= 0 ? '+' : ''}${state.roll.toFixed(1)}°`;
+        const pitchStr = `${state.pitch >= 0 ? '+' : ''}${state.pitch.toFixed(1)}°`;
+        const gStr = `${state.gLoad.toFixed(2)}G`;
+        const gCol = state.gLoad > 2.2 ? '#f8cc00' : '#30c8f8';
+        const batCol = state.bat <= 20 ? '#f84848' : (state.bat <= 40 ? '#f8cc00' : '#22e088');
+        const volts = (10.2 + (state.bat / 100) * 2.4).toFixed(1);
+
+        if (state.auxMode === 'mixed') {
+          // Arc gauge path for Throttle/Turn indicator (mirrors LVGL widget-arc)
+          const r = 13, cx = 17, cy = 18;
+          const circ = 2 * Math.PI * r;
+          const arcSpan = circ * 0.75;
+          const fillLen = arcSpan * (state.thr / 100);
+          aux.innerHTML = `
+            <div class="lv-aux-row3">
+              <div class="lv-mini-card"><span class="lv-mc-k">ROLL</span><span class="lv-mc-v">${rollStr}</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">PITCH</span><span class="lv-mc-v">${pitchStr}</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">G-LOAD</span><span class="lv-mc-v" style="color:${gCol}">${gStr}</span></div>
+            </div>
+            <div class="lv-aux-row2">
+              <div class="lv-bar-card">
+                <div class="lv-bar-item">
+                  <div class="lv-bar-lbl"><span>THR</span><span>${Math.round(state.thr)}%</span></div>
+                  <div class="lv-pbar"><div class="lv-pbar-fill" style="width:${Math.round(state.thr)}%;background:#f8cc00"></div></div>
+                </div>
+                <div class="lv-bar-item">
+                  <div class="lv-bar-lbl"><span>BAT</span><span>${volts}V</span></div>
+                  <div class="lv-pbar"><div class="lv-pbar-fill" style="width:${Math.round(state.bat)}%;background:${batCol}"></div></div>
+                </div>
+              </div>
+              <div class="lv-arc-card">
+                <svg width="34" height="34" viewBox="0 0 34 34">
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1a283b" stroke-width="3.2" stroke-dasharray="${arcSpan.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#30c8f8" stroke-width="3.2" stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                  <text x="${cx}" y="${cy + 3}" fill="#eef4fc" font-size="8.5" font-weight="700" text-anchor="middle">${Math.round(state.thr)}</text>
+                </svg>
+                <div class="lv-led-col">
+                  <div class="lv-led-row"><span class="lv-led" style="width:6px;height:6px;background:#22e088"></span>GPS 14</div>
+                  <div class="lv-led-row"><span class="lv-led" style="width:6px;height:6px;background:#30c8f8"></span>IMU OK</div>
+                  <div class="lv-led-row"><span class="lv-led" style="width:6px;height:6px;background:${state.bat <= 20 ? '#f84848' : '#22e088'}"></span>RF -62</div>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (state.auxMode === 'chart') {
+          const w = 216, h = 58, mid = 29;
+          const ptsRoll = histRoll.map((v, i) => `${(i / (histRoll.length - 1)) * w},${mid - (v / 75) * 24}`).join(' ');
+          const ptsPitch = histPitch.map((v, i) => `${(i / (histPitch.length - 1)) * w},${mid - (v / 45) * 24}`).join(' ');
+          aux.innerHTML = `
+            <div class="lv-chart-box">
+              <div class="lv-chart-hd">
+                <span>LVGL CHART · ATTITUDE TRACE</span>
+                <span><span style="color:#30c8f8">■ ROLL</span> &nbsp;<span style="color:#f8cc00">■ PITCH</span></span>
+              </div>
+              <svg width="216" height="58" viewBox="0 0 216 58" style="display:block">
+                <line x1="0" y1="12" x2="216" y2="12" stroke="#182435" stroke-width="1"/>
+                <line x1="0" y1="29" x2="216" y2="29" stroke="#263850" stroke-width="1" stroke-dasharray="3 3"/>
+                <line x1="0" y1="46" x2="216" y2="46" stroke="#182435" stroke-width="1"/>
+                <polyline points="${ptsRoll}" fill="none" stroke="#30c8f8" stroke-width="1.8" stroke-linejoin="round"/>
+                <polyline points="${ptsPitch}" fill="none" stroke="#f8cc00" stroke-width="1.8" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          `;
+        } else {
+          aux.innerHTML = `
+            <div class="lv-grid6">
+              <div class="lv-mini-card"><span class="lv-mc-k">ROLL</span><span class="lv-mc-v">${rollStr}</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">PITCH</span><span class="lv-mc-v">${pitchStr}</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">G-LOAD</span><span class="lv-mc-v" style="color:${gCol}">${gStr}</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">THROTTLE</span><span class="lv-mc-v" style="color:#f8cc00">${Math.round(state.thr)}%</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">BATTERY</span><span class="lv-mc-v" style="color:${batCol}">${volts}V</span></div>
+              <div class="lv-mini-card"><span class="lv-mc-k">GPS / RF</span><span class="lv-mc-v" style="color:#22e088">14 SAT</span></div>
+            </div>
+          `;
+        }
+      }
+
+      // 4. Update Top Bar, Side Readouts, Footer & C3 Dirty-Tile Budget
+      function renderAll() {
+        // Top Bar
+        const isWarn = state.scene === 'warn' || state.bat <= 20 || Math.abs(state.pitch) >= 28 || Math.abs(state.roll) >= 45;
+        const pill = document.getElementById('lvModePill');
+        if (isWarn) {
+          pill.textContent = 'WARN'; pill.style.background = '#f84848'; pill.style.color = '#fff';
+        } else if (state.scene === 'acro') {
+          pill.textContent = 'ACRO'; pill.style.background = '#f8cc00'; pill.style.color = '#090c10';
+        } else if (state.scene === 'idle') {
+          pill.textContent = 'HOLD'; pill.style.background = '#30c8f8'; pill.style.color = '#06111a';
+        } else {
+          pill.textContent = 'STAB'; pill.style.background = '#22e088'; pill.style.color = '#05110b';
+        }
+
+        const hdg = ((Math.round(state.hdg) % 360) + 360) % 360;
+        document.getElementById('lvHdgVal').textContent = `${String(hdg).padStart(3, '0')}°`;
+        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        const idx = Math.round(hdg / 45) % 8;
+        document.getElementById('lvHdgL').textContent = dirs[(idx + 7) % 8];
+        document.getElementById('lvHdgR').textContent = dirs[(idx + 1) % 8];
+
+        const batCol = state.bat <= 20 ? '#f84848' : (state.bat <= 40 ? '#f8cc00' : '#22e088');
+        const batTxt = document.getElementById('lvBatTxt');
+        batTxt.textContent = `${Math.round(state.bat)}%`;
+        batTxt.style.color = batCol;
+        const batBar = document.getElementById('lvBatBar');
+        batBar.style.width = `${Math.round(state.bat)}%`;
+        batBar.style.background = batCol;
+
+        // Side Readouts
+        const iasBox = document.getElementById('lvIasBox');
+        iasBox.textContent = String(Math.round(state.ias));
+        iasBox.style.borderColor = state.ias < 25 ? '#f84848' : '#d5e4f5';
+        iasBox.style.color = state.ias < 25 ? '#f84848' : '#ffffff';
+        document.getElementById('lvGsFoot').textContent = `GS ${Math.max(0, Math.round(state.ias - 3))}`;
+
+        document.getElementById('lvAltBox').textContent = String(Math.round(state.alt));
+        const vsiEl = document.getElementById('lvVsiFoot');
+        vsiEl.textContent = `${state.vsi >= 0 ? '+' : ''}${state.vsi.toFixed(1)}`;
+        vsiEl.style.color = state.vsi >= 0 ? '#22e088' : '#f8cc00';
+
+        renderHorizon();
+        renderTapes();
+        renderAuxDeck();
+
+        // Compute realistic LVGL dirty regions & partial-flush tile count on 240x320
+        const attDirty = Math.abs(state.pitch - prevSnap.pitch) > 0.01 || Math.abs(state.roll - prevSnap.roll) > 0.01 || state.scene === 'warn';
+        const topDirty = Math.round(state.hdg) !== Math.round(prevSnap.hdg) || Math.round(state.bat) !== Math.round(prevSnap.bat);
+        const iasDirty = Math.round(state.ias) !== Math.round(prevSnap.ias);
+        const altDirty = Math.round(state.alt) !== Math.round(prevSnap.alt) || Math.abs(state.vsi - prevSnap.vsi) > 0.05;
+        const auxDirty = attDirty || Math.round(state.thr) !== Math.round(prevSnap.thr) || state.auxMode === 'chart';
+
+        const dirtyBands = [];
+        let dirtyPx = 0;
+        if (topDirty) { dirtyBands.push([0, 28]); dirtyPx += 240 * 28 * 0.45; }
+        if (attDirty) {
+          dirtyBands.push([28, 200]);
+          dirtyPx += state.attMode === 'vector' ? (156 * 172 * 0.35) : (156 * 172);
+        }
+        if (iasDirty) { dirtyBands.push([84, 144]); dirtyPx += 42 * 60; }
+        if (altDirty) { dirtyBands.push([84, 144]); dirtyPx += 42 * 60; }
+        if (auxDirty) { dirtyBands.push([200, 294]); dirtyPx += state.auxMode === 'chart' ? (216 * 64) : (240 * 44 * 0.6); }
+        // Footer updates every few frames
+        if (state.tick % 4 === 0) { dirtyBands.push([294, 320]); dirtyPx += 240 * 26 * 0.5; }
+
+        dirtyPx = Math.min(SCREEN_W * SCREEN_H, Math.round(dirtyPx));
+        const linesPerTile = Math.round(state.bufPx / SCREEN_W);
+        const totalTiles = Math.ceil(SCREEN_H / linesPerTile);
+        const tileActive = new Array(totalTiles).fill(false);
+
+        for (const [y0, y1] of dirtyBands) {
+          const t0 = Math.floor(y0 / linesPerTile);
+          const t1 = Math.min(totalTiles - 1, Math.floor((y1 - 1) / linesPerTile));
+          for (let t = t0; t <= t1; t++) tileActive[t] = true;
+        }
+        const activeFlushes = tileActive.filter(Boolean).length;
+        const bpp = state.fmt === 'rgb565' ? 2 : 3;
+        const txBytes = activeFlushes * linesPerTile * SCREEN_W * bpp;
+        const spiMs = (txBytes * 8) / 40_000_000 * 1000;
+        const cpuMs = 3.2 + activeFlushes * (linesPerTile <= 8 ? 1.5 : 1.05) + (dirtyPx / 76800) * (state.attMode === 'vector' ? 9.5 : 15.5);
+        const totalMs = Math.round(cpuMs + spiMs);
+        const fps = Math.min(60, Math.max(10, Math.round(1000 / Math.max(16.6, cpuMs + spiMs))));
+        const heapKb = Math.round(212 - (state.bufPx * bpp) / 1024);
+
+        // Update Footer
+        if (state.footMode === 'perf') {
+          document.getElementById('ft1').textContent = `${fps} FPS`;
+          document.getElementById('ft2').textContent = `${totalMs} ms`;
+          document.getElementById('ft3').textContent = `${activeFlushes} FL`;
+          document.getElementById('ft4').textContent = `HEAP ${heapKb}K`;
+        } else {
+          const volts = (10.2 + (state.bat / 100) * 2.4).toFixed(1);
+          document.getElementById('ft1').textContent = 'GPS 14 SAT';
+          document.getElementById('ft2').textContent = 'LINK 98%';
+          document.getElementById('ft3').textContent = `${volts}V`;
+          document.getElementById('ft4').textContent = '03:42';
+        }
+
+        // Update Sidebar Stats
+        const nodeCounts = { mixed: 25, chart: 18, grid: 23 };
+        const extraLines = state.attMode === 'vector' ? 9 : 1;
+        document.getElementById('stNodes').textContent = `${nodeCounts[state.auxMode] + extraLines} nodes`;
+        document.getElementById('stDirtyArea').textContent = `${((dirtyPx / 76800) * 100).toFixed(1)}%`;
+        document.getElementById('stDirtyPx').textContent = `${dirtyPx.toLocaleString()} px/frame`;
+        document.getElementById('stFlushes').textContent = `${activeFlushes} / ${totalTiles}`;
+        document.getElementById('stTileDetail').textContent = `${linesPerTile}L · ${((state.bufPx * bpp) / 1024).toFixed(1)} KB buf`;
+        document.getElementById('stSpiMs').textContent = `${spiMs.toFixed(1)} ms`;
+        document.getElementById('stTxBytes').textContent = `${(txBytes / 1024).toFixed(1)} KB (${state.fmt.toUpperCase()})`;
+        const fmEl = document.getElementById('stFrameMs');
+        fmEl.textContent = `~${totalMs} ms`;
+        fmEl.className = 'stat-v ' + (totalMs <= 33 ? 'stat-good' : totalMs <= 55 ? 'stat-warn' : 'stat-bad');
+
+        drawOverlay(tileActive, linesPerTile);
+
+        Object.assign(prevSnap, {
+          pitch: state.pitch, roll: state.roll, hdg: state.hdg,
+          ias: state.ias, alt: state.alt, vsi: state.vsi,
+          thr: state.thr, bat: state.bat, gLoad: state.gLoad
+        });
+      }
+
+      // 5. Overlay Canvas (Dirty Tiles + Astra LVGL Widget Tree Boxes)
+      function drawOverlay(tileActive, linesPerTile) {
+        const cvs = document.getElementById('lvOverlay');
+        const S = state.scale;
+        const cw = Math.round(SCREEN_W * S);
+        const ch = Math.round(SCREEN_H * S);
+        if (cvs.width !== cw || cvs.height !== ch) {
+          cvs.width = cw;
+          cvs.height = ch;
+        }
+        const ctx = cvs.getContext('2d');
+        ctx.clearRect(0, 0, cw, ch);
+
+        if (state.showDirty) {
+          for (let t = 0; t < tileActive.length; t++) {
+            if (!tileActive[t]) continue;
+            const y0 = t * linesPerTile * S;
+            const h = Math.min(ch - y0, linesPerTile * S);
+            ctx.fillStyle = 'rgba(248, 204, 0, 0.09)';
+            ctx.fillRect(0, y0, cw, h);
+            ctx.strokeStyle = 'rgba(248, 204, 0, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(0.5, y0 + 0.5, cw - 1, h - 1);
+          }
+        }
+
+        if (state.showTree) {
+          const boxes = [
+            { label: 'row: TOP 240×28', x: 0, y: 0, w: 240, h: 28, c: '#30c8f8' },
+            { label: 'col: IAS 42×172', x: 0, y: 28, w: 42, h: 172, c: '#22e088' },
+            { label: state.attMode === 'vector' ? 'container+line 156×172' : 'custom(DRAW_MAIN) 156×172', x: 42, y: 28, w: 156, h: 172, c: '#38bdf8' },
+            { label: 'col: ALT 42×172', x: 198, y: 28, w: 42, h: 172, c: '#22e088' },
+            { label: `aux(${state.auxMode}) 240×94`, x: 0, y: 200, w: 240, h: 94, c: '#f8cc00' },
+            { label: 'row: PERF 240×26', x: 0, y: 294, w: 240, h: 26, c: '#c084fc' }
+          ];
+          ctx.font = `bold ${Math.max(9, Math.round(9.5 * S))}px ui-monospace, monospace`;
+          for (const b of boxes) {
+            ctx.strokeStyle = b.c;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(b.x * S + 1, b.y * S + 1, b.w * S - 2, b.h * S - 2);
+            const tw = ctx.measureText(b.label).width + 8;
+            const lh = Math.round(13 * S);
+            ctx.fillStyle = 'rgba(5, 8, 13, 0.88)';
+            ctx.fillRect(b.x * S + 2, b.y * S + 2, tw, lh);
+            ctx.fillStyle = b.c;
+            ctx.fillText(b.label, b.x * S + 6, b.y * S + lh - Math.round(3 * S));
+          }
+        }
+      }
+
+      // Sliders sync (Modern Web Guidance)
+      const sliders = [
+        { id: 'slPitch', out: 'outPitch', key: 'pitch', fmt: v => `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}°` },
+        { id: 'slRoll',  out: 'outRoll',  key: 'roll',  fmt: v => `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}°` },
+        { id: 'slHdg',   out: 'outHdg',   key: 'hdg',   fmt: v => `${String(Math.round(v)).padStart(3, '0')}°` },
+        { id: 'slIas',   out: 'outIas',   key: 'ias',   fmt: v => `${Math.round(v)}` },
+        { id: 'slAlt',   out: 'outAlt',   key: 'alt',   fmt: v => `${Math.round(v)}` },
+        { id: 'slVsi',   out: 'outVsi',   key: 'vsi',   fmt: v => `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}` },
+        { id: 'slSlip',  out: 'outSlip',  key: 'slip',  fmt: v => `${Number(v).toFixed(2)}` },
+        { id: 'slThr',   out: 'outThr',   key: 'thr',   fmt: v => `${Math.round(v)}%` },
+        { id: 'slBat',   out: 'outBat',   key: 'bat',   fmt: v => `${Math.round(v)}%` },
+        { id: 'slG',     out: 'outG',     key: 'gLoad', fmt: v => `${Number(v).toFixed(2)}G` }
+      ];
+
+      function syncAllSliders() {
+        for (const s of sliders) {
+          const el = document.getElementById(s.id);
+          const v = state[s.key];
+          el.value = String(v);
+          el.style.setProperty('--attr-min', el.min || '0');
+          el.style.setProperty('--attr-max', el.max || '100');
+          el.style.setProperty('--control-value', String(v));
+          const txt = s.fmt(v);
+          el.setAttribute('aria-valuetext', txt);
+          document.getElementById(s.out).textContent = txt;
+        }
+      }
+
+      for (const s of sliders) {
+        const el = document.getElementById(s.id);
+        el.addEventListener('input', () => {
+          setScene('manual');
+          state[s.key] = Number(el.value);
+          syncAllSliders();
+        });
+      }
+
+      // Direct drag on horizon viewport
+      const horizonHost = document.getElementById('horizonHost');
+      const scaleBox = document.getElementById('scaleBox');
+      let dragging = false;
+      let dragOrigin = null;
+
+      horizonHost.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        horizonHost.setPointerCapture(e.pointerId);
+        setScene('manual');
+        dragOrigin = { x: e.clientX, y: e.clientY, pitch: state.pitch, roll: state.roll };
+      });
+
+      scaleBox.addEventListener('pointermove', (e) => {
+        const rect = scaleBox.getBoundingClientRect();
+        const x = Math.max(0, Math.min(239, Math.floor(((e.clientX - rect.left) / rect.width) * 240)));
+        const y = Math.max(0, Math.min(319, Math.floor(((e.clientY - rect.top) / rect.height) * 320)));
+        document.getElementById('cursorCoord').textContent = `xy: ${x}, ${y}`;
+      });
+
+      horizonHost.addEventListener('pointermove', (e) => {
+        if (!dragging || !dragOrigin) return;
+        const dx = e.clientX - dragOrigin.x;
+        const dy = e.clientY - dragOrigin.y;
+        state.roll = Math.max(-90, Math.min(90, dragOrigin.roll + dx * 0.4));
+        state.pitch = Math.max(-45, Math.min(45, dragOrigin.pitch + dy * 0.28));
+        syncAllSliders();
+      });
+
+      horizonHost.addEventListener('pointerup', () => { dragging = false; dragOrigin = null; });
+      horizonHost.addEventListener('pointercancel', () => { dragging = false; dragOrigin = null; });
+
+      // Buttons Wiring
+      function setPressed(sel, attr, val) {
+        document.querySelectorAll(sel).forEach((b) => {
+          b.setAttribute('aria-pressed', String(b.getAttribute(attr) === String(val)));
+        });
+      }
+
+      function setScene(scene) {
+        state.scene = scene;
+        setPressed('[data-scene]', 'data-scene', scene);
+        if (scene === 'idle') {
+          state.pitch = 0; state.roll = 0; state.slip = 0; state.vsi = 0; state.gLoad = 1.0;
+          syncAllSliders();
+        } else if (scene === 'warn') {
+          state.pitch = 32; state.roll = 48; state.ias = 18; state.bat = 14; state.vsi = -4.2; state.gLoad = 2.6;
+          syncAllSliders();
+        }
+      }
+
+      document.querySelectorAll('[data-att]').forEach((b) => b.addEventListener('click', () => {
+        state.attMode = b.dataset.att;
+        setPressed('[data-att]', 'data-att', state.attMode);
+        document.getElementById('bezelRenderTag').textContent = state.attMode === 'vector'
+          ? 'PURE widget-line + arc · 0B CANVAS'
+          : 'LV_EVENT_DRAW_MAIN · 0B CANVAS';
+      }));
+
+      document.querySelectorAll('[data-aux]').forEach((b) => b.addEventListener('click', () => {
+        state.auxMode = b.dataset.aux;
+        setPressed('[data-aux]', 'data-aux', state.auxMode);
+      }));
+
+      document.querySelectorAll('[data-scale]').forEach((b) => b.addEventListener('click', () => {
+        state.scale = Number(b.dataset.scale);
+        setPressed('[data-scale]', 'data-scale', state.scale);
+        scaleBox.style.setProperty('--lv-scale', String(state.scale));
+        document.getElementById('scaleLabel').textContent = `${state.scale}× (${Math.round(240 * state.scale)}×${Math.round(320 * state.scale)})`;
+      }));
+
+      document.querySelectorAll('[data-buf]').forEach((b) => b.addEventListener('click', () => {
+        state.bufPx = Number(b.dataset.buf);
+        setPressed('[data-buf]', 'data-buf', state.bufPx);
+        document.getElementById('hdrBuf').textContent = `${state.bufPx} px (${Math.round(state.bufPx / 240)}L)`;
+      }));
+
+      document.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => {
+        state.fmt = b.dataset.fmt;
+        setPressed('[data-fmt]', 'data-fmt', state.fmt);
+        document.getElementById('hdrFmt').textContent = state.fmt.toUpperCase();
+      }));
+
+      document.querySelectorAll('[data-foot]').forEach((b) => b.addEventListener('click', () => {
+        state.footMode = b.dataset.foot;
+        setPressed('[data-foot]', 'data-foot', state.footMode);
+      }));
+
+      document.querySelectorAll('[data-scene]').forEach((b) => b.addEventListener('click', () => setScene(b.dataset.scene)));
+
+      function wireChip(id, prop) {
+        const el = document.getElementById(id);
+        el.addEventListener('click', () => {
+          state[prop] = !state[prop];
+          el.setAttribute('aria-pressed', String(state[prop]));
+        });
+      }
+      wireChip('btnOverlayDirty', 'showDirty');
+      wireChip('btnOverlayTree', 'showTree');
+
+      document.getElementById('btnReset').addEventListener('click', () => {
+        setScene('manual');
+        state.pitch = 0; state.roll = 0; state.slip = 0; state.vsi = 0; state.gLoad = 1.0;
+        syncAllSliders();
+      });
+
+      // Tabs
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.tab;
+          document.querySelectorAll('[data-tab]').forEach((b) => {
+            const on = b.dataset.tab === id;
+            b.setAttribute('aria-selected', String(on));
+            b.setAttribute('aria-pressed', String(on));
+          });
+          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${id}`));
+        });
+      });
+
+      // Astra Rust Blueprint (100% rs_lvgl_ui 0.16 API aligned)
+      const rustBlueprint = `// ESP32-C3 240x320 LVGL 9.6 / rs_lvgl_ui 0.16 Flight PFD Blueprint (for Astra)
+// Key rules:
+// 1. ZERO lv_canvas (156x172 ARGB8888 would cost 107 KiB > C3 contiguous heap!).
+// 2. Stable node keys: mount once, update via style_delta / label text / custom draw only.
+// 3. No FPU on RV32IMC: store angles in 0.1 deg (i16) and use a Q12 sin/cos LUT.
+//
+// Cargo.toml features:
+// rs_lvgl_ui = { path = "...", default-features = false, features = [
+//   "alloc", "widget-bar", "widget-arc", "widget-line",
+//   "widget-led", "widget-chart", "font-montserrat-10", "font-montserrat-12"
+// ] }
+
+use alloc::format;
+use rs_lvgl_ui::prelude::*;
+
+pub const SCREEN_W: i16 = 240;
+pub const SCREEN_H: i16 = 320;
+
+pub mod palette {
+    use rs_lvgl_ui::Color;
+    pub const ROOT_BG: Color    = Color::rgb(8, 12, 18);
+    pub const PANEL_BG: Color   = Color::rgb(11, 17, 26);
+    pub const CARD_BG: Color    = Color::rgb(14, 22, 34);
+    pub const DIVIDER: Color    = Color::rgb(30, 44, 62);
+    pub const SKY: Color        = Color::rgb(20, 108, 196);
+    pub const EARTH: Color      = Color::rgb(133, 76, 30);
+    pub const AMBER: Color      = Color::rgb(248, 204, 0);
+    pub const CYAN: Color       = Color::rgb(48, 200, 248);
+    pub const GREEN: Color      = Color::rgb(34, 224, 136);
+    pub const RED: Color        = Color::rgb(248, 72, 72);
+    pub const WHITE: Color      = Color::rgb(255, 255, 255);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlightState {
+    pub pitch_ddeg: i16,   // -450..=450 (0.1 deg)
+    pub roll_ddeg: i16,    // -900..=900 (0.1 deg)
+    pub hdg_deg: u16,      // 0..360
+    pub ias_kt: u16,       // 0..=160
+    pub alt_m: u16,        // 0..=999
+    pub vsi_dmps: i16,     // -99..=99 (0.1 m/s)
+    pub thr_pct: u8,       // 0..=100
+    pub bat_pct: u8,       // 0..=100
+    pub g_centi: u16,      // 100 = 1.00G
+}
+
+/// Top-level 240x320 skeleton (4 stacked zones, opaque non-overlapping strips):
+///   Zone 1: Top bar       240 x 28  (Mode pill + HDG box + LED + mini BAT bar)
+///   Zone 2: Main PFD row  240 x 172 (Left IAS 42x172 | Center Attitude 156x172 | Right ALT+VSI 42x172)
+///   Zone 3: Aux deck      240 x 94  (Row of R/P/G cards + THR/BAT bars + Arc + 3 LEDs; or Chart / 2x3 Grid)
+///   Zone 4: Perf footer   240 x 26  (FPS / frame ms / flush count / free heap)
+///
+/// Attitude center (156x172) recommended paths:
+///   - Path A (G5 glass cockpit): rs_lvgl_ui::custom(...) registering LV_EVENT_DRAW_MAIN,
+///     calling lv_draw_triangle (sky/earth) + lv_draw_line (pitch ladder, bank arc, reticle)
+///     directly on the active partial-refresh layer -> 0 B canvas allocation!
+///   - Path B (Pure declarative HUD): container(156x172, bg=#05090E) with fixed-key
+///     line(...) + arc(...) widgets -> zero custom C draw code, pure rs_lvgl_ui reconciler stress.`;
+
+      document.getElementById('rustCode').textContent = rustBlueprint;
+      document.getElementById('btnCopyRust').addEventListener('click', async () => {
+        const btn = document.getElementById('btnCopyRust');
+        try {
+          await navigator.clipboard.writeText(rustBlueprint);
+          btn.textContent = '已复制';
+          setTimeout(() => { btn.textContent = '复制 Rust 蓝图'; }, 1500);
+        } catch {
+          btn.textContent = '请手动选中复制';
+        }
+      });
+
+      // Simulation Loop (~25 Hz)
+      let lastTs = 0;
+      let tSec = 0;
+
+      function stepSim(dt) {
+        tSec += dt;
+        state.tick++;
+
+        if (state.scene === 'cruise') {
+          state.roll = Math.sin(tSec * 0.85) * 18;
+          state.pitch = Math.sin(tSec * 0.55) * 7 + 2;
+          state.hdg = (270 + tSec * 6) % 360;
+          state.ias = 64 + Math.sin(tSec * 0.4) * 5;
+          state.alt = 148 + Math.sin(tSec * 0.25) * 18;
+          state.vsi = Math.cos(tSec * 0.25) * 2.8;
+          state.slip = Math.sin(tSec * 1.1) * 0.25;
+          state.gLoad = 1.0 + Math.abs(Math.sin(tSec * 0.85)) * 0.22;
+          syncAllSliders();
+        } else if (state.scene === 'acro') {
+          state.roll = Math.sin(tSec * 2.2) * 58;
+          state.pitch = Math.cos(tSec * 1.8) * 29;
+          state.hdg = (tSec * 36) % 360;
+          state.ias = 86 + Math.sin(tSec * 1.4) * 32;
+          state.alt = 220 + Math.sin(tSec * 1.0) * 65;
+          state.vsi = Math.cos(tSec * 1.0) * 7.4;
+          state.slip = Math.sin(tSec * 3.0) * 0.72;
+          state.thr = 56 + Math.sin(tSec * 1.3) * 38;
+          state.gLoad = 1.1 + Math.abs(Math.sin(tSec * 2.2)) * 2.1;
+          syncAllSliders();
+        } else if (state.scene === 'idle') {
+          if (state.tick % 12 === 0) {
+            state.ias = 62 + ((state.tick / 12) % 3);
+            state.alt = 150 + ((state.tick / 12) % 2);
+            syncAllSliders();
+          }
+        } else if (state.scene === 'warn') {
+          state.roll = 48 + Math.sin(tSec * 3.0) * 4.5;
+          state.pitch = 32 + Math.cos(tSec * 2.4) * 3.0;
+          state.ias = 18 + Math.sin(tSec * 2.0) * 2;
+          syncAllSliders();
+        }
+
+        if (state.tick % 2 === 0) {
+          histRoll.shift(); histRoll.push(state.roll);
+          histPitch.shift(); histPitch.push(state.pitch);
+        }
+      }
+
+      function loop(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = (ts - lastTs) / 1000;
+        if (dt >= 0.04) {
+          lastTs = ts;
+          stepSim(dt);
+          renderAll();
+        }
+        requestAnimationFrame(loop);
+      }
+
+      syncAllSliders();
+      renderAll();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

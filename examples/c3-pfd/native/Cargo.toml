@@ -1,0 +1,20 @@
+[workspace]
+[package]
+name = "pfd-native"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[features]
+tiled-transfer = []
+gallery = ["rs_lvgl_sys/font-montserrat-28"]
+
+[dependencies]
+rs_lvgl = { version = "0.18.0", default-features = false, features = ["alloc"] }
+rs_lvgl_sys = { version = "0.18.0", default-features = false, features = ["font-montserrat-10", "font-montserrat-12", "font-montserrat-16", "font-montserrat-18"] }
+libm = "0.2.16"
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+panic = "abort"

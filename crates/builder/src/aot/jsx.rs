@@ -5,6 +5,15 @@ use super::{field_name, Ast, Kind, Lower, ModifierFlags, SdkCapability, ValueKin
 use crate::Result;
 use std::collections::{HashMap, HashSet};
 
+// Only direct, infallible scalar reads can be evaluated eagerly as keys.
+// Other pure expressions may still participate in damage tracking.
+#[derive(Default)]
+struct Inputs {
+    keys: Vec<String>,
+    expensive: bool,
+    unknown: bool,
+}
+
 struct Element {
     node: Ast,
     name: Ast,
@@ -57,13 +66,73 @@ enum Widget {
     Component(String, Ast),
 }
 
+pub(super) struct Graphics {
+    expanded: Option<usize>,
+    decl: Ast,
+    tiles: Option<Tiles>,
+}
+
+// Only the compiler holds this alternative. The chosen path either evaluates
+// a flat tile list or calls the ordinary drawing closures, never both.
+#[derive(Default)]
+struct Tiles {
+    mixed: bool,
+    setup: String,
+    count: usize,
+}
+
+impl Tiles {
+    const LIMIT: usize = 32;
+
+    fn names(range: std::ops::Range<usize>) -> String {
+        range
+            .map(|i| format!("tile{i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn array(&self) -> String {
+        format!("{{ {} [{}] }}", self.setup, Self::names(0..self.count))
+    }
+
+    // Keep argument evaluation and local bindings inside each call's scope.
+    // The generated names cannot shadow TS locals (unique vN_* names).
+    fn append(&mut self, group: &Tiles, props: &str) -> bool {
+        let end = self.count + group.count;
+        if end > Self::LIMIT {
+            return false;
+        }
+        let args = if props.is_empty() {
+            String::new()
+        } else {
+            format!("let props = {props};")
+        };
+        self.setup.push_str(&format!(
+            "let [{}] = {{ {args} {} }};",
+            Self::names(self.count..end),
+            group.array()
+        ));
+        self.mixed |= group.mixed;
+        self.count = end;
+        true
+    }
+
+    fn push(&mut self, tile: &str) {
+        self.setup
+            .push_str(&format!("let tile{} = {tile};", self.count));
+        self.count += 1;
+    }
+}
+
 #[derive(Default)]
 struct Tree {
+    expanded: usize,
+    dynamic: bool,
     widgets: Vec<Widget>,
     forwarded: HashMap<Ast, Ast>,
     keys: HashSet<String>,
     paint: Vec<String>,
-    tiles: Option<Vec<String>>,
+    tiles: Option<Tiles>,
     taps: Vec<String>,
     canvas: bool,
     interactive: bool,
@@ -504,6 +573,11 @@ impl Lower<'_> {
         } {
             return Err(self.error(root.name, "component must return a native view"));
         }
+        let props = self.component_props(root, decl)?;
+        Ok(format!("{}({props})?", self.bindings[&symbol].name))
+    }
+
+    fn component_props(&mut self, root: &Element, decl: Ast) -> Result<String> {
         let props = match decl.parameters() {
             [] if root.props.is_empty() => String::new(),
             [param] => {
@@ -555,7 +629,490 @@ impl Lower<'_> {
             }
             _ => return Err(self.error(root.node, "component requires zero or one props record")),
         };
-        Ok(format!("{}({props})?", self.bindings[&symbol].name))
+        Ok(props)
+    }
+
+    // Follow synchronous helpers too. A captured lease cannot be used
+    // to close the screen or open a second frame during this paint.
+    pub(super) fn check_drawing_scope(&mut self, body: Ast) -> Result<()> {
+        let mut pending = vec![body];
+        let mut visited = HashSet::new();
+        while let Some(node) = pending.pop() {
+            if node.kind() == Kind::AwaitExpression {
+                return Err(self.error(node, "drawing must be synchronous"));
+            }
+            // A legacy fragment may also be reached through a Draw tag.
+            if node.kind() == Kind::JsxSelfClosingElement {
+                let name = node.as_jsx_self_closing_element().tag_name();
+                if name.kind() == Kind::Identifier && name.text().starts_with(char::is_uppercase) {
+                    let sym = self.symbol(name)?;
+                    if let Some(component) = self.graphics.get(&sym) {
+                        if visited.insert(component.decl) {
+                            pending.push(component.decl);
+                        }
+                    }
+                }
+            }
+            if node.kind() == Kind::CallExpression {
+                let call = super::unparenthesized(node.as_call_expression().expression());
+                if call.kind() == Kind::PropertyAccessExpression
+                    && self.kind_at(call.as_property_access_expression().expression())
+                        == ValueKind::Screen
+                {
+                    return Err(
+                        self.error(call, "use the borrowed Frame, not a Screen, while drawing")
+                    );
+                }
+                if call.kind() == Kind::Identifier {
+                    let sym = self.symbol(call)?;
+                    if self.imports.get(&sym) == Some(&"open") {
+                        return Err(self.error(call, "cannot open a screen while drawing"));
+                    }
+                    if let Some(&decl) = self.functions.get(&sym) {
+                        if visited.insert(decl) {
+                            pending.push(decl);
+                        }
+                    }
+                }
+            }
+            node.for_each_child(&mut |child| {
+                pending.push(child);
+                false
+            });
+        }
+        Ok(())
+    }
+
+    fn drawing_body(&mut self, decl: Ast, body: Ast) -> Result<String> {
+        let at = self.body.len();
+        let result = self.function_result(decl);
+        let outer = self.return_type.replace(result);
+        let catching = self.catching.take();
+        let guard = std::mem::take(&mut self.needs_return_guard);
+        let async_outer = std::mem::take(&mut self.asynchronous);
+        self.drawing = true;
+        self.block(body)?;
+        self.drawing = false;
+        self.return_type = outer;
+        self.catching = catching;
+        self.needs_return_guard = guard;
+        self.asynchronous = async_outer;
+        Ok(self.finish_body(at))
+    }
+
+    fn paint_node(&mut self, node: Ast, tree: &mut Tree) -> Result<()> {
+        if node.kind() != Kind::JsxFragment {
+            return self.widget(node, None, tree);
+        }
+        for &child in node.as_jsx_fragment().children().nodes() {
+            match child.kind() {
+                Kind::JsxText if child.as_jsx_text().text().trim().is_empty() => continue,
+                Kind::JsxExpression if child.as_jsx_expression().expression().is_none() => continue,
+                _ => self.paint_node(child, tree)?,
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn draw_statement(&mut self, node: Ast) -> Result<String> {
+        let mut tree = Tree {
+            canvas: true,
+            ..Default::default()
+        };
+        self.paint_node(node, &mut tree)?;
+        Ok(format!("{{ {} }}", tree.paint.join("\n")))
+    }
+
+    // Only straight-line drawing can be flattened into a fixed array.
+    fn paints(statements: &[Ast]) -> Option<Vec<Ast>> {
+        statements
+            .iter()
+            .map(|stmt| {
+                if stmt.kind() != Kind::ExpressionStatement {
+                    return None;
+                }
+                let n = super::unparenthesized(stmt.as_expression_statement().expression());
+                matches!(
+                    n.kind(),
+                    Kind::JsxElement | Kind::JsxSelfClosingElement | Kind::JsxFragment
+                )
+                .then_some(n)
+            })
+            .collect()
+    }
+
+    pub(super) fn frame_call(&mut self, node: Ast, target: &str, args: &[Ast]) -> Result<String> {
+        let &[clear, cb] = args else {
+            return Err(self.error(node, "frame requires a clear color and a synchronous arrow"));
+        };
+        let cb = super::unparenthesized(cb);
+        if cb.kind() != Kind::ArrowFunction
+            || cb.modifier_flags().intersects(ModifierFlags::Async)
+            || !cb.type_parameters().is_empty()
+            || cb.body().is_none_or(|b| b.kind() != Kind::Block)
+        {
+            return Err(self.error(
+                cb,
+                "frame requires an inline synchronous arrow with a block",
+            ));
+        }
+        let clear = self.color(clear, false)?;
+        let body = cb.body().unwrap();
+        self.check_drawing_scope(body)?;
+        let bind = match cb.parameters() {
+            [] => String::new(),
+            [p] => {
+                let param = p.as_parameter_declaration();
+                let n = param.name();
+                if n.kind() != Kind::Identifier
+                    || self.kind_at(n) != ValueKind::Frame
+                    || param.initializer().is_some()
+                    || param.question_token().is_some()
+                    || param.dot_dot_dot_token().is_some()
+                {
+                    return Err(self.error(n, "use one direct Frame parameter"));
+                }
+                let (_, var) = self.bind(n, super::Storage::Value)?;
+                format!("let {var}=jsx_screen;")
+            }
+            _ => return Err(self.error(cb, "expected at most one Frame parameter")),
+        };
+        let mut tree = Tree {
+            canvas: true,
+            ..Default::default()
+        };
+        if let Some(paints) = Self::paints(body.statements()) {
+            tree.tiles = Some(Tiles::default());
+            for child in paints {
+                self.paint_node(child, &mut tree)?;
+            }
+        } else {
+            tree.dynamic = true;
+            let code = self.drawing_body(cb, body)?;
+            tree.paint.push(format!("{bind} {code}"));
+        }
+        Ok(self.submit_frame(target, &clear, tree, true, true))
+    }
+
+    // A fragment has no standalone runtime value. Pass the borrowed screen
+    // to a synchronous drawing closure. Keep its symbols separate from View
+    // functions so the two calling conventions can never be interchanged.
+    pub(super) fn drawing_function(&mut self, decl: Ast) -> Result<Option<(String, Graphics)>> {
+        let Some(body) = decl.body() else {
+            return Ok(None);
+        };
+        let marked = decl
+            .type_node()
+            .filter(|ty| ty.kind() == Kind::TypeReference)
+            .map(|ty| ty.as_type_reference_node().type_name())
+            .filter(|n| n.kind() == Kind::Identifier)
+            .and_then(|name| self.symbol(name).ok())
+            .is_some_and(|sym| self.imports.get(&sym) == Some(&"Draw"));
+        let statements = body.statements();
+        let (locals, paints) = if marked {
+            self.check_drawing_scope(decl)?;
+            let n = statements
+                .iter()
+                .take_while(|s| s.kind() == Kind::VariableStatement)
+                .count();
+            (&statements[..n], Self::paints(&statements[n..]))
+        } else {
+            let Some((&last, locals)) = statements.split_last() else {
+                return Ok(None);
+            };
+            if last.kind() != Kind::ReturnStatement {
+                return Ok(None);
+            }
+            let Some(value) = last
+                .as_return_statement()
+                .expression()
+                .map(super::unparenthesized)
+            else {
+                return Ok(None);
+            };
+            if value.kind() != Kind::JsxFragment {
+                return Ok(None);
+            }
+            (locals, Some(vec![value]))
+        };
+        if decl.modifier_flags().intersects(ModifierFlags::Async)
+            || !decl.type_parameters().is_empty()
+        {
+            return Err(self.error(
+                decl,
+                "graphics components must be synchronous and non-generic",
+            ));
+        }
+        let mut eligible = true;
+        let mut parameters = String::from("jsx_screen: &sdk::Screen<'_, H>");
+        let at = self.body.len();
+        match decl.parameters() {
+            [] => (),
+            [param] => {
+                let param = param.as_parameter_declaration();
+                let name = param.name();
+                let ty = self.checker.get_type_at_location(name);
+                if self.kind(ty) != ValueKind::Record
+                    || param.initializer().is_some()
+                    || param.question_token().is_some()
+                    || param.dot_dot_dot_token().is_some()
+                {
+                    return Err(self.error(name, "graphics component expects a props record"));
+                }
+                let id = self.record(ty, name)?;
+                if name.kind() == Kind::ObjectBindingPattern {
+                    eligible = name
+                        .as_binding_pattern()
+                        .elements()
+                        .nodes()
+                        .iter()
+                        .all(|v| v.as_binding_element().initializer().is_none());
+                }
+                parameters.push_str(&format!(", props: Record{id}"));
+                self.declare_pattern(name, ty, "props".into(), false)?;
+            }
+            _ => return Err(self.error(decl, "graphics component accepts one props record")),
+        }
+        let Some(paints) = paints else {
+            fn contains_drawing(node: Ast) -> bool {
+                matches!(node.kind(), Kind::JsxElement | Kind::JsxSelfClosingElement)
+                    || node.for_each_child(&mut contains_drawing)
+            }
+            if !contains_drawing(body) {
+                return Err(self.error(decl, "a Draw function must contain a drawing tag"));
+            }
+            let setup = self.finish_body(at);
+            let code = self.drawing_body(decl, body)?;
+            return Ok(Some((
+                format!("|{parameters}| -> sdk::Result<()> {{ {setup} {code} Ok(()) }}"),
+                Graphics {
+                    decl,
+                    tiles: None,
+                    expanded: None,
+                },
+            )));
+        };
+        let was_async = std::mem::take(&mut self.asynchronous);
+        let mut caches = Vec::new();
+        for &local in locals {
+            if local.kind() != Kind::VariableStatement {
+                return Err(self.error(
+                    local,
+                    "only local declarations may precede a graphics fragment",
+                ));
+            }
+            let list = local.as_variable_statement().declaration_list();
+            if let Some(cache) = self.graphics_constant(list)? {
+                caches.push(cache);
+                continue;
+            }
+            self.statement(local)?;
+            eligible &= list.flags().contains(super::NodeFlags::Const)
+                && list
+                    .as_variable_declaration_list()
+                    .declarations()
+                    .nodes()
+                    .iter()
+                    .all(|decl| {
+                        decl.name().is_some_and(|n| n.kind() == Kind::Identifier)
+                            && decl.initializer().is_some_and(|v| self.tile_value(v))
+                    });
+        }
+        let mut tree = Tree {
+            tiles: eligible.then(Tiles::default),
+            canvas: true,
+            ..Default::default()
+        };
+        for child in paints {
+            self.paint_node(child, &mut tree)?;
+        }
+        self.asynchronous = was_async;
+        if tree.paint.is_empty() {
+            return Err(self.error(decl, "empty graphics fragment"));
+        }
+        let setup = self.finish_body(at);
+        for cache in caches {
+            self.line(format!("let {cache} = sdk::reactive::Last::empty();"));
+        }
+        let draws = tree.paint.join("\n");
+        if let Some(tiles) = &mut tree.tiles {
+            tiles.setup.insert_str(0, &setup);
+        }
+        Ok(Some((
+            format!("|{parameters}| -> sdk::Result<()> {{ {setup} {draws} Ok(()) }}"),
+            Graphics {
+                expanded: (!tree.dynamic).then_some(tree.expanded),
+                decl,
+                tiles: tree.tiles,
+            },
+        )))
+    }
+
+    // Cache costly local expressions only. Never memoize the function's
+    // draw calls, which still need to run after a clear or an overlap.
+    fn graphics_constant(&mut self, list: Ast) -> Result<Option<String>> {
+        let &[decl] = list.as_variable_declaration_list().declarations().nodes() else {
+            return Ok(None);
+        };
+        let (Some(name), Some(init)) = (decl.name(), decl.initializer()) else {
+            return Ok(None);
+        };
+        if !list.flags().contains(super::NodeFlags::Const)
+            || name.kind() != Kind::Identifier
+            || decl.type_node().is_some()
+            || !matches!(self.kind_at(init), ValueKind::Number | ValueKind::Text)
+        {
+            return Ok(None);
+        }
+        let mut inputs = Inputs::default();
+        if !self.graphics_value(init, &mut inputs)
+            || inputs.unknown
+            || !inputs.expensive
+            || !(1..=4).contains(&inputs.keys.len())
+        {
+            return Ok(None);
+        }
+        let cache = format!("last_{}", self.next_name);
+        let target = self.checker.get_type_at_location(name);
+        let value = self.expression_as(init, target)?;
+        let key = inputs.keys.join(",");
+        let read = if self.kind(target) == ValueKind::Text {
+            "read_repeated"
+        } else {
+            "read"
+        };
+        self.declare_local(
+            name,
+            format!("{cache}.{read}([{key}], || Ok({value}))?"),
+            false,
+        )?;
+        Ok(Some(cache))
+    }
+
+    fn tile_value(&mut self, node: Ast) -> bool {
+        self.graphics_value(
+            node,
+            &mut Inputs {
+                unknown: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn graphics_value(&mut self, node: Ast, inputs: &mut Inputs) -> bool {
+        use Kind::*;
+        let node = super::unparenthesized(node);
+        match node.kind() {
+            NumericLiteral
+            | TrueKeyword
+            | FalseKeyword
+            | StringLiteral
+            | NoSubstitutionTemplateLiteral => true,
+            Identifier | PropertyAccessExpression => {
+                let kind = self.kind_at(node);
+                if !kind.scalar() {
+                    return false;
+                }
+                let local = if node.kind() == Identifier {
+                    self.immutable_local(node)
+                } else {
+                    let member = node.as_property_access_expression();
+                    let base = super::unparenthesized(member.expression());
+                    if member.question_dot_token().is_some()
+                        || base.kind() != Identifier
+                        || self.kind_at(base) != ValueKind::Record
+                    {
+                        return false;
+                    }
+                    let name = member.name().text();
+                    self.immutable_local(base).and_then(|var| {
+                        let ty = self.checker.get_type_at_location(base);
+                        let field = self.field_type(ty, name, node).ok()?;
+                        (field_name(name) && self.kind(field) == kind)
+                            .then(|| format!("{var}.f_{name}"))
+                    })
+                };
+                if !inputs.unknown {
+                    let key = match (local, kind) {
+                        (Some(v), ValueKind::Number) => format!("sdk::reactive::number_key({v})"),
+                        (Some(v), ValueKind::Bool) => format!("u64::from({v})"),
+                        _ => {
+                            inputs.unknown = true;
+                            return true;
+                        }
+                    };
+                    if !inputs.keys.contains(&key) {
+                        inputs.keys.push(key);
+                    }
+                }
+                true
+            }
+            BinaryExpression => {
+                let e = node.as_binary_expression();
+                matches!(
+                    e.operator_token().kind(),
+                    PlusToken
+                        | MinusToken
+                        | AsteriskToken
+                        | SlashToken
+                        | PercentToken
+                        | LessThanToken
+                        | GreaterThanToken
+                        | LessThanEqualsToken
+                        | GreaterThanEqualsToken
+                        | EqualsEqualsEqualsToken
+                        | ExclamationEqualsEqualsToken
+                        | BarBarToken
+                        | AmpersandAmpersandToken
+                ) && self.graphics_value(e.left(), inputs)
+                    && self.graphics_value(e.right(), inputs)
+            }
+            ConditionalExpression => {
+                let e = node.as_conditional_expression();
+                self.graphics_value(e.condition(), inputs)
+                    && self.graphics_value(e.when_true(), inputs)
+                    && self.graphics_value(e.when_false(), inputs)
+            }
+            PrefixUnaryExpression => {
+                let expr = node.as_prefix_unary_expression();
+                matches!(expr.operator(), ExclamationToken | MinusToken | PlusToken)
+                    && self.graphics_value(expr.operand(), inputs)
+            }
+            TemplateExpression => {
+                inputs.expensive = true;
+                node.as_template_expression()
+                    .template_spans()
+                    .nodes()
+                    .iter()
+                    .all(|part| self.graphics_value(part.as_template_span().expression(), inputs))
+            }
+            CallExpression
+                if node.as_call_expression().expression().kind() == PropertyAccessExpression =>
+            {
+                let call = node.as_call_expression();
+                let member = call.expression().as_property_access_expression();
+                let name = member.name().text();
+                let arity = super::calls::math_arity(name);
+                if arity != 0
+                    && arity == call.arguments().nodes().len()
+                    && call.question_dot_token().is_none()
+                    && member.question_dot_token().is_none()
+                    && self.global(member.expression(), "Math")
+                {
+                    inputs.expensive |= matches!(name, "sin" | "cos" | "atan2" | "sqrt");
+                    return call.arguments().nodes().iter().all(|&arg| {
+                        self.kind_at(arg) == ValueKind::Number && self.graphics_value(arg, inputs)
+                    });
+                }
+                inputs.unknown = true;
+                self.dependencies(node, &mut Sources::default()).is_some()
+            }
+            CallExpression => {
+                inputs.unknown = true;
+                self.dependencies(node, &mut Sources::default()).is_some()
+            }
+            _ => false,
+        }
     }
 
     // A whole frame, unlike <canvas>, has a known background and painter order.
@@ -575,22 +1132,53 @@ impl Lower<'_> {
         };
         let mut tree = Tree {
             canvas: true,
-            tiles: auto.then(Vec::new),
+            tiles: auto.then(Tiles::default),
             ..Default::default()
         };
         for &child in &root.children {
             self.widget(child, None, &mut tree)?;
         }
+        Ok(self.submit_frame(target, &clear, tree, auto, false))
+    }
+
+    fn submit_frame(
+        &mut self,
+        target: &str,
+        clear: &str,
+        tree: Tree,
+        auto: bool,
+        scoped: bool,
+    ) -> String {
         let paint = if let Some(tiles) = tree.tiles {
             self.scenes = true;
-            format!("jsx_screen.scene({clear}, &[{}])?.await?", tiles.join(","))
+            if tiles.mixed {
+                format!("jsx_screen.mixed({clear}, {})?.await?", tiles.array())
+            } else {
+                format!("jsx_screen.scene({clear}, &{})?.await?", tiles.array())
+            }
         } else {
-            format!(
-                "jsx_screen.begin({clear})?; {} jsx_screen.present().await?",
-                tree.paint.join("\n")
-            )
+            let reason = if !auto {
+                "forced_full"
+            } else if tree.dynamic {
+                "dynamic_drawing"
+            } else if tree.expanded > Tiles::LIMIT {
+                "command_budget_exceeded"
+            } else {
+                "unproven_expression"
+            };
+            let count = if tree.dynamic {
+                "None".into()
+            } else {
+                format!("Some({})", tree.expanded)
+            };
+            let draw = tree.paint.join("\n");
+            if scoped {
+                format!("jsx_screen.paint_frame({clear}, {count}, {reason:?}, || -> sdk::Result<()> {{ {draw} Ok(()) }})?; jsx_screen.present().await?")
+            } else {
+                format!("jsx_screen.begin({clear})?; jsx_screen.report_plan({count},Some({reason:?})); {draw} jsx_screen.present().await?")
+            }
         };
-        Ok(format!("{{ let jsx_screen=&({target}); {paint} }}"))
+        format!("{{ let jsx_screen=&({target}); {paint} }}")
     }
 
     pub(super) fn jsx_canvas(&mut self, node: Ast) -> Result<String> {
@@ -654,7 +1242,35 @@ impl Lower<'_> {
     // Only the selected leaf becomes a view snapshot. Never borrow a
     // transient String or evaluate a cold branch to discover its contents.
     fn view_text(&mut self, expr: Ast) -> Result<String> {
+        self.jsx_text(expr, false)
+    }
+
+    // Synchronous paint consumes the text during this call. Only borrow
+    // immutable storage. A later prop may change a mutable binding.
+    fn jsx_text(&mut self, expr: Ast, paint: bool) -> Result<String> {
         let expr = super::unparenthesized(expr);
+        if paint && self.kind_at(expr) == ValueKind::Text {
+            let mut local = self.immutable_local(expr);
+            if expr.kind() == Kind::PropertyAccessExpression
+                && !expr.flags().intersects(super::NodeFlags::OptionalChain)
+            {
+                let access = expr.as_property_access_expression();
+                let base = access.expression();
+                let field = access.name().text();
+                if self.kind_at(base) == ValueKind::Record && field_name(field) {
+                    if let Some(owner) = self.immutable_local(base) {
+                        let ty = self.checker.get_type_at_location(base);
+                        let ty = self.field_type(ty, field, expr)?;
+                        if self.optional_inner(ty).is_none() && self.kind(ty) == ValueKind::Text {
+                            local = Some(format!("{owner}.f_{field}"));
+                        }
+                    }
+                }
+            }
+            if let Some(name) = local {
+                return Ok(format!("alloc::borrow::Cow::Borrowed({name}.as_str())"));
+            }
+        }
         match expr.kind() {
             Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
                 Ok(format!("alloc::borrow::Cow::Borrowed({:?})", expr.text()))
@@ -662,8 +1278,8 @@ impl Lower<'_> {
             Kind::ConditionalExpression => {
                 let branch = expr.as_conditional_expression();
                 let condition = self.condition(branch.condition())?;
-                let yes = self.view_text(branch.when_true())?;
-                let no = self.view_text(branch.when_false())?;
+                let yes = self.jsx_text(branch.when_true(), paint)?;
+                let no = self.jsx_text(branch.when_false(), paint)?;
                 Ok(format!("if {condition} {{ {yes} }} else {{ {no} }}"))
             }
             _ => Ok(format!(
@@ -683,6 +1299,46 @@ impl Lower<'_> {
             }
         }
         let tag = e.name.text();
+        if tree.canvas && tag.starts_with(char::is_uppercase) {
+            if slot.is_some() || tree.interactive || !e.children.is_empty() {
+                return Err(self.error(
+                    node,
+                    "use a self-closing graphics component outside layouts and hit testing",
+                ));
+            }
+            let symbol = self.symbol(e.name)?;
+            let decl = self
+                .graphics
+                .get(&symbol)
+                .ok_or_else(|| {
+                    self.error(
+                        e.name,
+                        "expected a graphics function marked : Draw or returning a JSX fragment",
+                    )
+                })?
+                .decl;
+            let props = self.component_props(&e, decl)?;
+            if let Some(count) = self.graphics[&symbol].expanded {
+                tree.expanded = tree.expanded.saturating_add(count);
+            } else {
+                tree.dynamic = true;
+            }
+            if let Some(tiles) = &mut tree.tiles {
+                if !e.props.iter().all(|&(_, v)| self.tile_value(v))
+                    || !self.graphics[&symbol]
+                        .tiles
+                        .as_ref()
+                        .is_some_and(|group| tiles.append(group, &props))
+                {
+                    tree.tiles = None;
+                }
+            }
+            tree.paint.push(format!(
+                "{}(jsx_screen, {props})?;",
+                self.bindings[&symbol].name
+            ));
+            return Ok(());
+        }
         if !tree.canvas && slot.is_none() && tag.starts_with(char::is_uppercase) {
             if tree.clicks.is_some() {
                 return Err(self.error(
@@ -712,6 +1368,8 @@ impl Lower<'_> {
             (false, "progress") => &["key", "value"],
             (false, "image") => &["key", "src"],
             (false, "icon") => &["key", "glyph"],
+            (true, "line") if slot.is_none() => &["color"],
+            (true, "triangle") if slot.is_none() => &["fill"],
             (true, "rect") => &["fill", "radius"],
             (true, "pad") => &[
                 "fill", "radius", "text", "fontSize", "color", "insetX", "insetY", "onTap",
@@ -724,7 +1382,12 @@ impl Lower<'_> {
                 ))
             }
         };
-        let bounds = if tag == "text" { &BOX[..2] } else { &BOX[..] };
+        let bounds = match tag {
+            "text" => &BOX[..2],
+            "line" => &["x0", "y0", "x1", "y1"],
+            "triangle" => &["x0", "y0", "x1", "y1", "x2", "y2"],
+            _ => &BOX[..],
+        };
         e.allow(self, &[allowed, bounds].concat())?;
         if slot.is_none() {
             for key in bounds {
@@ -790,13 +1453,16 @@ impl Lower<'_> {
                     }
                     self.view_text(expr)?
                 }
-                "text" if !tree.canvas => self.view_text(expr)?,
-                "text" if expr.kind() == Kind::StringLiteral => {
-                    format!("String::from({:?})", expr.text())
-                }
+                "text" => self.jsx_text(expr, tree.canvas)?,
                 _ => self.expression(expr)?,
             };
-            out.push_str(&format!("let p_{name}={value}; "));
+            if tree.canvas && name == "text" {
+                out.push_str(&format!(
+                    "let p_text: alloc::borrow::Cow<'_, str>={value}; "
+                ));
+            } else {
+                out.push_str(&format!("let p_{name}={value}; "));
+            }
         }
         if !tree.canvas {
             for &prop in allowed {
@@ -858,23 +1524,54 @@ impl Lower<'_> {
             tree.widgets.push(Widget::Node(out, deps));
             return Ok(());
         }
-        // Keep the original immediate-mode sequence for text, rounded shapes,
-        // calls with possible effects and oversized lists. Never emit both.
+        tree.expanded = tree
+            .expanded
+            .saturating_add(if tag == "pad" { 2 } else { 1 });
+        // Build both alternatives in the compiler. Evaluation and validation
+        // use the same source-ordered bindings, once, in the chosen path.
+        let mut options = String::new();
+        if e.get("fontSize").is_some() {
+            options.push_str("size:p_fontSize,");
+        }
+        if e.get("color").is_some() {
+            options.push_str("color:p_color,");
+        }
+        let positions = match tag {
+            "line" => "p_x0,p_y0,p_x1,p_y1",
+            "triangle" => "p_x0,p_y0,p_x1,p_y1,p_x2,p_y2",
+            _ => "",
+        };
         if let Some(tiles) = &mut tree.tiles {
-            if tag == "rect"
-                && tiles.len() < 32
-                && e.get("radius").is_none()
-                && e.props.iter().all(|&(_, v)| {
-                    v.kind() == Kind::Identifier
-                        || self.dependencies(v, &mut Sources::default()).is_some()
-                })
+            if tag != "pad"
+                && tiles.count < Tiles::LIMIT
+                && e.props.iter().all(|&(_, v)| self.tile_value(v))
             {
-                tiles.push(format!(
-                    "{out} sdk::scene::Tile::new(p_x,p_y,p_width,p_height,p_fill)? }}"
-                ));
+                let cmd = match tag {
+                    "line" => format!("Primitive::line([{positions}],p_color)?"),
+                    "triangle" => format!("Primitive::triangle([{positions}],p_fill)?"),
+                    "text" => format!("Primitive::text(p_x,p_y,p_text.into_owned(),sdk::TextOptions{{{options}..sdk::TextOptions::default()}})?"),
+                    "rect" if e.get("radius").is_some() => "Primitive::rounded([p_x,p_y,p_width,p_height,p_radius],p_fill)?".into(),
+                    "rect" => "Tile::new(p_x,p_y,p_width,p_height,p_fill)?.into()".into(),
+                    _ => unreachable!(),
+                };
+                tiles.mixed |= tag != "rect" || e.get("radius").is_some();
+                tiles.push(&format!("{out} sdk::scene::{cmd} }}"));
             } else {
                 tree.tiles = None;
             }
+        }
+        if matches!(tag, "line" | "triangle") {
+            if tag == "line" {
+                e.require(self, "color")?;
+                out.push_str(&format!("jsx_screen.line({positions},p_color)?; }}"));
+            } else {
+                e.require(self, "fill")?;
+                out.push_str(&format!(
+                    "jsx_screen.fill_triangle([{positions}],p_fill)?; }}"
+                ));
+            }
+            tree.paint.push(out);
+            return Ok(());
         }
         if tag != "text" {
             e.require(self, "fill")?;
@@ -888,13 +1585,6 @@ impl Lower<'_> {
         }
         if tag != "rect" {
             e.require(self, "text")?;
-            let mut options = String::new();
-            if e.get("fontSize").is_some() {
-                options.push_str("size:p_fontSize,");
-            }
-            if e.get("color").is_some() {
-                options.push_str("color:p_color,");
-            }
             let x = if e.get("insetX").is_some() {
                 "p_x+p_insetX"
             } else {
@@ -905,7 +1595,7 @@ impl Lower<'_> {
             } else {
                 "p_y"
             };
-            out.push_str(&format!("jsx_screen.text({x},{y},p_text,sdk::TextOptions{{{options}..sdk::TextOptions::default()}})?; "));
+            out.push_str(&format!("jsx_screen.text_ref({x},{y},&p_text,sdk::TextOptions{{{options}..sdk::TextOptions::default()}})?; "));
         }
         tree.paint.push(out + "}");
         if let Some(cb) = e.get("onTap") {

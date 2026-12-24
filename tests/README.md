@@ -1,6 +1,10 @@
 # 测试
 
+[实战派 C3](../examples/c3-pfd/README.md#host-checks)另有独立的原生像素和板级构建检查。常规检查包含图形函数、标量字段及文档示例的桌面测试，不会刷写开发板。
+
 `./scripts/check.sh` 检查原生引擎、无屏宿主、LVGL 适配器、生成代码、SDK、命令入口和八个示例。它会交叉编译 S31 应用，不访问开发板。
+
+[多文件 TSX 编辑器检查](integration/editor/README.md)包含标签、属性和帧方法提示、跳转、重命名、自动导入及错误用例。`pnpm typecheck` 覆盖类型用例。各编辑器的语言服务检查单独运行，需要指定其 TypeScript 路径。
 
 ## 首次准备
 

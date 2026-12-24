@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>UI #1 · 智能家居中控面板 320×240 横屏 (NSPanel / openHASP / Aqara 风格 · LVGL 9.6)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #060a10; --bg-1: #0c121c; --bg-2: #121b29; --bg-3: #1a273c;
+      --border: #233349; --border-hi: #38557c;
+      --text-0: #eef4fc; --text-1: #a4b8d1; --text-2: #6b829e;
+      --accent: #38bdf8; --accent-dim: #0c3552; --amber: #f8cc00; --green: #22e088; --red: #f84848; --cyan: #30c8f8; --orange: #f97316;
+      --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --lv-font: "Montserrat", "Inter", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+      accent-color: var(--accent);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(1100px 540px at 14% -8%, rgba(56,189,248,.09), transparent 60%), var(--bg-0); color: var(--text-0); font-family: var(--sans); font-size: 13px; line-height: 1.5; }
+    .shell { max-width: 1440px; margin: 0 auto; padding: 16px 20px 44px; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .sub { font-family: var(--mono); font-size: 11.5px; color: var(--text-1); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-a { text-decoration: none; font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text-1); }
+    .nav-a:hover { border-color: var(--border-hi); color: var(--text-0); }
+    .nav-a.cur { border-color: var(--accent); background: var(--accent-dim); color: #e0f2fe; }
+
+    .grid { display: grid; grid-template-columns: minmax(600px, 1.15fr) minmax(360px, 0.85fr); gap: 16px; align-items: start; }
+    @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: linear-gradient(180deg, rgba(19,29,44,.94), rgba(11,17,27,.97)); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .card-hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: rgba(17,26,39,.88); border-bottom: 1px solid var(--border); }
+    .card-title { font-size: 12px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--text-1); }
+    .card-body { padding: 14px; }
+
+    .stage-col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .bezel { padding: 14px 16px 15px; border-radius: 16px; background: linear-gradient(160deg, #1b2432, #0d121a); border: 1px solid #30445d; box-shadow: 0 18px 44px rgba(0,0,0,.55); display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; }
+    .bezel-bar { width: 100%; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .screen-frame { background: #020407; padding: 5px; border-radius: 6px; border: 1px solid #26364b; overflow: hidden; }
+    .scale-box { position: relative; width: calc(320px * var(--s, 1.5)); height: calc(240px * var(--s, 1.5)); overflow: hidden; }
+
+    /* EXACT 320x240 LANDSCAPE LVGL ROOT */
+    .lv-screen {
+      position: absolute; top: 0; left: 0; width: 320px; height: 240px;
+      transform-origin: top left; transform: scale(var(--s, 1.5));
+      background: #080c12; color: #eef4fc; font-family: var(--lv-font);
+      display: flex; flex-direction: row; overflow: hidden; user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; }
+
+    .stats-strip { width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    @media (max-width: 720px) { .stats-strip { grid-template-columns: repeat(2, 1fr); } }
+    .stat { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+    .stat-k { font-size: 9.5px; color: var(--text-2); text-transform: uppercase; }
+    .stat-v { font-family: var(--mono); font-size: 13px; font-weight: 700; margin-top: 2px; }
+    .stat-s { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); }
+
+    .seg { display: inline-flex; background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; }
+    .btn { border: 0; background: transparent; color: var(--text-1); font-size: 11.5px; padding: 4px 9px; border-radius: 4px; cursor: pointer; }
+    .btn[aria-pressed="true"] { background: var(--accent-dim); color: #e0f2fe; box-shadow: inset 0 0 0 1px rgba(56,189,248,.45); }
+    .chip { border: 1px solid var(--border); background: var(--bg-1); color: var(--text-1); font-size: 11.5px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+    .chip[aria-pressed="true"] { background: rgba(56,189,248,.15); border-color: rgba(56,189,248,.6); color: #e0f2fe; }
+    .row-wrap { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+    /* ============================================================
+       320x240 LANDSCAPE SMART HOME LVGL WIDGETS
+       ============================================================ */
+    .sh-rail {
+      width: 46px; flex: 0 0 46px; height: 240px;
+      background: #0b111b; border-right: 1px solid #1d2b3e;
+      display: flex; flex-direction: column; justify-content: space-between; padding: 5px 4px;
+    }
+    .sh-rail-nav { display: flex; flex-direction: column; gap: 4px; }
+    .sh-nav-btn {
+      width: 38px; height: 44px; border-radius: 7px; border: 1px solid transparent;
+      background: transparent; color: #7088a6; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      font-family: var(--lv-font); font-size: 8.5px; font-weight: 700; padding: 0;
+    }
+    .sh-nav-btn:hover { background: #121c2c; color: #cbd5e1; }
+    .sh-nav-btn.on { background: #102b47; border-color: #38bdf8; color: #e0f2fe; }
+    .sh-nav-ico { font-size: 13px; line-height: 1; }
+    .sh-rail-foot { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 8px; color: #647b97; font-family: var(--mono); }
+
+    .sh-right { flex: 1; width: 274px; height: 240px; display: flex; flex-direction: column; overflow: hidden; }
+    .sh-top {
+      height: 26px; flex: 0 0 26px; background: #0b121c; border-bottom: 1px solid #1d2b3e;
+      padding: 0 7px; display: flex; align-items: center; justify-content: space-between;
+    }
+    .sh-rooms { display: flex; gap: 3px; }
+    .sh-rm { border: 0; background: transparent; color: #768eab; font-size: 9.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; cursor: pointer; }
+    .sh-rm.on { background: #16304c; color: #e0f2fe; }
+    .sh-top-meta { display: flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 700; color: #9ab0ca; font-variant-numeric: tabular-nums; }
+
+    .sh-body { flex: 1; padding: 6px; display: flex; gap: 6px; overflow: hidden; }
+    .lv-card { background: #0e1623; border: 1px solid #1e2d42; border-radius: 7px; padding: 6px; }
+    .lv-btn {
+      border: 1px solid #2a3d56; background: #131f30; color: #dbeafe;
+      border-radius: 5px; font-size: 9.5px; font-weight: 700; padding: 3px 6px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .lv-btn.on { background: #0e4a73; border-color: #38bdf8; color: #fff; }
+    .lv-sw { width: 24px; height: 13px; border-radius: 99px; background: #1e2c3e; padding: 2px; display: inline-flex; align-items: center; border: 0; cursor: pointer; }
+    .lv-sw span { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; transition: transform 110ms; }
+    .lv-sw.on { background: #22e088; }
+    .lv-sw.on span { transform: translateX(11px); background: #04130b; }
+
+    /* Page 1: Home */
+    .sh-col-l { width: 108px; flex: 0 0 108px; display: flex; flex-direction: column; gap: 6px; }
+    .sh-col-r { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    .sh-dev-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 1fr); gap: 5px; }
+    .sh-tile {
+      background: #0e1724; border: 1px solid #1e2e44; border-radius: 6px; padding: 5px 6px;
+      display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
+    }
+    .sh-tile.on { border-color: #38bdf8; background: #102236; }
+    .sh-scenes { height: 28px; flex: 0 0 28px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+
+    /* Sliders inside 320x240 screen */
+    .lv-track { height: 10px; border-radius: 5px; background: #182538; overflow: hidden; cursor: pointer; position: relative; }
+    .lv-track-fill { height: 100%; border-radius: 5px; }
+
+    /* Host Controls */
+    .ctrl { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+    .ctrl-hd { display: flex; justify-content: space-between; font-size: 12px; }
+    .ctrl-hd output { font-family: var(--mono); font-weight: 700; }
+    input[type="range"] {
+      --slider-track-size: 5px; --slider-thumb-size: 14px; --slider-track-color: #243449; --slider-fill-color: #38bdf8;
+      --attr-min: 0; --attr-max: 100; --control-value: 50;
+      --p: calc((var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%);
+      appearance: none; inline-size: 100%; block-size: 24px; margin: 0; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track { block-size: var(--slider-track-size); border-radius: 99px; background: linear-gradient(to right, var(--slider-fill-color) var(--p), var(--slider-track-color) var(--p)); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #e0f2fe; }
+    input[type="range"]::-moz-range-track { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-track-color); }
+    input[type="range"]::-moz-range-progress { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-fill-color); }
+    input[type="range"]::-moz-range-thumb { inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #e0f2fe; }
+
+    .callout { padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: rgba(7,11,17,.62); margin-top: 10px; }
+    .callout h3 { margin: 0 0 6px; font-size: 13px; }
+    .callout ul, .callout p { margin: 0; color: var(--text-1); font-size: 12px; }
+    .callout ul { padding-left: 18px; margin-top: 4px; }
+    .spec { margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--text-2); font-size: 11px; text-transform: uppercase; background: rgba(7,11,17,.5); }
+    code { font-family: var(--mono); font-size: 11.5px; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.22); padding: 1px 5px; border-radius: 4px; color: #bae6fd; }
+    pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: #05080d; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; color: #d7e7f9; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>UI #1 · 智能家居中控面板（320×240 横屏升级版 · NSPanel / openHASP / Aqara 范式）</h1>
+        <div class="sub">4 页侧边导航 + 6 路设备矩阵 + 温控 Arc + 亮度/色温/窗帘三滑块 + 实时功耗 Chart · 适度加压版 (0B Canvas)</div>
+      </div>
+      <nav class="nav-links" aria-label="套件导航">
+        <a class="nav-a" href="00-pfd.html">#0 PFD</a>
+        <a class="nav-a cur" href="01-smart-home.html">#1 智能家居 (横)</a>
+        <a class="nav-a" href="02-industrial-ess.html">#2 工业储能</a>
+        <a class="nav-a" href="03-medical-monitor.html">#3 医疗监护</a>
+        <a class="nav-a" href="04-3d-printer.html">#4 3D打印机</a>
+        <a class="nav-a" href="05-eva-nerv-cluster.html">#5 EVA仪表 (横)</a>
+      </nav>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-hd">
+          <span class="card-title">320×240 横屏交互预览（左侧 4 个页面、6 路设备、场景、滑块均可点）</span>
+          <div class="seg">
+            <button type="button" class="btn" data-s="1" aria-pressed="false">1:1</button>
+            <button type="button" class="btn" data-s="1.5" aria-pressed="true">1.5×</button>
+            <button type="button" class="btn" data-s="2" aria-pressed="false">2×</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="stage-col">
+            <div class="bezel">
+              <div class="bezel-bar"><span>320 × 240 LANDSCAPE · LVGL 9.6</span><span id="sLbl">1.5× (480×360)</span></div>
+              <div class="screen-frame">
+                <div class="scale-box" id="scaleBox" style="--s:1.5">
+                  <div class="lv-screen" id="lvScreen"></div>
+                  <canvas id="overlay" width="480" height="360"></canvas>
+                </div>
+              </div>
+              <div class="bezel-bar"><span>4 PAGES · 44 NODES (HOME) · 0B CANVAS</span><span id="xyLbl">xy: --, --</span></div>
+            </div>
+
+            <div class="stats-strip">
+              <div class="stat"><div class="stat-k">当前页 / 切页</div><div class="stat-v" id="stPage" style="color:var(--cyan)">HOME</div><div class="stat-s" id="stSw">sw: 0</div></div>
+              <div class="stat"><div class="stat-k">最近事件</div><div class="stat-v" id="stEv" style="color:var(--amber)">init</div><div class="stat-s" id="stEvN">events: 0</div></div>
+              <div class="stat"><div class="stat-k">挂载节点</div><div class="stat-v" id="stNodes">44</div><div class="stat-s">全标准控件</div></div>
+              <div class="stat"><div class="stat-k">局部 Tile (16L)</div><div class="stat-v" id="stTiles">5 / 15</div><div class="stat-s">320×16 = 10KB</div></div>
+              <div class="stat"><div class="stat-k">单次交互目标</div><div class="stat-v" style="color:var(--green)">≤ 18 ms</div><div class="stat-s">含 style_delta</div></div>
+            </div>
+
+            <div class="row-wrap">
+              <button type="button" class="chip" id="tDirty" aria-pressed="false">LVGL 脏区 Tile (15带)</button>
+              <button type="button" class="chip" id="tZones" aria-pressed="false">Astra 坐标分区框</button>
+              <button type="button" class="chip" id="tStress" aria-pressed="false">混合交互 + 切页压力脚本</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-hd"><span class="card-title">压测激励 &amp; 升级后的加压设计（不离谱、真有效）</span></div>
+        <div class="card-body">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+            <button type="button" class="chip" data-pg="home">页1: 总览</button>
+            <button type="button" class="chip" data-pg="hvac">页2: 空调</button>
+            <button type="button" class="chip" data-pg="light">页3: 灯光/窗帘</button>
+            <button type="button" class="chip" data-pg="pwr">页4: 能耗Chart</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+            <button type="button" class="chip" data-sc="home">场景: 回家</button>
+            <button type="button" class="chip" data-sc="movie">场景: 观影</button>
+            <button type="button" class="chip" data-sc="sleep">场景: 睡眠</button>
+            <button type="button" class="chip" data-sc="away">场景: 离家</button>
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slTemp">目标温度 (Arc 温控)</label><output id="oTemp">23.5°C</output></div>
+            <input id="slTemp" type="range" min="16" max="30" step="0.5" value="23.5">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slBri">主灯亮度 (Slider #1)</label><output id="oBri">74%</output></div>
+            <input id="slBri" type="range" min="0" max="100" step="1" value="74">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slKel">色温 2700K–6500K (Slider #2)</label><output id="oKel">4000K</output></div>
+            <input id="slKel" type="range" min="2700" max="6500" step="100" value="4000">
+          </div>
+          <div class="callout" style="border-color:rgba(56,189,248,.4);background:rgba(12,53,82,.2)">
+            <h3>相对旧版 240×320，给 Astra 温和加了哪些“真压力”？</h3>
+            <ul>
+              <li><strong>参考社区 NSPanel / openHASP / Aqara S1 横屏经典布局</strong>：左侧 <code>46px</code> 常驻图标导轨 + 顶部房间/天气栏 + 右侧 4 个真业务子页（总览 / 空调 / 灯光 / 能耗）。</li>
+              <li><strong>节点密度从 29 升到 ~44（主页）</strong>：总览页同时存在 <strong>温控 Arc + 实时功耗小 Chart + 6 路设备 Switch 卡片 + 4 键场景条</strong>，更贴近真实量产中控复杂度。</li>
+              <li><strong>全部 100% 标准 <code>rs_lvgl_ui</code> 控件</strong>：不需要手写复杂自定义渲染，Astra 不会崩溃；重点压测 <strong>4 页子路由切换回收</strong>、<strong>6 路设备局部 <code>style_delta</code></strong>、以及 <strong>三滑块高频回调防抖与合并</strong>。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="card spec">
+      <div class="card-hd">
+        <span class="card-title">Astra 工程规格：320×240 横屏分区表 + TSX 契约</span>
+        <button type="button" class="chip" id="copyBtn">复制 TSX 骨架</button>
+      </div>
+      <div class="card-body two-col">
+        <div>
+          <table>
+            <thead><tr><th>分区</th><th>Rect (x,y,w,h)</th><th>LVGL 控件 &amp; 字体</th><th>压测重点</th></tr></thead>
+            <tbody>
+              <tr><td>Left Sidebar</td><td><code>0, 0, 46, 240</code></td><td><code>Column</code> + 4×导航 <code>Button</code> + Zigbee <code>Led</code></td><td>常驻不卸载；切页仅变更 2 个按钮样式</td></tr>
+              <tr><td>Top Bar</td><td><code>46, 0, 274, 26</code></td><td>3×房间 <code>Button</code> + 天气/时钟 <code>Label(10pt)</code></td><td>切房间同步刷新 6 路设备状态</td></tr>
+              <tr><td>Home-L</td><td><code>52, 32, 108, 202</code></td><td>温控 <code>Arc(86×86)</code> + 迷你功耗 <code>Chart(12pts)</code></td><td>同时测 Arc 与 Chart 局部失效隔离</td></tr>
+              <tr><td>Home-R</td><td><code>166, 32, 148, 202</code></td><td><code>Grid(2×3)</code> 6 张 <code>Switch</code> 卡 + 4 键场景条</td><td>单点开关兄弟 0 更新；场景一键批翻转</td></tr>
+              <tr><td>Light / HVAC / Pwr</td><td><code>52, 32, 262, 202</code></td><td>大 <code>Arc</code> / 亮度+色温+窗帘 3×<code>Slider</code> / 24h <code>Chart</code></td><td>4 页切换内存回收均衡 (`created==deleted`)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <pre id="tsxPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      const st = {
+        scale: 1.5, showDirty: false, showZones: false, stress: false,
+        page: 'home', // home | hvac | light | pwr
+        room: '客厅', targetTemp: 23.5, ambient: 24.1, hum: 52, pm25: 12,
+        hvacMode: '制冷', fan: '中风', swing: true, eco: false,
+        bri: 74, kelvin: 4000, curtain: 60,
+        devs: [
+          { id:'main', name:'主灯', sub:'74%', on:true, w:42 },
+          { id:'strip', name:'灯带', sub:'4000K', on:true, w:26 },
+          { id:'ac', name:'空调', sub:'制冷 23.5°', on:true, w:260 },
+          { id:'curt', name:'窗帘', sub:'开 60%', on:true, w:0 },
+          { id:'air', name:'新风', sub:'中档', on:true, w:48 },
+          { id:'hum', name:'加湿', sub:'55%', on:false, w:32 }
+        ],
+        pwrHist: [340, 365, 390, 410, 440, 428, 405, 395, 420, 455, 438, 428],
+        ev: 'init', evN: 0, swN: 0, dirtyBand: [26, 240]
+      };
+
+      const ZONES = [
+        { l:'SIDE RAIL 46×240', x:0, y:0, w:46, h:240, c:'#30c8f8' },
+        { l:'TOP ROOM+CLK 274×26', x:46, y:0, w:274, h:26, c:'#a78bfa' },
+        { l:'CLIMATE+CHART 108×202', x:52, y:32, w:108, h:202, c:'#38bdf8' },
+        { l:'6-TILE GRID + SCENES', x:166, y:32, w:148, h:202, c:'#22e088' }
+      ];
+
+      function totalWatts() {
+        return 52 + st.devs.reduce((acc, d) => acc + (d.on ? (d.id === 'main' ? Math.round(d.w * st.bri / 100) : d.w) : 0), 0);
+      }
+
+      function render() {
+        const root = document.getElementById('lvScreen');
+        const watts = totalWatts();
+        const modeCol = { '制冷':'#30c8f8', '制热':'#f97316', '除湿':'#a78bfa', '自动':'#22e088' }[st.hvacMode];
+        let body = '';
+
+        if (st.page === 'home') {
+          const r = 34, cx = 44, cy = 44, circ = 2*Math.PI*r, span = circ*.75;
+          const fill = span * Math.max(0, Math.min(1, (st.targetTemp - 16)/14));
+          const pts = st.pwrHist.map((v,i)=>`${(i/11)*92},${26 - ((v-200)/380)*22}`).join(' ');
+          body = `
+            <div class="sh-col-l">
+              <div class="lv-card" style="height:126px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px 5px 5px">
+                <div style="position:relative;width:88px;height:88px">
+                  <svg width="88" height="88" viewBox="0 0 88 88">
+                    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#182538" stroke-width="6.5" stroke-dasharray="${span.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${modeCol}" stroke-width="6.5" stroke-dasharray="${fill.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                  </svg>
+                  <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none">
+                    <span style="font-size:8px;color:${modeCol};font-weight:700">${st.hvacMode}</span>
+                    <span style="font-size:19px;font-weight:800;line-height:1">${st.targetTemp.toFixed(1)}°</span>
+                    <span style="font-size:7.5px;color:#7c95b3;margin-top:2px">室${st.ambient}°·${st.hum}%</span>
+                  </div>
+                </div>
+                <div style="display:flex;width:100%;gap:4px">
+                  <button type="button" class="lv-btn" style="flex:1;height:20px;font-size:12px" data-dt="-0.5">−</button>
+                  <button type="button" class="lv-btn" style="flex:1;height:20px;font-size:12px" data-dt="0.5">+</button>
+                </div>
+              </div>
+              <div class="lv-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:5px 6px">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:8.5px;font-weight:700">
+                  <span style="color:#22e088">PM2.5 ${st.pm25}</span>
+                  <span style="color:#f8cc00">${watts}W</span>
+                </div>
+                <svg width="94" height="28" viewBox="0 0 94 28" style="display:block">
+                  <polyline points="${pts}" fill="none" stroke="#f8cc00" stroke-width="1.6" stroke-linejoin="round"/>
+                </svg>
+                <div style="font-size:7.5px;color:#6c83a0;display:flex;justify-content:space-between"><span>今日 4.8kWh</span><span style="color:#30c8f8">优</span></div>
+              </div>
+            </div>
+            <div class="sh-col-r">
+              <div class="sh-dev-grid">
+                ${st.devs.map((d,i)=>`<div class="sh-tile ${d.on?'on':''}" data-dv="${i}">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:10px;font-weight:700">${d.name}</span>
+                    <button type="button" class="lv-sw ${d.on?'on':''}"><span></span></button>
+                  </div>
+                  <div style="font-size:8.5px;color:${d.on?'#9bd8ff':'#637994'}">${d.on?d.sub:'已关闭'}</div>
+                </div>`).join('')}
+              </div>
+              <div class="sh-scenes">
+                ${[['home','回家'],['movie','观影'],['sleep','睡眠'],['away','离家']].map(([k,n])=>`<button type="button" class="lv-btn" style="font-size:9px;padding:0" data-sc="${k}">${n}</button>`).join('')}
+              </div>
+            </div>`;
+        } else if (st.page === 'hvac') {
+          const r = 46, cx = 56, cy = 56, circ = 2*Math.PI*r, span = circ*.75;
+          const fill = span * Math.max(0, Math.min(1, (st.targetTemp - 16)/14));
+          body = `
+            <div class="lv-card" style="width:126px;display:flex;flex-direction:column;align-items:center;justify-content:space-between">
+              <div style="position:relative;width:112px;height:112px">
+                <svg width="112" height="112" viewBox="0 0 112 112">
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#182538" stroke-width="8" stroke-dasharray="${span.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${modeCol}" stroke-width="8" stroke-dasharray="${fill.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(135 ${cx} ${cy})" stroke-linecap="round"/>
+                </svg>
+                <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
+                  <span style="font-size:9px;color:${modeCol};font-weight:700">${st.hvacMode}</span>
+                  <span style="font-size:25px;font-weight:800;line-height:1">${st.targetTemp.toFixed(1)}°</span>
+                  <span style="font-size:8.5px;color:#7c95b3">室内 ${st.ambient}°C</span>
+                </div>
+              </div>
+              <div style="display:flex;width:100%;gap:6px">
+                <button type="button" class="lv-btn" style="flex:1;height:26px;font-size:14px" data-dt="-0.5">−</button>
+                <button type="button" class="lv-btn" style="flex:1;height:26px;font-size:14px" data-dt="0.5">+</button>
+              </div>
+            </div>
+            <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+              <div class="lv-card">
+                <div style="font-size:9px;color:#7c95b3;margin-bottom:5px;font-weight:700">运行模式</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                  ${['制冷','制热','除湿','自动'].map(m=>`<button type="button" class="lv-btn ${st.hvacMode===m?'on':''}" data-hm="${m}">${m}</button>`).join('')}
+                </div>
+              </div>
+              <div class="lv-card">
+                <div style="font-size:9px;color:#7c95b3;margin-bottom:5px;font-weight:700">风速档位</div>
+                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px">
+                  ${['低','中风','高','自动'].map(f=>`<button type="button" class="lv-btn ${st.fan===f?'on':''}" style="padding:3px 2px;font-size:8.5px" data-fn="${f}">${f}</button>`).join('')}
+                </div>
+              </div>
+              <div class="lv-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-around">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:700"><span>上下扫风</span><button type="button" class="lv-sw ${st.swing?'on':''}" id="swSwing"><span></span></button></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:700"><span>ECO 节能</span><button type="button" class="lv-sw ${st.eco?'on':''}" id="swEco"><span></span></button></div>
+              </div>
+            </div>`;
+        } else if (st.page === 'light') {
+          const kPct = ((st.kelvin - 2700) / 3800) * 100;
+          body = `
+            <div style="flex:1;display:flex;flex-direction:column;gap:7px">
+              <div class="lv-card" style="display:flex;flex-direction:column;gap:6px">
+                <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700"><span>主灯亮度 (Slider #1)</span><span style="color:#f8cc00">${st.bri}%</span></div>
+                <div class="lv-track" id="trBri"><div class="lv-track-fill" style="width:${st.bri}%;background:linear-gradient(90deg,#f59e0b,#f8cc00)"></div></div>
+              </div>
+              <div class="lv-card" style="display:flex;flex-direction:column;gap:6px">
+                <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700"><span>色温调节 (Slider #2)</span><span style="color:#bae6fd">${st.kelvin}K</span></div>
+                <div class="lv-track" id="trKel" style="background:linear-gradient(90deg,#fb923c,#fef3c7,#bae6fd)">
+                  <div style="position:absolute;top:0;bottom:0;left:calc(${kPct.toFixed(1)}% - 4px);width:8px;background:#fff;border-radius:3px;box-shadow:0 0 4px #000"></div>
+                </div>
+              </div>
+              <div class="lv-card" style="display:flex;flex-direction:column;gap:6px">
+                <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700"><span>窗帘开合 (Slider #3)</span><span style="color:#30c8f8">${st.curtain}%</span></div>
+                <div class="lv-track" id="trCurt"><div class="lv-track-fill" style="width:${st.curtain}%;background:#30c8f8"></div></div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;flex:1">
+                ${[['明亮',95,5200],['温馨',55,3000],['阅读',85,4500],['夜灯',12,2700]].map(([n,b,k])=>`<button type="button" class="lv-btn" data-lp="${b},${k}">${n}</button>`).join('')}
+              </div>
+            </div>`;
+        } else {
+          const pts = st.pwrHist.map((v,i)=>`${(i/11)*242},${74 - ((v-200)/380)*64}`).join(' ');
+          body = `
+            <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+              <div class="lv-card" style="height:108px;display:flex;flex-direction:column;justify-content:space-between">
+                <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700">
+                  <span>实时功耗趋势 (LVGL Chart)</span>
+                  <span style="color:#f8cc00">${watts} W · 今日 4.8 kWh</span>
+                </div>
+                <svg width="246" height="76" viewBox="0 0 246 76" style="display:block">
+                  <line x1="0" y1="20" x2="246" y2="20" stroke="#182538"/><line x1="0" y1="45" x2="246" y2="45" stroke="#1f3047" stroke-dasharray="3 3"/>
+                  <polyline points="${pts}" fill="none" stroke="#f8cc00" stroke-width="2" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="lv-card" style="flex:1;display:flex;flex-direction:column;justify-content:space-around">
+                ${[['空调系统',260,'#30c8f8'],['全屋照明',Math.round(68*st.bri/100),'#f8cc00'],['新风与传感',100,'#22e088']].map(([n,w,c])=>`
+                  <div>
+                    <div style="display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;margin-bottom:2px"><span>${n}</span><span style="color:${c}">${w} W</span></div>
+                    <div class="lv-track" style="height:5px"><div class="lv-track-fill" style="width:${Math.min(100,w/3.2)}%;background:${c}"></div></div>
+                  </div>`).join('')}
+              </div>
+            </div>`;
+        }
+
+        root.innerHTML = `
+          <div class="sh-rail">
+            <div class="sh-rail-nav">
+              ${[['home','⌂','总览'],['hvac','❄','空调'],['light','☀','灯光'],['pwr','⚡','能耗']].map(([id,ic,lb])=>`
+                <button type="button" class="sh-nav-btn ${st.page===id?'on':''}" data-pg="${id}">
+                  <span class="sh-nav-ico">${ic}</span><span>${lb}</span>
+                </button>`).join('')}
+            </div>
+            <div class="sh-rail-foot"><span style="width:7px;height:7px;border-radius:50%;background:#22e088;box-shadow:0 0 5px #22e088"></span><span>ZIGB</span></div>
+          </div>
+          <div class="sh-right">
+            <div class="sh-top">
+              <div class="sh-rooms">${['客厅','卧室','书房'].map(rm=>`<button type="button" class="sh-rm ${st.room===rm?'on':''}" data-rm="${rm}">${rm}</button>`).join('')}</div>
+              <div class="sh-top-meta"><span>晴 22°</span><span style="color:#eef4fc">17:19</span></div>
+            </div>
+            <div class="sh-body">${body}</div>
+          </div>
+        `;
+
+        // Wire in-screen interactions
+        root.querySelectorAll('[data-pg]').forEach(b=>b.addEventListener('click',()=>{ st.page=b.dataset.pg; st.swN++; bump(`page:${st.page}`,[26,240]); }));
+        root.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{ st.room=b.dataset.rm; bump(`room:${st.room}`,[0,240]); }));
+        root.querySelectorAll('[data-dt]').forEach(b=>b.addEventListener('click',()=>{ st.targetTemp=Math.max(16,Math.min(30,st.targetTemp+Number(b.dataset.dt))); st.devs[2].sub=`${st.hvacMode} ${st.targetTemp.toFixed(1)}°`; syncSl(); bump('temp-step',[26,158]); }));
+        root.querySelectorAll('[data-dv]').forEach(c=>c.addEventListener('click',()=>{ const d=st.devs[Number(c.dataset.dv)]; d.on=!d.on; bump(`toggle:${d.id}`,[26,204]); }));
+        root.querySelectorAll('[data-sc]').forEach(b=>b.addEventListener('click',()=>applyScene(b.dataset.sc)));
+        root.querySelectorAll('[data-hm]').forEach(b=>b.addEventListener('click',()=>{ st.hvacMode=b.dataset.hm; st.devs[2].sub=`${st.hvacMode} ${st.targetTemp.toFixed(1)}°`; bump('hvac-mode',[26,160]); }));
+        root.querySelectorAll('[data-fn]').forEach(b=>b.addEventListener('click',()=>{ st.fan=b.dataset.fn; bump('fan',[90,170]); }));
+        const swS = root.querySelector('#swSwing'); if (swS) swS.addEventListener('click',()=>{ st.swing=!st.swing; bump('swing',[170,235]); });
+        const swE = root.querySelector('#swEco'); if (swE) swE.addEventListener('click',()=>{ st.eco=!st.eco; bump('eco',[170,235]); });
+        const trBri = root.querySelector('#trBri'); if (trBri) trBri.addEventListener('click',e=>{ const r=trBri.getBoundingClientRect(); st.bri=Math.max(0,Math.min(100,Math.round((e.clientX-r.left)/r.width*100))); st.devs[0].sub=`${st.bri}%`; syncSl(); bump('drag-bri',[26,90]); });
+        const trKel = root.querySelector('#trKel'); if (trKel) trKel.addEventListener('click',e=>{ const r=trKel.getBoundingClientRect(); st.kelvin=Math.round((2700+(e.clientX-r.left)/r.width*3800)/100)*100; st.devs[1].sub=`${st.kelvin}K`; syncSl(); bump('drag-kel',[90,150]); });
+        const trCurt = root.querySelector('#trCurt'); if (trCurt) trCurt.addEventListener('click',e=>{ const r=trCurt.getBoundingClientRect(); st.curtain=Math.max(0,Math.min(100,Math.round((e.clientX-r.left)/r.width*100))); st.devs[3].sub=`开 ${st.curtain}%`; bump('drag-curt',[150,205]); });
+        root.querySelectorAll('[data-lp]').forEach(b=>b.addEventListener('click',()=>{ const [br,kl]=b.dataset.lp.split(',').map(Number); st.bri=br; st.kelvin=kl; st.devs[0].sub=`${br}%`; st.devs[1].sub=`${kl}K`; syncSl(); bump('light-preset',[26,205]); }));
+
+        // Metrics
+        const nodes = { home: 44, hvac: 28, light: 22, pwr: 19 }[st.page];
+        document.getElementById('stPage').textContent = st.page.toUpperCase();
+        document.getElementById('stSw').textContent = `sw: ${st.swN}`;
+        document.getElementById('stEv').textContent = st.ev;
+        document.getElementById('stEvN').textContent = `events: ${st.evN}`;
+        document.getElementById('stNodes').textContent = String(nodes);
+        const t0 = Math.floor(st.dirtyBand[0]/16), t1 = Math.min(14, Math.floor((st.dirtyBand[1]-1)/16));
+        document.getElementById('stTiles').textContent = `${t1 - t0 + 1} / 15`;
+        drawOverlay();
+      }
+
+      function bump(ev, band) { st.ev = ev; st.evN++; st.dirtyBand = band; render(); }
+
+      function applyScene(sc) {
+        if (sc === 'home') { st.targetTemp=23.5; st.bri=80; st.curtain=70; st.devs.forEach((d,i)=>d.on=i!==5); }
+        else if (sc === 'movie') { st.targetTemp=22.5; st.bri=18; st.curtain=0; st.devs.forEach((d,i)=>d.on=i<=2); }
+        else if (sc === 'sleep') { st.targetTemp=25.0; st.bri=5; st.curtain=0; st.devs.forEach((d,i)=>d.on=(i===2||i===5)); }
+        else { st.bri=0; st.curtain=0; st.devs.forEach(d=>d.on=false); }
+        st.devs[0].sub=`${st.bri}%`; st.devs[2].sub=`${st.hvacMode} ${st.targetTemp.toFixed(1)}°`; st.devs[3].sub=`开 ${st.curtain}%`;
+        syncSl(); bump(`batch:${sc}`, [26, 240]);
+      }
+
+      function drawOverlay() {
+        const cvs = document.getElementById('overlay'), S = st.scale;
+        cvs.width = Math.round(320*S); cvs.height = Math.round(240*S);
+        const ctx = cvs.getContext('2d'); ctx.clearRect(0,0,cvs.width,cvs.height);
+        if (st.showDirty) {
+          const t0 = Math.floor(st.dirtyBand[0]/16), t1 = Math.min(14, Math.floor((st.dirtyBand[1]-1)/16));
+          for (let t = t0; t <= t1; t++) {
+            ctx.fillStyle = 'rgba(248,204,0,.09)'; ctx.fillRect(0, t*16*S, cvs.width, 16*S);
+            ctx.strokeStyle = 'rgba(248,204,0,.55)'; ctx.strokeRect(.5, t*16*S+.5, cvs.width-1, 16*S-1);
+          }
+        }
+        if (st.showZones) {
+          ctx.font = `bold ${Math.round(9*S)}px ui-monospace, monospace`;
+          for (const z of ZONES) {
+            ctx.strokeStyle = z.c; ctx.lineWidth = 1.5; ctx.strokeRect(z.x*S+1, z.y*S+1, z.w*S-2, z.h*S-2);
+            const tw = ctx.measureText(z.l).width+8, lh = Math.round(13*S);
+            ctx.fillStyle = 'rgba(5,8,13,.88)'; ctx.fillRect(z.x*S+2, z.y*S+2, tw, lh);
+            ctx.fillStyle = z.c; ctx.fillText(z.l, z.x*S+6, z.y*S+lh-Math.round(3*S));
+          }
+        }
+      }
+
+      const slT=document.getElementById('slTemp'), slB=document.getElementById('slBri'), slK=document.getElementById('slKel');
+      function syncSl() {
+        [[slT,16,30,st.targetTemp,'oTemp',v=>`${v.toFixed(1)}°C`],[slB,0,100,st.bri,'oBri',v=>`${v}%`],[slK,2700,6500,st.kelvin,'oKel',v=>`${v}K`]].forEach(([el,mn,mx,v,oid,fn])=>{
+          el.value=v; el.style.setProperty('--attr-min',mn); el.style.setProperty('--attr-max',mx); el.style.setProperty('--control-value',v);
+          document.getElementById(oid).textContent=fn(v);
+        });
+      }
+      slT.addEventListener('input',()=>{ st.targetTemp=Number(slT.value); st.devs[2].sub=`${st.hvacMode} ${st.targetTemp.toFixed(1)}°`; syncSl(); bump('drag-temp',[26,158]); });
+      slB.addEventListener('input',()=>{ st.bri=Number(slB.value); st.devs[0].sub=`${st.bri}%`; syncSl(); bump('drag-bri',[26,140]); });
+      slK.addEventListener('input',()=>{ st.kelvin=Number(slK.value); st.devs[1].sub=`${st.kelvin}K`; syncSl(); bump('drag-kel',[80,170]); });
+      document.querySelectorAll('[data-pg]').forEach(b=>b.addEventListener('click',()=>{ st.page=b.dataset.pg; st.swN++; bump(`page:${st.page}`,[26,240]); }));
+      document.querySelectorAll('[data-sc]').forEach(b=>b.addEventListener('click',()=>applyScene(b.dataset.sc)));
+      document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>{
+        st.scale=Number(b.dataset.s);
+        document.querySelectorAll('[data-s]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+        document.getElementById('scaleBox').style.setProperty('--s',st.scale);
+        document.getElementById('sLbl').textContent=`${st.scale}× (${320*st.scale}×${240*st.scale})`;
+        drawOverlay();
+      }));
+      const wire=(id,k)=>document.getElementById(id).addEventListener('click',e=>{ st[k]=!st[k]; e.target.setAttribute('aria-pressed',String(st[k])); drawOverlay(); });
+      wire('tDirty','showDirty'); wire('tZones','showZones'); wire('tStress','stress');
+      document.getElementById('scaleBox').addEventListener('pointermove',e=>{
+        const r=e.currentTarget.getBoundingClientRect();
+        document.getElementById('xyLbl').textContent=`xy: ${Math.floor((e.clientX-r.left)/r.width*320)}, ${Math.floor((e.clientY-r.top)/r.height*240)}`;
+      });
+
+      const TSX = `// UI #1 SmartHomeHub 320x240 Landscape — EmbedTypeScript TSX Contract
+// Inspired by: Sonoff NSPanel / openHASP / Aqara S1 horizontal wall panel.
+// Features: alloc, widget-arc, widget-slider, widget-switch, widget-chart, widget-bar, widget-led, font-montserrat-10/12/20
+// Pressure profile: 4-page rail routing + 6-tile switch grid + 3 sliders + live power mini-chart (0B Canvas).
+
+type Page = 'home' | 'hvac' | 'light' | 'pwr';
+interface SmartHomeState {
+  page: Page; room: 0 | 1 | 2;
+  targetTemp10: number; hvacMode: 0 | 1 | 2 | 3; fan: 0 | 1 | 2 | 3;
+  bri: number; kelvin: number; curtain: number;
+  devsMask: number; // 6-bit mask for 6 Switch tiles
+  pwrSeries: number[]; // 12-pt sparkline ring
+}
+// Redlines:
+// 1. Toggle 1 Switch tile -> 0 text_writes on 5 sibling tiles, end-to-end <= 18ms.
+// 2. 4-page rail round-trip x40 -> created == deleted, 0 B heap drift.`;
+      document.getElementById('tsxPre').textContent = TSX;
+      document.getElementById('copyBtn').addEventListener('click',async e=>{
+        try { await navigator.clipboard.writeText(TSX); e.target.textContent='已复制'; setTimeout(()=>e.target.textContent='复制 TSX 骨架',1200); } catch {}
+      });
+
+      setInterval(() => {
+        if (!st.stress) return;
+        const step = st.evN % 8;
+        if (step < 4) { st.devs[step].on = !st.devs[step].on; bump(`stress:dev${step}`, [26, 204]); }
+        else if (step === 4) { applyScene(['home','movie','sleep','away'][st.evN % 4]); }
+        else { const pgs = ['home','hvac','light','pwr']; st.page = pgs[(pgs.indexOf(st.page)+1)%4]; st.swN++; bump(`stress:pg:${st.page}`, [26, 240]); }
+      }, 280);
+
+      syncSl(); render();
+    })();
+  </script>
+</body>
+</html>

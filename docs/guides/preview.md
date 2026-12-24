@@ -7,8 +7,8 @@
 在空目录中准备 Rust 1.100+、本机 C 工具链和 libclang。已有启用 `scope` 的 CLI 和已配置 SDK 的工程，可直接执行最后一行。需要查看界面时另备 EmbedScope Inspector，不必检出它的源码。
 
 ```sh
-cargo install embedts-builder --version '=0.6.0-dev.5' --locked --features scope
-npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.5
+cargo install embedts-builder --version '=0.6.0-dev.6' --locked --features scope
+npm install --ignore-scripts --save-exact @embed-typescript/sdk@0.6.0-dev.6
 embedts init counter --sdk node_modules/@embed-typescript/sdk/abi4
 embedts dev counter/scripts/main.tsx --scope --watch --port 0
 ```

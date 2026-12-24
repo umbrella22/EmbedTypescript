@@ -13,6 +13,7 @@ mod control;
 mod device;
 mod errors;
 mod index;
+mod integers;
 mod jsx;
 mod modules;
 mod native_service;
@@ -47,6 +48,7 @@ enum ValueKind {
     Map,
     Random,
     Screen,
+    Frame,
     ViewNode,
     MountedView,
     Record,
@@ -89,6 +91,7 @@ struct Record {
 enum Line {
     Rust(String),
     Projection(Box<reactive::Projection>),
+    Tracker(P<Symbol>),
 }
 
 struct Lower<'a> {
@@ -102,9 +105,13 @@ struct Lower<'a> {
     used_rust_modules: BTreeSet<String>,
     services: crate::services::Dependencies,
     scenes: bool,
+    drawing: bool,
     bindings: HashMap<P<Symbol>, Binding>,
+    integers: Vec<(P<Symbol>, integers::Bounds)>,
     functions: HashMap<P<Symbol>, Ast>,
+    graphics: HashMap<P<Symbol>, jsx::Graphics>,
     reactive: HashMap<P<Symbol>, reactive::Reactive>,
+    getter_owner: Option<P<Symbol>>,
     observed: HashSet<String>,
     aliases: HashMap<P<Symbol>, P<Symbol>>,
     catching: Option<control::Boundary>,
@@ -158,9 +165,13 @@ pub(crate) fn lower(
         used_rust_modules: BTreeSet::new(),
         services: crate::services::Dependencies::default(),
         scenes: false,
+        drawing: false,
         bindings: HashMap::new(),
+        integers: Vec::new(),
         functions: HashMap::new(),
+        graphics: HashMap::new(),
         reactive: HashMap::new(),
+        getter_owner: None,
         observed: HashSet::new(),
         aliases: HashMap::new(),
         catching: None,
@@ -288,6 +299,13 @@ impl Lower<'_> {
             .map(|line| match line {
                 Line::Rust(code) => code,
                 Line::Projection(plan) => plan.emit(&self.observed),
+                Line::Tracker(id) => match &self.reactive[&id] {
+                    reactive::Reactive::Tracker(Some(_)) => format!(
+                        "let {} = core::cell::Cell::new(None);",
+                        self.bindings[&id].name
+                    ),
+                    _ => String::new(),
+                },
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -562,7 +580,10 @@ impl Lower<'_> {
             {
                 return Err(self.error(node, "unsupported optional field type"));
             }
-            if matches!(self.kind(ty), ValueKind::Random | ValueKind::Screen) {
+            if matches!(
+                self.kind(ty),
+                ValueKind::Random | ValueKind::Screen | ValueKind::Frame
+            ) {
                 return Err(self.error(node, "record fields cannot be SDK handles"));
             }
             fields.push((name.to_owned(), self.rust_type(ty, node)?));
@@ -610,13 +631,34 @@ impl Lower<'_> {
     }
 
     fn local_value(&mut self, node: Ast, symbol: P<Symbol>) -> Result<String> {
+        if self.graphics.contains_key(&symbol) {
+            return Err(self.error(node, "graphics components can only be drawn as JSX"));
+        }
+        if matches!(
+            self.reactive.get(&symbol),
+            Some(reactive::Reactive::Fields(_))
+        ) {
+            return Err(self.error(node, "read or assign reactive fields directly"));
+        }
+        if matches!(
+            self.reactive.get(&symbol),
+            Some(reactive::Reactive::Tracker(_))
+        ) {
+            return Err(self.error(
+                node,
+                "call the change tracker directly; handles cannot escape",
+            ));
+        }
         if self.reactive.contains_key(&symbol) {
             return Err(self.error(
                 node,
-                "read a signal or computed with get(); handles cannot escape",
+                "read a signal with get() or call a computed value directly; handles cannot escape",
             ));
         }
         let kind = self.kind_at(node);
+        if kind == ValueKind::Frame {
+            return Err(self.error(node, "Frame cannot escape its synchronous drawing scope"));
+        }
         let binding = self
             .bindings
             .get(&symbol)
@@ -644,6 +686,9 @@ impl Lower<'_> {
             return None;
         }
         let symbol = self.symbol(node).ok()?;
+        if self.reactive.contains_key(&symbol) || self.graphics.contains_key(&symbol) {
+            return None;
+        }
         let declared = self.checker.get_type_of_symbol_exported(symbol);
         if self.optional_inner(declared).is_some() {
             return None;
@@ -684,6 +729,11 @@ impl Lower<'_> {
     }
 
     fn assignment(&mut self, left: Ast, value: &str, source: Option<P<Type>>) -> Result<String> {
+        if let Some(field) = self.writable_field(left)? {
+            return Ok(format!(
+                "{{ let assigned = {value}; {field}.set(assigned.clone()); assigned }}"
+            ));
+        }
         if left.kind() != Kind::Identifier {
             return Err(self.error(left, "only let locals support reassignment"));
         }
@@ -713,6 +763,9 @@ impl Lower<'_> {
 
     fn binary(&mut self, node: Ast) -> Result<String> {
         use Kind::*;
+        if let Some(code) = self.integer_binary(node) {
+            return Ok(code);
+        }
         let binary = node.as_binary_expression();
         let (left, right, operator) = (binary.left(), binary.right(), binary.operator_token());
         if operator.kind() == InstanceOfKeyword
@@ -923,6 +976,9 @@ impl Lower<'_> {
             }
             ElementAccessExpression => self.read_element(node, false)?,
             PropertyAccessExpression => {
+                if let Some(field) = self.reactive_field(node) {
+                    return Ok(field);
+                }
                 let access = node.as_property_access_expression();
                 let base = access.expression();
                 let name = access.name().text();
@@ -988,21 +1044,35 @@ impl Lower<'_> {
             NewExpression => self.construct(node)?,
             TemplateExpression => {
                 let value = node.as_template_expression();
-                let mut parts = vec![format!("String::from({:?})", value.head().text())];
-                for &span in value.template_spans().nodes() {
+                let head = value.head().text();
+                let spans = value.template_spans().nodes();
+                let mut body = String::new();
+                let mut bytes = head.len();
+                for &span in spans {
                     let span = span.as_template_span();
                     if !self.kind_at(span.expression()).scalar() {
                         return Err(
                             self.error(span.expression(), "interpolation requires a scalar")
                         );
                     }
-                    parts.push(format!(
-                        "sdk::string({})",
-                        self.expression(span.expression())?
+                    let item = self.expression(span.expression())?;
+                    let tail = span.literal().text();
+                    if spans.len() == 1 && head.is_empty() && tail.is_empty() {
+                        return Ok(format!("sdk::string({item})"));
+                    }
+                    // Evaluate once in source order, before borrowing the output.
+                    body.push_str(&format!(
+                        "let part = {item}; sdk::StringValue::append_to(part, &mut template); "
                     ));
-                    parts.push(format!("String::from({:?})", span.literal().text()));
+                    if !tail.is_empty() {
+                        bytes += tail.len();
+                        body.push_str(&format!("template.push_str({tail:?}); "));
+                    }
                 }
-                format!("sdk::concat([{}])", parts.join(", "))
+                // Reserve the known UTF-8 bytes and a small initial allowance
+                // for dynamic values. Longer substitutions grow as needed.
+                let capacity = bytes + 8;
+                format!("{{ let mut template = String::with_capacity({capacity}); template.push_str({head:?}); {body}template }}")
             }
             _ => return Err(self.error(node, format!("unsupported expression {:?}", node.kind()))),
         })
@@ -1015,6 +1085,9 @@ impl Lower<'_> {
     }
 
     fn closure(&mut self, node: Ast, array_from: bool, output: Option<P<Type>>) -> Result<String> {
+        if self.drawing {
+            return Err(self.error(node, "declare callbacks outside a drawing scope"));
+        }
         let is_async = node.modifier_flags().intersects(ModifierFlags::Async);
         if (is_async && (array_from || output.is_some())) || !node.type_parameters().is_empty() {
             return Err(self.error(node, "requires a synchronous, non-generic function"));
@@ -1023,6 +1096,7 @@ impl Lower<'_> {
         if is_async {
             returned = self.awaited(returned, node)?;
         }
+        let mut frame = None;
         let mut parameters = Vec::new();
         let prologue = self.body.len();
         let local = node.kind() == Kind::FunctionDeclaration
@@ -1049,6 +1123,26 @@ impl Lower<'_> {
             let ty = self.checker.get_type_at_location(name);
             if rest && self.kind(ty) != ValueKind::Array {
                 return Err(self.error(param, "rest parameters require a T[] array"));
+            }
+            if self.kind(ty) == ValueKind::Frame {
+                if !local
+                    || is_async
+                    || frame.is_some()
+                    || name.kind() != Kind::Identifier
+                    || default.is_some()
+                    || rest
+                    || parameter.question_token().is_some()
+                    || node.body().is_none_or(|b| b.kind() != Kind::Block)
+                {
+                    return Err(self.error(
+                        param,
+                        "use one required Frame in a synchronous drawing helper with a block",
+                    ));
+                }
+                let (_, var) = self.bind(name, Storage::Value)?;
+                parameters.push(format!("{var}: &sdk::Screen<'_, H>"));
+                frame = Some(var);
+                continue;
             }
             let native = if self.kind(ty) == ValueKind::Screen {
                 "sdk::Screen<'_, H>".to_owned()
@@ -1105,7 +1199,13 @@ impl Lower<'_> {
         let was_catching = std::mem::take(&mut self.catching);
         let outer_needs_return_guard = std::mem::take(&mut self.needs_return_guard);
         let was_async = std::mem::replace(&mut self.asynchronous, is_async);
+        if let Some(frame) = frame {
+            self.check_drawing_scope(node)?;
+            self.line(format!("let jsx_screen={frame};"));
+            self.drawing = true;
+        }
         self.block(body)?;
+        self.drawing = false;
         self.catching = was_catching;
         self.asynchronous = was_async;
         self.return_type = outer;
@@ -1142,7 +1242,7 @@ impl Lower<'_> {
                     "locals require an initializer unless let explicitly admits undefined",
                 ));
             };
-            if self.reactive_local(name, init, list.flags().contains(NodeFlags::Const))? {
+            if self.reactive_local(declaration, init, list.flags().contains(NodeFlags::Const))? {
                 continue;
             }
             if init.kind() == Kind::ArrowFunction {
@@ -1172,6 +1272,9 @@ impl Lower<'_> {
                     let value = self.expression_as(init, ty)?;
                     self.declare_pattern(name, ty, value, mutable)?;
                 }
+                continue;
+            }
+            if !mutable && declaration.type_node().is_none() && self.integer_const(name, init)? {
                 continue;
             }
             // Lower the initializer before introducing the binding.
@@ -1214,11 +1317,22 @@ impl Lower<'_> {
             InterfaceDeclaration | TypeAliasDeclaration => {}
             VariableStatement => self.variables(node.as_variable_statement().declaration_list())?,
             FunctionDeclaration => {
+                if self.drawing {
+                    return Err(
+                        self.error(node, "declare helper functions outside a drawing scope")
+                    );
+                }
                 let name = node
                     .name()
                     .ok_or_else(|| self.error(node, "requires a local function name"))?;
                 if node.as_function_declaration().asterisk_token().is_some() {
                     return Err(self.error(node, "generators are unsupported"));
+                }
+                if let Some((body, graphics)) = self.drawing_function(node)? {
+                    let (symbol, name) = self.bind(name, Storage::Value)?;
+                    self.graphics.insert(symbol, graphics);
+                    self.line(format!("let {name} = {body};"));
+                    return Ok(());
                 }
                 let body = self.closure(node, false, None)?;
                 let (symbol, name) = self.bind(name, Storage::Value)?;
@@ -1228,7 +1342,13 @@ impl Lower<'_> {
             ExpressionStatement => {
                 let expr = node.as_expression_statement().expression();
                 let root = unparenthesized(expr);
-                let value = if matches!(root.kind(), JsxElement | JsxSelfClosingElement) {
+                let value = if self.drawing
+                    && matches!(
+                        root.kind(),
+                        JsxElement | JsxSelfClosingElement | JsxFragment
+                    ) {
+                    self.draw_statement(root)?
+                } else if matches!(root.kind(), JsxElement | JsxSelfClosingElement) {
                     self.jsx_canvas(root)?
                 } else {
                     self.expression(expr)?
@@ -1327,6 +1447,7 @@ impl SdkCapability {
     fn value_kind(self, export: &str) -> Option<ValueKind> {
         Some(match (self, export) {
             (Self::Game, "Random") => ValueKind::Random,
+            (Self::Surface, "Frame") => ValueKind::Frame,
             (Self::Surface, "Screen") => ValueKind::Screen,
             (Self::Numeric, "F32") => ValueKind::F32,
             (Self::Numeric, "U32") => ValueKind::U32,
@@ -1340,7 +1461,16 @@ impl SdkCapability {
     fn imports(self) -> &'static [&'static str] {
         match self {
             Self::Runtime => &["nowMs", "print", "sleep", "parseJsonNumber"],
-            Self::Surface => &["open", "rgb", "Color", "Screen", "TextOptions", "Info"],
+            Self::Surface => &[
+                "open",
+                "rgb",
+                "Color",
+                "Screen",
+                "Frame",
+                "Draw",
+                "TextOptions",
+                "Info",
+            ],
             Self::Game => &["at", "setAt", "numberArg", "boolArg", "colorArg", "Random"],
             Self::Numeric => &[
                 "f32",
@@ -1379,6 +1509,8 @@ impl SdkCapability {
                 "runPage",
                 "computed",
                 "signal",
+                "reactive",
+                "trackChanges",
                 "Signal",
                 "Computed",
                 "render",

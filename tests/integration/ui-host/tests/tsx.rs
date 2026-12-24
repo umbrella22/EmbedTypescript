@@ -71,7 +71,7 @@ fn layout_is_static_and_nested_and_expressions_keep_source_order() {
 }
 
 #[test]
-fn view_borrows_only_static_text_and_canvas_keeps_owned_strings() {
+fn view_borrows_only_static_text_and_canvas_can_borrow_until_draw() {
     let code = tsx(r#"
         let n = 0;
         function next(): string { n++; return `#${n}`; }
@@ -81,16 +81,25 @@ fn view_borrows_only_static_text_and_canvas_keeps_owned_strings() {
             <label key="label" text={n === 0 ? "zero" : next()} />
           </column>
         </view>;
-        <canvas screen={s}><text x={0} y={0} fontSize={16} color={0} text="Canvas" /></canvas>;
+        const stable = next();
+        let mutable = stable;
+        <canvas screen={s}>
+          <text x={0} y={0} fontSize={16} color={0} text="Canvas" />
+          <text x={0} y={10} text={stable} />
+          <text x={0} y={20} text={mutable} />
+        </canvas>;
     "#)
     .unwrap();
     for literal in ["go", "开始", "start", "label", "zero"] {
         assert!(code.contains(&format!("Cow::Borrowed({literal:?})")));
     }
-    assert_eq!(code.matches("Cow::Owned(").count(), 1);
+    assert_eq!(code.matches("Cow::Owned(").count(), 2);
     assert!(code.contains("else { alloc::borrow::Cow::Owned("));
-    assert_eq!(code.matches("_next()?").count(), 1);
-    assert!(code.contains(r#"p_text=String::from("Canvas")"#));
+    assert_eq!(code.matches("_next()?").count(), 2);
+    assert!(code.contains(r#"Cow::Borrowed("Canvas")"#));
+    assert!(code.contains("_stable.as_str()"));
+    assert!(code.contains("_mutable.borrow().clone()"));
+    assert_eq!(code.matches("jsx_screen.text_ref(").count(), 3);
 }
 
 #[test]
@@ -379,7 +388,35 @@ fn theme_pixels_and_widget_budgets_are_compile_time_inputs() {
 }
 
 #[test]
-fn scenes_only_specialize_proven_rectangles() {
+fn graphics_constants_cache_only_complete_scalar_keys() {
+    let src = check(&[(
+        "main.tsx",
+        r##"
+        import {open} from "@embedts/sdk/display";
+        let step = 1;
+        function tick():number { step++; return step; }
+        function Gauge(p: { value:number, hot:boolean }) {
+            const x = Math.sin(p.value);
+            const caption = `${p.hot ? "!" : ""}${p.value}`;
+            const moving = `${step}`;
+            const effect = `${tick()}`;
+            return <><text x={x} y={2} text={caption + moving + effect}/></>;
+        }
+        export async function main() {
+            const s=open();
+            await s.present(<scene clear="#000"><Gauge value={2} hot={false}/></scene>);
+            s.close();
+        }"##,
+    )])
+    .unwrap();
+    assert_eq!(src.matches("sdk::reactive::Last::empty()").count(), 2);
+    assert_eq!(src.matches(".read_repeated(").count(), 1);
+    assert!(src.contains(".f_hot)") && src.contains(".f_value)"));
+    assert!(src.contains(".begin(") && !src.contains(".mixed("));
+}
+
+#[test]
+fn scenes_only_specialize_proven_commands() {
     let scene = |body: &str| {
         check(&[(
             "main.tsx",
@@ -397,12 +434,25 @@ fn scenes_only_specialize_proven_rectangles() {
     };
     let tile = r##"<rect x={0} y={2} width={8} height={4} fill="#fda" />"##;
     assert!(scene(&tile.repeat(32)).unwrap().contains(".scene("));
+    for (content, constructor) in [
+        (
+            tile.replace("x={0}", "radius={1} x={0}"),
+            "Primitive::rounded",
+        ),
+        (
+            format!("{tile}<text x={{0}} y={{2}} text=\"Hi\" />"),
+            "Primitive::text",
+        ),
+    ] {
+        let code = scene(&content).unwrap();
+        assert!(code.contains(".mixed(") && code.contains(constructor));
+    }
     for fallback in [
         tile.repeat(33),
         tile.replace("x={0}", "x={next()}"),
-        tile.replace("x={0}", "radius={1} x={0}"),
-        format!("{tile}<text x={{0}} y={{2}} text=\"Hi\" />"),
+        format!("{tile}<text x={{next()}} y={{2}} text=\"Hi\" />"),
     ] {
+        assert!(!scene(&fallback).unwrap().contains(".mixed("));
         let code = scene(&fallback).unwrap();
         assert!(code.contains(".begin(") && code.contains(".fill_") && !code.contains(".scene("));
     }
@@ -515,4 +565,48 @@ fn constant_paint_runs_do_not_cross_dynamic_or_invalid_rectangles() {
         assert!(src.find("list.append_static(") < src.find("list.rect("));
         assert!(src.rfind("list.append_static(") > src.find("list.rect("));
     }
+}
+
+#[test]
+fn integer_induction_requires_a_proof_for_the_whole_loop() {
+    let compile = |body: &str| {
+        check(&[("count.ts", &format!("export function main() {{ {body} }}"))]).unwrap()
+    };
+    for body in [
+        "for (let i = -0; i < 4; i++) {}",
+        "for (let i = 0; i < 4; i += 0.5) {}",
+        "for (let i = 0; i < 4; i += 0) {break;}",
+        "for (let i = 0; i < 4; --i) {break;}",
+        "for (let i = 0; i < 4; i++) { i = i + 1; }",
+        "for (let i = 0; i < 4; i++) { function bump() { ++i; } bump(); }",
+        "let end = 4; for (let i = 0; i < end; i++) { end--; }",
+        "let i = 0; for (; i < 4; i++) {}",
+    ] {
+        let code = compile(body);
+        assert!(code.contains("let mut first = true;"), "{body}");
+        assert!(!code.contains("while cursor"), "{body}");
+    }
+
+    for body in [
+        "for (let i = 2147483646; i < 2147483647; i += 2) {}",
+        "for (let i = -2147483647; i >= -2147483647; i -= 2) {}",
+        "for (let i = -2147483646; i >= -2147483648; i -= 2) {}",
+    ] {
+        let code = compile(body);
+        assert!(code.contains(".checked_add("), "{body}");
+        assert!(!code.contains("cursor +="), "{body}");
+    }
+
+    let code = compile(
+        "const xs = [7,8,9];
+         for (let i = -4; i <= 4; i += 2) {
+           const even = (i + 4) / 2;
+           const maybe = (i + 4) / 3;
+           const exact = xs[even]!;
+           const fraction = xs[maybe]!;
+           const signed = xs[i]!;
+         }",
+    );
+    assert_eq!(code.matches("sdk::at_index(").count(), 1);
+    assert_eq!(code.matches("sdk::at(").count(), 2);
 }

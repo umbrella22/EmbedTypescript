@@ -208,7 +208,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embedts-builder"
-version = "0.6.0-dev.5"
+version = "0.6.0-dev.6"
 dependencies = [
  "crc32fast",
  "embedts-device",
@@ -234,7 +234,7 @@ version = "0.1.2"
 
 [[package]]
 name = "embedts-runtime"
-version = "0.6.0-dev.5"
+version = "0.6.0-dev.6"
 dependencies = [
  "dragonbox_ecma",
  "embedts-device",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "embedts-ui-rslvgl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedts-device",
  "rs_lvgl_sys",
@@ -641,9 +641,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rs_lvgl_sys"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c915b877c8571280741cc1b1e291fb4ebfd92d731e1196d22f92fdf4606d18ae"
+checksum = "0d7467680d91ff06e452a2b798b4a7db9e3832e8e67562756e90c44c4eadee0d"
 dependencies = [
  "bindgen",
  "cc",

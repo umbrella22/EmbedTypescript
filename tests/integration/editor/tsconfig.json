@@ -1,0 +1,10 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@embedts/sdk/*": ["../../../packages/sdk/src/api/*"]
+    }
+  },
+  "include": ["**/*.tsx", "**/*.ts"]
+}

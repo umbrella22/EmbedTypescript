@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C3 Instruments · 掌上仪表图鉴</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f3;color:#1b2021;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;--accent:#de491c;--line:#d8dad6;--muted:#656b6c;--mono:"SFMono-Regular",Menlo,Consolas,monospace}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer;border:0;background:transparent}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;transition:background .15s}button:hover{background:#e7e9e5}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e6804a;outline-offset:2px}button:disabled{opacity:.45;cursor:default}h1,h2,p{margin:0}button svg{width:18px;height:18px}header{background:#fdfdfb;border-bottom:1px solid var(--line)}header>div,main,footer{width:min(1210px,94vw);margin:auto}
+header>div,.row,nav,.tools,footer,.pair,.line{display:flex;align-items:center;justify-content:space-between;gap:10px}header>div{min-height:74px}.brand{display:flex;gap:11px;align-items:center}.brand svg{width:36px}h1{font-weight:750;font-size:17px;letter-spacing:.06em}.brand small,.index,.num,output,footer span,.code{font-family:var(--mono);font-variant-numeric:tabular-nums}.brand small{font-size:10px;letter-spacing:.08em;color:var(--muted)}nav{align-self:stretch;gap:9px}nav button{height:100%;padding:0 15px;position:relative;color:var(--muted);font-weight:550}nav button[aria-current=true]{color:#101111}nav button[aria-current=true]:after{content:"";height:3px;position:absolute;bottom:0;background:var(--accent);width:100%}nav button[aria-current=true] svg{color:var(--accent)}.tools{gap:7px}.tools button,.square{height:35px;padding:0 11px;border-radius:6px;border:1px solid #d3d6d1;font-size:13px}.tools button:last-child{padding:0;width:36px}
+main{padding:clamp(18px,4.2vh,52px) 0 22px}#focus{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(302px,1fr);gap:clamp(24px,4vw,64px);align-items:center}
+.stage{background-color:#e9ebe8;background-image:radial-gradient(#c8cbc8 .65px,transparent .85px);background-size:15px 15px;background-position:center;position:relative;display:flex;align-items:center;justify-content:center;border:1px solid #d9dcd8;border-radius:13px;height:clamp(528px,74vh,740px);min-width:0;overflow:hidden}
+.stage:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at center,#ffffff55,#e5e9e433 67%)}.corner{position:absolute;height:11px;width:11px;border:0 solid #9aa19c}.tl{left:16px;top:16px;border-left-width:1px;border-top-width:1px}.tr{right:16px;top:16px;border-right-width:1px;border-top-width:1px}.bl{bottom:16px;left:16px;border-left-width:1px;border-bottom-width:1px}.br{bottom:16px;right:16px;border-right-width:1px;border-bottom-width:1px}.device{padding:clamp(9px,1.1vw,16px);border:1.5px solid #151918;border-radius:19px;background:linear-gradient(150deg,#3c4142 0%,#181a1b 50%,#2a2c2c);box-shadow:0 24px 36px -14px #0a110f55,0 4px 0 #121414,0 6px 3px #12141455,inset 0 1px 1px #ffffff66;position:relative}.device>svg{display:block;width:100%;border-radius:5px;box-shadow:0 0 0 3px #070909;touch-action:none;user-select:none;cursor:crosshair}.meta{position:absolute;bottom:14px;font:11px var(--mono);color:#555f5a;letter-spacing:.07em}.enlarge{position:absolute;right:28px;top:24px;padding:5px;border-radius:4px;background:#e9ebe8}.index{font-size:12px;font-weight:bold;letter-spacing:.09em;color:#6b7171}.index em{font-style:normal;color:var(--accent)}h2{font-size:clamp(26px,2.65vw,37px);font-weight:700;letter-spacing:-.025em;margin:10px 0 8px;line-height:1.22}aside{min-width:0;padding-right:clamp(0px,1vw,13px)}aside p{color:#596163;line-height:1.8;font-size:14px}#controls{margin-top:22px}fieldset{border:0;border-top:1px solid var(--line);margin:0 0 17px;padding:16px 0 0;min-width:0}.line{margin-bottom:10px;font-size:14px;font-weight:600}.segments{display:flex;background:#e7e9e6;padding:4px;border-radius:9px;gap:3px;margin-bottom:4px}.segments button{flex:1;padding:9px 2px;color:#4e5758;font-size:13px;border-radius:6px;min-width:0}.segments button:hover{background:#f2f3f2}.segments button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:650;color:#171c1d}.meter{margin:0 0 14px}.meter:last-child{margin-bottom:0}output{font-size:14px;letter-spacing:.025em}input[type=range]{width:100%;height:20px;margin:0;appearance:none;background:transparent;cursor:pointer;display:block}input::-webkit-slider-runnable-track{height:5px;background:linear-gradient(to right,var(--accent) var(--pos),#dcdedc var(--pos));border-radius:5px}input::-webkit-slider-thumb{appearance:none;width:17px;height:17px;border-radius:50%;background:white;border:2px solid #252c29;box-shadow:0 1px 3px #0003;margin-top:-6px}input::-moz-range-progress{background:var(--accent);height:5px}input::-moz-range-track{background:#dcdedc;height:5px}.pair{gap:9px}.pair button,select{flex:1;padding:11px 6px;border-radius:7px;border:1px solid #cdd1cd;font-weight:600;font-size:13px}.pair .primary{background:#232728;color:white;border-color:#232728}.pair .primary:hover{background:#3b4240}.pair .danger{background:#cf3c1b;color:white;border-color:#cf3c1b}.pair .danger:hover{background:#b93718}select{width:100%;background:white}.hint{font-size:12px;line-height:1.7;color:#636c68;margin-top:14px}.hint strong{color:#202423}.status{font-size:12px;display:flex;gap:6px;align-items:center;color:#606865}.status:before{content:"";width:7px;height:7px;border-radius:50%;background:#328663}body.still .status:before{background:#b27b24}footer{padding:17px 0 24px;border-top:1px solid var(--line);font-size:12px;color:#6b706f}footer span{white-space:nowrap;font-size:11px;letter-spacing:.06em}
+svg text{font-family:"Helvetica Neue",Arial,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}svg .m{font-family:var(--mono)}[hidden]{display:none!important}
+#all{display:grid;grid-template-columns:repeat(6,1fr);gap:22px 30px}#all button{display:block;grid-column:span 2;text-align:left;padding:0;border-radius:7px;white-space:normal}#all button:nth-child(-n+2){grid-column:span 3}#all button>svg{width:100%;height:auto;border-radius:7px;display:block;box-shadow:0 2px 8px #0002}#all .row{margin-bottom:9px;font-size:15px;font-weight:650}#all .code{font-size:11px;color:#69726f}body.zoom aside,body.zoom header,body.zoom footer{display:none}body.zoom main{padding:0;width:100%}body.zoom #focus{display:block}body.zoom .stage{height:100dvh;border-radius:0}
+@media(max-width:1000px){nav{gap:1px}nav button{padding:0 9px}nav button svg{display:none}.tools{gap:5px}}
+@media(max-width:800px){header>div{flex-wrap:wrap;padding:10px 0 0;gap:7px}.brand svg{width:30px}h1{font-size:16px}nav{order:3;width:100%;height:43px}nav button{flex:1;padding:0 5px}nav button svg{display:block}#focus{display:block}main{width:min(590px,94vw);padding:14px 0}.stage{height:min(77vw,455px)}body.vert .stage{height:min(108vw,510px)}aside{padding:22px 4px 0}aside p{font-size:13px}.corner{height:8px;width:8px}.tl,.tr{top:9px}.bl,.br{bottom:9px}.tl,.bl{left:9px}.tr,.br{right:9px}.meta{bottom:7px;font-size:10px}.enlarge{top:9px;right:13px;padding:2px}.enlarge svg{width:15px;height:15px}#all{display:block}#all button{margin-bottom:20px;width:100%}#all button:nth-child(n+3){width:82%;margin-left:9%}footer{flex-wrap:wrap}body.zoom .stage{height:100dvh}}
+@media(max-width:500px){nav button svg{display:none}.tools button{font-size:12px}.device{border-radius:13px}.segments button{font-size:12px}.index{font-size:11px}}
+</style>
+<header><div><div class="brand"><svg viewBox="0 0 36 36"><path fill="#1c2221" d="M0 18L10 2H20L10 18L20 34H10Z"/><path fill="#ed4a19" d="M13 18L23 2H33L23 18L33 34H23Z"/></svg><div><h1>掌上仪表图鉴</h1><small>C3 INSTRUMENTS</small></div></div><nav aria-label="选择仪表"></nav><div class="tools"><button id="grid"></button><button id="pause"></button></div></div></header>
+<main><div id="focus"><div class="stage" id="stage"><i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i><div class="device"><svg id="face" role="img"></svg></div><span class="meta"></span><button class="enlarge" id="zoom"></button></div><aside><div class="row"><span class="index"></span><span class="status"></span></div><h2></h2><p id="desc"></p><div id="controls"></div></aside></div><div id="all" hidden></div></main>
+<footer><span>ESP32–C3　 /　 ST7789　 ·　 SIMULATOR</span><div>浏览器交互原型 · 全部读数为模拟值，不连接硬件</div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), q=s=>document.querySelector(s),clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=x=>x.toFixed(1),seq=(n,f)=>Array.from({length:n},(_,i)=>f(i)),repeat=(n,f)=>seq(n,f).join(''),pi=Math.PI,sin=Math.sin,cos=Math.cos,sky='#92b3c1',white='#f6fbf8',ink='#1b2928',gold='#ffd466',teal='#53edc8',gray='#869599',blue='#54c5ff',red='#ff4d37';
+function t(x,y,s,z=10,c=white,w=500,a="start",more=""){return '<text x="'+x+'" y="'+y+'" font-size="'+z+'" fill="'+c+'" font-weight="'+w+'" text-anchor="'+a+'" '+more+'>'+s+'</text>'}
+const m=(x,y,s,z=10,c=white,w=500,a='start')=>t(x,y,s,z,c,w,a,'class="m"'),mid=(x,y,s,z,c,w=600)=>t(x,y,s,z,c,w,'middle'),r=(x,y,w,h,c,k=0)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+k+'" fill="'+c+'"/>',p=(d,c='none',s='none',w=1)=>'<path d="'+d+'" fill="'+c+'" stroke="'+s+'" stroke-width="'+w+'" stroke-linejoin="round"/>',l=(x,y,X,Y,c,w=1)=>p('M'+x+' '+y+'L'+X+' '+Y,'none',c,w),o=(x,y,r,c,s='none',w=1)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'" stroke="'+s+'" stroke-width="'+w+'"/>',poly=(arr,c,w=1)=>p('M'+arr.join('L'),'none',c,w),rect=(x,y,w,h,c,b,k=0)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+k+'" fill="'+c+'" stroke="'+b+'"/>',pad=n=>String(n).padStart(2,'0'),sign=n=>(n>0?'+':'')+num(n)+'°';
+let page=5,grid=false,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,zoom=false,time=0;
+const icon=(d)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="'+d+'"/></svg>';
+const tabs=[null,['家居','ROOM CONTROL','回家以后','切换房间，再调亮度和色温。每个房间记得自己的光线、窗帘和空调设置。','M3 10L12 3L21 10V21H3ZM9 21V14H15V21'],['光储','SOLAR STORAGE','一座会呼吸的电站','一天压缩成 48 秒。看光伏先供给房屋，再为电池充电。云层压低出力时，电池和电网依次补足缺口。','M2 15L5 5H19L22 15ZM12 15V20M8 20H16M4 10H20M10 5L9 15M14 5L15 15'],['监护','VITAL SIGNS','同一拍','三条波形共享一条时间轴。切换信号状态时，留意扫描线之后的波形，以及右侧数字的更新节奏。','M2 12H7L10 4L14 20L17 12H22'],['打印','MOTION LAB','从找平到成形','拖动热床，让圆点回到中心。找平后选择模型，启动模拟打印，观察喷头沿轮廓逐层移动。','M3 8L12 3L21 8L12 13ZM3 12L12 17L21 12M3 16L12 21L21 16'],['EVA','DRIVE SYSTEM','同步驾驶','在屏幕上拖动，向上加速，左右转向。试试极限负载，再把推力拉回来，观察三路判定和供电状态。','M2 18A10 10 0 1 1 22 18ZM12 14L17 8M6 12L7 12M12 6V7']];
+
+// Independent propulsion and steering controls, with a simulated reserve.
+const ev={power:78,steer:-12,seconds:234.76,speed:168};
+function digital(value,x,y,w,h,c,ghost){
+ const bar=['M3 0H17L19 2L16 4H4L1 2Z','M20 3V16L18 18L16 16V6Z','M18 20L20 22V35L16 32V22Z','M4 34H16L19 36L17 38H3L1 36Z','M0 22L2 20L4 22V32L0 35Z','M0 3L4 6V16L2 18L0 16Z','M2 19L5 17H15L18 19L15 21H5Z'];
+ return `<g transform="translate(${x} ${y}) scale(${w/(value.length*23-3)} ${h/38}) skewX(-5)">`+Array.from(value,(d,j)=>`<g transform="translate(${23*j} 0)">`+bar.map((shape,i)=>p(shape,('abcdef bc abdeg abcdg bcfg acdfg acdefg abc abcdefg abcdfg'.split(' ')[d]||'').includes('abcdefg'[i])?c:ghost)).join('')+'</g>').join('')+'</g>';
+}
+function drive(){
+ const a=ev.power,z=ev.steer,S=Math.round(ev.speed),level=a>=94||ev.seconds<=0?4:a>=83?3:a>=55?2:1,bad=level===4,hot=bad?'#ff382c':'#ff791a',accent=bad?'#ffcf65':'#a4ff46',amber='#ffbc39',dark='#09090b',dim=bad?'#622024':'#683417',dull=bad?'#371316':'#322013',cold=bad?'#ff7962':'#b783ff',muted='#d39767',sync=clamp(64+a*.51-Math.abs(z)*.22,0,120),temp=46+a*.49,stamp=Math.floor(ev.seconds*100),rpm=Math.round(850+a*76);
+ let s=r(0,0,320,240,dark);
+ const stripe=(x,y,n,c)=>repeat(n,i=>p(`M${x+7*i} ${y}l5 -7h4l-5 7Z`,c));
+ s+=p('M0 0H108L94 20H0Z',hot)+t(5,16,'EVA',15,dark,1000,'start','font-style="italic"')+m(41,14,'UNIT-01',10,dark,900)+p('M212 0H320V20H226Z',hot)+t(315,14,['','STANDBY','INTERNAL','LIMIT','BERSERK'][level],12,dark,900,'end','font-style="italic"');
+ s+=stripe(103,9,5,hot)+stripe(180,9,5,hot)+m(160,11,'SIM',9,hot,800,'middle')+l(0,22,320,22,dim);
+ const C=[160,99],point=(deg,R)=>[160+R*cos(deg*pi/180),99+R*sin(deg*pi/180)];
+ s+=p('M160 15L232 56V143L160 184L88 143V56Z','#120e14',hot,1.1)+p('M160 19L228 58V141L160 179L92 141V58Z',dark,dim);
+ for(let i=0;i<45;i++){
+   let d=140+i*5.91,col=i<Math.round(a*.45)?(bad?hot:i>34?red:i>28?amber:accent):dull;
+   s+=poly([point(d,57),point(d,64)],col,4.45);
+   if(i%2===0)s+=poly([point(d,52),point(d,i%4?54:55)],i<=a*.45?hot:dim,.9);
+ }
+ s+=p('M132 60H188L195 67H125Z',bad?hot:dull)+m(160,66,bad?'OVERLOAD':'VELOCITY',7.5,bad?dark:amber,800,'middle');
+ s+=digital(String(S).padStart(3,' '),115,74,95,48,'#fffde9','#1f1a1b')+m(160,137,'KM/H',10,hot,800,'middle');
+ s+=p('M137 143H183L176 158H144Z',hot)+mid(160,155,a===0?'P':'D '+Math.max(1,Math.ceil(S/36)),14,dark,900)+m(160,170,'GEAR',7,muted,700,'middle');
+ s+=p('M4 27H77L83 33H4Z',dim)+m(5,43,'RPM',10,hot,800)+m(79,43,rpm,13,amber,800,'end');
+ s+=repeat(17,i=>{let w=73-i*2.35;return p(`M5 ${48+i*4}h${w}l-3 3H5Z`,i>=17-Math.round(a*.17)?(i<3?red:i<7?hot:bad?hot:accent):dull)});
+ s+=m(5,128,'BOOST',9,hot,800)+m(80,128,'+'+(a*.0195).toFixed(2),11,amber,800,'end')+l(5,133,79,133,dim);
+ s+=m(5,145,'SYNC RATIO',9,hot,800)+t(4,165,num(sync),20,accent,800)+m(69,165,'%',11,accent,800,'end');
+ s+=repeat(15,i=>r(5+i*5,170,4,5,i<sync/8?accent:dull));
+ s+=m(315,35,'ACTIVE LIMIT',10,hot,800,'end')+p('M238 39H316V61H238Z',bad?hot:'#241510',hot)+t(277,55,pad(Math.floor(stamp/6000))+':'+pad(Math.floor(stamp/100)%60)+'.'+pad(stamp%100),17,bad?dark:amber,800,'middle','textLength="73" lengthAdjust="spacingAndGlyphs"');
+ s+=m(238,74,'HARMONICS',9,hot,800)+repeat(4,i=>l(238,80+i*10,315,80+i*10,dull,.7))+repeat(7,i=>l(239+i*12,78,239+i*12,112,dull,.6));
+ s+=repeat(2,j=>poly(seq(56,i=>[238+i*1.4,95+(5+a*.076)*sin(i*(.18+j*.048)+time*(bad?8:3)+j*2)+sin(i*3.6+time*9)*(bad?4:1.4)]),j?cold:accent,1.1));
+ s+=l(239,116,315,116,dim)+m(238,128,'A.T. FIELD',9,hot,800)+repeat(10,i=>repeat(7,j=>r(238+i*7.9,169-j*5.5,6.5,4.3,j<Math.round((a/18)*(1+.52*sin(i*.82+time*4)))?(j>5?red:j>3?hot:accent):dull)));
+ s+=l(4,181,316,181,dim)+r(89,184,142,1,dim)+repeat(17,i=>r(89+8.8*i,183,1,i%4===0?6:3,hot))+p(`M${160+z*1.5} 190l-4 -7h8Z`,accent);
+ s+=m(5,195,'CORE '+num(temp)+'°C',10,hot,800)+m(315,195,'ROLL '+sign(z),10,amber,800,'end');
+ const state=[bad?'DENY':level===3?'WARN':'OK',temp>=91?'DENY':temp>=85?'WARN':'OK',Math.abs(z)>32?'WARN':bad?'WARN':'OK'];
+ s+=repeat(3,i=>{let x=4+i*105,c=state[i]==='DENY'?red:state[i]==='WARN'?amber:accent;return p(`M${x+6} 200h95v23h-101v-17Z`,state[i]==='DENY'?red:dark,c)+m(x+5,215,['MEL-1','BAL-2','CAS-3'][i],10,state[i]==='DENY'?dark:c,800)+m(x+95,216,state[i],12,state[i]==='DENY'?dark:c,900,'end')});
+ s+=stripe(2,236,10,hot)+stripe(245,236,10,hot)+m(160,236,bad?'EMERGENCY  //  CUT':'MAGI  /  '+(state.some(x=>x!=='OK')?'REVIEW':'AGREE'),10,hot,800,'middle');
+ return s;
+}
+
+const pv={hour:10.5,auto:true,cloud:0,load:2.2,trip:false};
+function energy(hour){
+ const light=Math.max(0,sin((hour-6)*pi/12)),watts=pv.trip?0:Math.round(540*light*(1-pv.cloud*.0093)),load=Math.round(pv.load*100),battery=clamp(watts-load,-160,240);
+ return {watts,load,battery,grid:watts-load-battery,light};
+}
+const power=n=>(Math.abs(n)/100).toFixed(2);
+function solar(){
+ const h=pv.hour,{watts,load,battery,grid:line,light}=energy(h),night=h<6||h>=18,dusk=light<.48,cloud=pv.cloud,fg=night?'#edeeff':'#113b43',a=night?'#152249':cloud>60?'#9dbecc':dusk?'#ffae76':'#77cce4',b=night?'#494575':cloud>60?'#eef3e8':dusk?'#ffdf92':'#d9f5ef',c=night?'#414e69':dusk?'#c88457':'#609880',ground=night?'#203750':dusk?'#98724b':'#3f896f',sheet='#10262d',yell='#ffd367',mint='#69efbc',gridc='#a69cfe',loadc='#63d7fe';
+ let s=`<defs><linearGradient id="day" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient><linearGradient id="sunfill" x2="0" y2="1"><stop stop-color="#f7ce4a" stop-opacity=".45"/><stop offset="1" stop-color="#f7ce4a" stop-opacity="0"/></linearGradient></defs>`+r(0,0,240,320,sheet)+r(0,0,240,153,'url(#day)');
+ if(night)s+=repeat(30,i=>o((i*91)%236,3+(37*i)%63,i%4?.5:.9,'#c2ccea'));
+ let X=night?172:128+((h-6)/12)*80,Y=night?38:54-light*26;
+ s+=o(X,Y,24,'#fffad022')+o(X,Y,18,'#fffad033')+o(X,Y,13,night?'#ffe7a9':'#fff49b')+(night?o(X-5,Y-4,12,'#25325a'):'');
+ for(let i=0;i<2+Math.round(cloud/20);i++){
+  let x=111+((10*time+i*49)%150)-12,y=28+((i*29)%38),cc=night?'#67729f':cloud>50?'#dce6e7':'#ffffffb0';
+  s+=`<g transform="translate(${x} ${y})">`+p('M0 0Q1 -5 7 -5Q11 -14 20 -7Q27 -8 30 0Z',cc)+'</g>';
+ }
+ s+=p('M0 86L19 75L38 81L75 60L98 79L121 64L139 69L162 49L193 72L219 60L240 70V140H0Z',night?'#354366':dusk?'#d99565':'#88bbb0')+p('M0 91L24 76L79 92L110 78L153 86L196 70L240 82V155H0Z',c)+p('M0 107Q65 75 140 99T240 90V153H0Z',ground);
+ s+=p('M0 126L103 92L240 130V153H0Z',night?'#386064':dusk?'#ae975a':'#82b864')+p('M0 149L121 103L240 147V155H0Z',night?'#31535c':dusk?'#b9a367':'#a4c878');
+ const tree=(x,y,z)=>`<g transform="translate(${x} ${y}) scale(${z})">`+r(-1,-9,2,9,'#694739')+p('M-6 -4L-2 -11H-5L0 -23L5 -11H2L6 -4Z',night?'#14263a':'#225951')+p('M0 -4V-23L5 -11H2L6 -4Z',night?'#1a3c45':'#397b54')+'</g>';
+ s+=repeat(15,i=>tree(i*17,99+6*sin(i),.45+.4*(i%4)/4));
+ const mill=(x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})">`+p('M-2 34L0 0L2 34Z','#e5ede3')+`<g transform="rotate(${time*35})">`+repeat(3,i=>`<path transform="rotate(${120*i})" d="M0 0L-1.2 -7L0 -19L1.5 -5Z" fill="#fffef0"/>`)+'</g>'+o(0,0,2,'#5d8492')+'</g>';
+ s+=mill(78,76,.67)+mill(47,78,.8);
+ const roof=night?'#26354c':'#304e5a',wall=night?'#60778c':'#fff5cc',window=night||dusk?'#ffd47b':'#396582';
+ s+=p('M106 114L146 96L196 113L156 129Z','#10272c45')+p('M108 111V88L135 67L162 88V111Z',wall)+p('M162 88L187 81V105L162 111Z',night?'#47536e':'#bec6ae')+p('M103 89L133 64L164 87L191 79L160 57L133 64Z',roof)+p('M103 90L133 65L163 89L190 81','none','#213a4a',3);
+ s+=p('M140 66L159 61L182 78L164 83Z','#124677','#88c6d3',.85)+repeat(3,i=>l(145+5*i,65-i,168+5*i,82-i,'#91bcc5',.5))+l(151,74,171,69,'#92d1eb',.7)+r(117,91,13,20,'#694939')+r(136,89,16,13,window)+l(144,89,144,102,wall)+l(136,95,152,95,wall)+o(133,80,3,window);
+ s+=tree(98,114,1.35)+tree(194,112,1.4)+tree(15,123,1.3);
+ s+=p('M202 121L217 64L232 121M211 88L228 103L202 121M223 88L206 103L232 121M209 95H225M205 108H229M204 79H230L217 69L204 79M199 88H235L217 79L199 88M199 88Q185 94 174 88M235 88Q239 90 245 88','none',night?'#aab9db':'#395466',1.05);
+ s+=p('M34 135L49 106H96L82 135Z','#163f66','#dae7e9',1.3)+repeat(4,i=>l(58+i*9.3,106,44+i*9.3,135,'#76a9cc',.7))+repeat(2,i=>l(44-i*5,116+i*10,91-i*5,116+i*10,'#76a9cc',.7))+l(43,135,43,141,roof,2)+l(75,135,75,141,roof,2);
+ // Integrate today's power balance in 15-minute steps for a simulated 96 kWh store.
+ let net=0;
+ for(let u=0;u<h;u+=.25){const span=Math.min(h-u,.25);net+=energy(u+span/2).battery*span/100}
+ let soc=Math.round(54+100*net/96);
+ s+=r(109,116,23,26,night?'#73949c':'#f2f5e5',2)+p('M132 117L137 114V138L132 142Z','#538580')+p('M109 116L114 113H137L132 116Z','#d0e1db')+repeat(5,i=>r(114,121+3.6*i,13,2.4,5-i<=Math.round(soc/20)?'#1ba576':'#9eb1a8'));
+ s+=t(9,16,'屋顶电站',11,fg,750)+m(231,15,pad(Math.floor(h))+':'+pad(Math.floor(h%1*60)),11,fg,700,'end')+t(8,44,power(watts),29,fg,750)+t(76,43,'kW',11,fg,700)+t(10,58,pv.trip?'逆变器停机':night?'夜间待机':cloud>55?'云遮降载':'实时发电',10,fg,650);
+ s+=r(0,149,240,77,sheet);
+ const pipe=(x,y,X,Y,c,f)=>{const d=`M${x} ${y}L${X} ${Y}`;return p(d,'none','#2b4d53',3)+(f?`<path d="${d}" stroke="${c}" stroke-dasharray="5 6" stroke-dashoffset="${-time*21*Math.sign(f)}" stroke-width="2"/>`:'')};
+ s+=pipe(28,197,28,209,yell,watts)+pipe(28,209,88,209,yell,watts)+pipe(88,209,148,209,loadc,watts-battery)+pipe(88,209,88,197,mint,battery)+pipe(148,209,148,197,loadc,load)+pipe(148,209,211,209,gridc,line)+pipe(211,209,211,197,gridc,line);
+ const arrow=(x,y,deg,col)=>`<path d="M-3 -3L3 0L-3 3Z" fill="${col}" transform="translate(${x} ${y}) rotate(${deg})"/>`;
+ if(watts)s+=arrow(58,209,0,yell);
+ if(battery)s+=arrow(88,200,battery>0?-90:90,mint);
+ if(line)s+=arrow(180,209,line>0?0:180,gridc);
+ if(watts-battery)s+=arrow(118,209,0,loadc);
+ s+=repeat(4,i=>{let x=[28,88,148,211][i],c=[yell,mint,loadc,gridc][i];return mid(x,165,['光伏','电池','负载','电网'][i],11,c)+mid(x,182,power([watts,battery,load,line][i]),15,white,700)+mid(x,194,['发电',battery>0?'充电':battery<0?'放电':'待机','用电',line>0?'上网':line<0?'购电':'平衡'][i],9,c)+o(x,209,3,c)});
+ s+=t(9,228,'日发电曲线',10,sky)+t(231,228,'储能 '+soc+'%',10,mint,600,'end');
+ const wave=seq(97,i=>[10+i*220/96,282-energy(i/4).watts/12]);
+ s+=repeat(3,i=>l(10,240+i*21,230,240+i*21,'#29444b'))+p('M10 282L'+wave.join('L')+'Z','url(#sunfill)')+poly(wave,yell,1.35)+l(10,282-load/12,230,282-load/12,loadc)+l(10+h*220/24,236,10+h*220/24,283,white,.8)+o(10+h*220/24,282-watts/12,3,yell)+repeat(5,i=>m(10+55*i,294,pad(i*6),8,sky,500,'middle'));
+ s+=r(0,300,240,20,pv.trip?'#993823':'#193b40')+t(9,314,pv.trip?'过温保护 · 光伏断开':battery>0?'余电优先储存':battery<0?'储能补充负载':'电站平衡',10,white,650)+m(231,314,'SIM / 96 kWh',10,white,700,'end');
+ return s;
+}
+
+let room=0;
+function defaults(){return [76,35,83].map((b,i)=>({b,dim:false,warm:[3100,2850,5400][i],blind:[0,65,30][i],ac:i!==1,temp:[23,25,24][i]}))}
+let rooms=defaults();
+function house(){
+const {b,dim,warm,blind,ac,temp}=rooms[room], name=['客厅','卧室','书房'][room], lamp=warm<4000?'#ffc674':'#e7f3ff',base='#17232f', wall='rgb('+(36+Math.round((1.28-warm*.000115)*b))+','+(42+Math.round(.43*b))+','+(52+Math.round((warm*.00017-.32)*b))+')';
+let h=r(0,0,320,240,'#f4eddc')+t(13,21,'家  /  '+name,13,ink,700)+m(307,20,'19:42   SAT',11,ink,600,'end');
+h+=r(10,31,300,123,wall,7)+r(202,38,97,104,'#263458',2)+o(274,57,9,'#fff0c1')+o(271,54,8,'#263458');
+for(let i=0;i<9;i++){let y=82+Math.round(13*sin(i*9));h+=r(202+i*10,y,10,140-y,'#16243a')+repeat(4,j=>r(205+i*10,y+4+10*j,3,4,(i+j)%3?'#32446a':'#f7bf7b'))}
+h+=r(246,38,4,105,wall)+r(201,95,98,4,wall)+r(10,136,300,18,base,4)+r(11,140,298,10,base);
+h+=repeat(Math.round(blind*.09),i=>r(201,38+10*i,99,8,'#202534'));
+h+=l(161,31,161,51,base,2)+p('M146 59L112 136H210L176 59Z','rgba('+ (warm<4000?'255,204,106':'214,237,255') +','+b/260+')')+p('M153 48H169L178 61H144Z',base)+r(146,60,30,3,b?lamp:base);
+h+=t(21,54,'室内温湿度',10,'#ffedcf')+t(19,91,'24.6°',37,white,600)+t(22,110,'52% RH',13,'#ffedcf',600);
+if(room===0)h+=r(132,102,114,38,'#774732',9)+r(139,101,47,24,'#dd995b',6)+r(190,101,48,24,'#dfa563',6)+r(130,123,116,16,'#ba7546',6)+r(125,117,13,25,'#874732',5)+r(238,117,13,25,'#874732',5)+p('M207 101L227 106L220 123L202 118Z','#ffdb99');
+if(room===1)h+=r(120,89,82,48,'#633d37',6)+r(120,113,139,29,'#d48871',4)+r(128,103,48,12,'#ffeac3',6)+r(172,111,92,30,'#e9ab84',5);
+if(room===2)h+=r(126,113,135,6,'#ce9465')+r(134,119,6,23,base)+r(249,119,6,23,base)+r(165,74,61,34,base,3)+r(169,78,53,25,'#86c6c8')+r(190,107,10,6,base)+r(141,91,14,22,lamp);
+if(dim)h+=r(117,86,145,58,'rgba(14,18,36,.43)',6);
+h+=p('M274 126Q248 98 265 94Q278 108 274 126M274 126Q278 91 290 89Q298 107 274 126','#6e9575')+p('M264 122H284L280 141H268Z','#d68355');
+h+=m(22,127,ac?'A/C  '+num(temp)+'°':'A/C OFF',10,'#ffedcf',600);
+if(ac)h+=repeat(3,i=>p('M106 '+(67+i*5)+'q9 -5 18 0t14 -1','none','#bde5f3',1));
+h+=t(13,174,dim?'观影 · 暖光':'主灯亮度',12,ink,600)+t(306,174,b+'%',15,ink,700,'end')+r(13,183,294,6,'#d6cebf',3)+r(13,183,2.94*b,6,'#bf582d',3)+o(13+2.94*b,186,6,ink);
+h+=repeat(3,i=>r(11+i*101,201,95,30,i===room?ink:'#e5ddca',7)+mid(58+i*101,221,['客厅','卧室','书房'][i],13,i===room?white:ink));
+
+return h;
+}
+const hdr=(title,tag,color)=>t(11,20,title,13,white,700)+m(228,19,tag,10,color,600,'end')+l(10,29,230,29,'#334149');
+
+const med={mode:'auto',phase:0,buffer:[],head:0,residual:0,test:0};
+function event(){return med.mode==='auto'?time%26<14?'ok':time%26<20?'high':time%26<23?'lost':'ok':med.mode}
+function sample(){
+ const k=event(),rate=k==='high'?132:74;
+ med.phase+=rate/60/42;
+ const q=med.phase%1,bell=(m,w)=>Math.exp(-((q-m)**2)/w);
+ med.buffer[med.head]=[k==='lost'?null:3*bell(.15,.002)-4*bell(.295,.00045)+22*bell(.345,.00062)-8*bell(.4,.00048)+6*bell(.64,.005),20*bell(.51,.024)+8*bell(.75,.01)-7,10*sin(med.resp)];
+ med.resp+=16/60/42*2*pi;med.head=(med.head+1)%158;
+}
+med.resp=0;for(let i=0;i<195;i++)sample();
+function monitor(){
+ const hi=event()==='high',lost=event()==='lost',rate=hi?132:74;
+ let h=r(0,0,240,320,'#030a0c')+hdr('床位 04',lost?'SIM  LEAD OFF':hi?'SIM  HR HIGH':'SIM   II',hi?red:lost?gold:teal);
+ const cols=['#52ec95','#49caff','#cb9ef6'],xs=med.head;
+ for(let k=0;k<3;k++){
+ let Y=39+k*64,col=cols[k];
+ h+=m(8,Y+8,['II     ECG','PLETH','RESP'][k],9,col)+m(230,Y+8,['HR','SpO2','RR'][k],10,col,700,'end')+t(231,Y+41,[lost?'--':rate,98,16][k],29,k===0&&hi?red:col,700,'end')+m(230,Y+54,['bpm','%','rpm'][k],9,col,500,'end');
+ let d='',cut=true;
+ for(let i=0;i<158;i++){let amp=med.buffer[i][k];if(amp===null||(i-xs+158)%158<8){cut=true;continue}d+=(cut?'M':'L')+(8+i)+' '+(Y+37-amp).toFixed(2);cut=false}
+ const j=(xs+157)%158;
+ h+=p(d,'none',col,1.2)+(med.buffer[j][k]!=null?o(8+j,Y+37-med.buffer[j][k],1.9,col):'')+l(8,Y+59,232,Y+59,'#1d303c');
+ }
+ const measuring=med.test>0;
+ h+=m(9,247,'NIBP     mmHg',10,'#f6d083')+t(8,278,measuring?'测量中':'118/76',measuring?20:29,white,700)+m(116,276,measuring?Math.ceil(med.test)+'s':'(90)',13,gold)+m(232,247,'TEMP',10,sky,600,'end')+t(232,275,'36.6°',19,white,600,'end')+r(8,288,224,25,hi?'#a92c26':lost?'#81501a':'#16392e',3)+mid(120,305,hi?'模拟事件　心率升高':lost?'模拟事件　心电导联脱落':'模拟信号　波形同步',12,white);
+ return h;
+}
+const pr={x:2.6,y:-1.9,index:0,progress:0,running:false};
+const flat=()=>Math.max(Math.abs(pr.x),Math.abs(pr.y))<=.2;
+const model=i=>['Gear','Rotor','Hex'][i%3]+'_'+String(i+1).padStart(3,'0')+'.gcode';
+
+function printer(){
+const x=pr.x,y=pr.y, ok=flat(),col=ok?teal:'#ff934e',d='#15222c',b='#91a5b3';
+let h=r(0,0,240,320,'#101921')+hdr('热床找平','SIM   /   XYZ',col)+t(10,53,ok?(pr.running?'打印中':pr.progress>=1?'打印完成':pr.progress?'已暂停':'已水平'):(Math.abs(x)>Math.abs(y)?(x>0?'右侧偏高':'左侧偏高'):(y>0?'后侧偏高':'前侧偏高')),17,white,700)+m(230,52,'±0.2°',12,b,500,'end');
+const pt=(i,j)=>[120+49*i-49*j,132+23*i+23*j-1.95*x*(i-j)+1.85*y*(i+j)];
+let P=[pt(-1,-1),pt(1,-1),pt(1,1),pt(-1,1)];
+h+=p('M'+P.join('L')+'Z','#233744',b)+p('M'+P[3]+'l0 8L'+[120,P[2][1]+8]+'L'+[218,P[1][1]+8]+'v-8L'+P[2]+'Z','#536879');
+for(let i=-4;i<=4;i++){let z=i/4;h+=poly([pt(-1,z),pt(1,z)],i?'#48616c':b,.7)+poly([pt(z,-1),pt(z,1)],i?'#48616c':b,.7)}
+P.forEach(([u,v],i)=>{h+=o(u,v,6,d,col)+l(u-3,v,u+3,v,col)+l(u,v-3,u,v+3,col)});
+h+=o(120,132,17,'none',white)+o(120,132,6,'none',b)+o(120+x*5,132-y*4,5,col)+mid(120,210,'FRONT',10,b);
+if(ok){
+ const edge=(yy,R)=>seq(48,i=>{let q=i*pi/24,rad=R*(pr.index%3===0?(i%4<2?1:.8):pr.index%3===1?.8+.18*cos(q*6):1);if(pr.index%3===2)rad*=.86/cos((q%(pi/3))-pi/6);return [120+rad*cos(q),yy+rad*.49*sin(q)]});
+ const n=pr.progress?Math.max(1,Math.round(pr.progress*24)):24;
+ for(let j=0;j<n;j++)h+=p('M'+edge(134-j,42).join('L')+'Z',j===n-1?'#ffae63':j%3===0?'#b95923':'#e87832');
+ h+='<ellipse cx="120" cy="'+(135-n)+'" rx="15" ry="7.5" fill="#773f23"/><ellipse cx="120" cy="'+(138-n)+'" rx="13" ry="5" fill="#203442"/>';
+ if(pr.progress>0&&pr.progress<1){
+ const [u,v]=edge(134-n,42)[Math.floor(pr.progress*48*24)%48];h+=r(9,70,222,6,'#445560')+r(u-4,73,8,v-73,'#738997')+r(u-12,v-25,24,15,'#95a8b5',2)+p('M'+(u-7)+' '+(v-10)+'h14l-7 10Z','#ec9752')+o(u,v,2,gold)
+ }else h+=mid(120,74,model(pr.index),11,teal);
+}
+if(ok&&pr.progress>0){
+ h+=m(10,238,'LAYER '+Math.ceil(pr.progress*120)+'/120',11,b)+t(230,239,Math.floor(pr.progress*100)+'%',20,white,700,'end')+r(10,250,220,7,d,3)+r(10,250,pr.progress*220,7,col,3)+m(10,282,'NOZZLE   215°C',11,'#ff9751')+m(230,282,'BED  60°C',11,blue,700,'end')+m(10,305,model(pr.index),11,white);
+}else h+=r(10,219,220,52,d,4)+repeat(2,i=>m(20+i*111,234,i?'Y  PITCH':'X  ROLL',10,b)+m(19+i*111,260,([x,y][i]>0?'+':'')+num([x,y][i])+'°',21,white,700))+l(120,226,120,264,'#374954')+t(11,291,'倾角偏差',11,b)+t(230,291,ok?'可预览模型':'让圆点回到中心',11,col,600,'end')+r(10,301,220,6,'#2e3a43',3)+r(10,301,Math.min(220,Math.hypot(x,y)*26),6,col,3);
+return h;
+}
+const views=[null,house,solar,monitor,printer,drive],wide=i=>i===1||i===5,box=i=>wide(i)?'0 0 320 240':'0 0 240 320';
+const title=(n,html)=>'<fieldset><div class="line">'+n+'</div>'+html+'</fieldset>', btn=(id,s,c='')=>`<button type="button" class="${c}" data-op="${id}">${s}</button>`,pair=(a,b)=>'<div class="pair">'+a+b+'</div>',seg=(name,list,chosen)=>'<div class="segments">'+list.map((s,i)=>`<button data-op="${name}" data-value="${i}" aria-pressed="${i===chosen}">${s}</button>`).join('')+'</div>';
+const hints=s=>'<div class="hint">'+s+'</div>';
+function range(id,label,min,max,step,x){return `<div class="meter"><div class="line"><label for="${id}">${label}</label><output for="${id}" id="${id}Val"></output></div><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${x}"></div>`}
+const settings={
+ light:[()=>rooms[room].b,v=>{rooms[room].b=v;rooms[room].dim=false},v=>v+'%'],
+ warm:[()=>rooms[room].warm,v=>rooms[room].warm=v,v=>v+' K'],
+ blind:[()=>rooms[room].blind,v=>rooms[room].blind=v,v=>v+'%'],
+ temp:[()=>rooms[room].temp,v=>rooms[room].temp=v,v=>num(v)+' °C'],
+ hour:[()=>pv.hour,v=>{pv.hour=v;pv.auto=false},v=>pad(Math.floor(v))+':'+pad(Math.floor(v%1*60))],
+ load:[()=>pv.load,v=>pv.load=v,v=>num(v)+' kW'],
+ cloud:[()=>pv.cloud,v=>pv.cloud=v,v=>v+'%'],
+ x:[()=>pr.x,v=>tilt(v,pr.y),sign],y:[()=>pr.y,v=>tilt(pr.x,v),sign],
+ thrust:[()=>ev.power,v=>thrust(v),v=>v+'%'],roll:[()=>ev.steer,v=>ev.steer=v,sign]};
+function thrust(x){ev.power=x;if(!playing)ev.speed=x*2.16;if(x<55&&ev.seconds<=0)ev.seconds=300}
+function tilt(x,y){pr.x=x;pr.y=y;if(!flat())pr.running=false}
+function controls(){
+ let s='',rm=rooms[room];
+ if(page===1)s=title('房间',seg('room',['客厅','卧室','书房'],room))+'<fieldset>'+range('light','主灯亮度',0,100,1,rm.b)+range('warm','色温',2700,6500,100,rm.warm)+range('blind','窗帘闭合',0,100,1,rm.blind)+(rm.ac?range('temp','空调设定',16,30,.5,rm.temp):'')+'</fieldset>'+pair(btn('film',rm.dim?'恢复灯光':'观影模式','primary'),btn('ac',rm.ac?'关闭空调':'打开空调'))+hints('也可以点房间标签，或在灯光条上直接滑动。');
+ if(page===2)s=title('日照条件',seg('scene',['日出','正午','乌云','深夜'],-1))+'<fieldset>'+range('hour','当地时间',0,23.99,.01,pv.hour)+range('cloud','云量',0,100,1,pv.cloud)+range('load','家庭负载',.4,5.8,.1,pv.load)+'</fieldset>'+pair(btn('auto',pv.auto?'固定时间':'恢复日照周期','primary'),btn('trip',pv.trip?'恢复并网':'过温保护'))+hints('拖动曲线固定时刻。图中功率单位为 kW，电池按当前条件从零点的 54% 估算。黄色是发电功率，蓝色是负载。');
+ if(page===3)s=title('信号源',seg('signal',['自动','正常','心率升高','脱落'],['auto','ok','high','lost'].indexOf(med.mode)))+title('通道',`<div class="legend">${['心电　ECG','血氧　PLETH','呼吸　RESP'].map((s,i)=>`<div class="row" style="padding:8px 0"><span>${s}</span><output id="val${i}"></output></div>`).join('')}</div>`)+pair(btn('nibp','模拟测压','primary'),btn('normal','恢复信号'))+hints('自动模式每 26 秒循环。导联脱落时心电停止写入，另外两路仍在扫描。仅供界面演示。');
+ if(page===4)s=title('模型文件 · 120 项','<select id="file" aria-label="模型文件">'+repeat(120,i=>`<option value="${i}" ${i===pr.index?'selected':''}>${model(i)}</option>`)+'</select>')+'<fieldset>'+range('x','横滚偏角',-6,6,.1,pr.x)+range('y','俯仰偏角',-6,6,.1,pr.y)+'</fieldset>'+pair(btn('flat','一键找平'),btn('print','开始打印','primary'))+hints('两轴同时进入 ±0.2° 才可打印。中途倾斜会暂停，恢复水平后可以续打。');
+ if(page===5)s=title('动力模式',seg('drive',['待机','内置电源','极限','暴走'],-1))+'<fieldset>'+range('thrust','推力 · 俯仰',0,100,1,ev.power)+range('roll','转向 · 横滚',-45,45,1,ev.steer)+'</fieldset>'+pair(btn('boost','触发暴走','danger'),btn('reset','复位'))+hints('内置电源开始倒计时。推力超过 93% 或倒计时归零后进入暴走。复位补充电量。');
+ $('controls').innerHTML=s;readout();
+}
+function readout(){
+ if(grid)return;
+ for(let input of q('aside').querySelectorAll('input')){
+ const [read,,fmt]=settings[input.id],val=read();input.value=val;input.style.setProperty('--pos',(val-input.min)/(input.max-input.min)*100+'%');$(input.id+'Val').value=fmt(val);
+ }
+ const op=n=>q('[data-op="'+n+'"]');
+ if(page===5){let n=ev.power>=94||ev.seconds<=0?3:ev.power>=83?2:ev.power>=55?1:0;document.querySelectorAll('[data-op="drive"]').forEach((e,i)=>e.setAttribute('aria-pressed',i===n));op('boost').textContent=n===3?'解除暴走':'触发暴走'}
+ if(page===2){op('auto').textContent=pv.auto?'固定时间':'恢复日照周期';document.querySelectorAll('[data-op="scene"]').forEach((e,i)=>e.setAttribute('aria-pressed',!pv.auto&&pv.hour===[6.75,12,12,22][i]&&pv.cloud===[10,0,90,0][i]))}
+ if(page===1)op('film').textContent=rooms[room].dim?'恢复灯光':'观影模式';
+ if(page===3){const k=event();$('val0').textContent=k==='lost'?'—':(k==='high'?132:74)+' bpm';$('val1').textContent='98 %';$('val2').textContent='16 rpm';op('nibp').textContent=med.test>0?'测量中 '+Math.ceil(med.test)+'s':'模拟测压';op('nibp').disabled=med.test>0}
+ if(page===4){op('print').disabled=!flat();op('print').textContent=pr.running?'暂停打印':pr.progress>=1?'重新打印':pr.progress?'继续打印':'开始打印'}
+}
+$('controls').oninput=e=>{let entry=settings[e.target.id];if(entry){entry[1](+e.target.value);paint();readout();bar()}};
+$('controls').onchange=e=>{if(e.target.id==='file'){pr.index=+e.target.value;pr.progress=0;pr.running=false;paint();readout();bar()}};
+$('controls').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;let n=+b.dataset.value,rm=rooms[room];
+ switch(b.dataset.op){
+ case 'room':room=n;break;
+ case 'film':if(rm.dim)Object.assign(rm,rm.saved,{dim:false});else Object.assign(rm,{saved:{b:rm.b,warm:rm.warm,blind:rm.blind},dim:true,b:12,warm:2700,blind:100});break;
+ case 'ac':rm.ac=!rm.ac;break;
+ case 'drive':ev.seconds=300;thrust([0,72,88,100][n]);break;
+ case 'boost':if(ev.power>=94||ev.seconds<=0){ev.seconds=300;thrust(65)}else thrust(100);break;
+ case 'reset':Object.assign(ev,{power:72,steer:0,seconds:300,speed:155});break;
+ case 'scene':pv.auto=false;pv.hour=[6.75,12,12,22][n];pv.cloud=[10,0,90,0][n];break;
+ case 'auto':pv.auto=!pv.auto;if(pv.auto)playing=true;break;
+ case 'trip':pv.trip=!pv.trip;break;
+ case 'signal':med.mode=['auto','ok','high','lost'][n];if(!playing)for(let j=0;j<158;j++)sample();break;
+ case 'normal':med.mode='ok';if(!playing)for(let j=0;j<158;j++)sample();break;
+ case 'nibp':med.test=5;playing=true;break;
+ case 'flat':tilt(0,0);break;
+ case 'print':if(pr.progress>=1)pr.progress=0;pr.running=!pr.running;if(pr.running)playing=true;break;
+ }
+ controls();paint();bar();q('[data-op="'+b.dataset.op+'"]'+(Number.isFinite(n)?'[data-value="'+n+'"]':'')).focus({preventScroll:true});
+};
+function paint(){
+ if(grid){for(let i=1;i<=5;i++)$('g'+i).innerHTML=views[i]()}
+ else $('face').innerHTML=views[page]();
+}
+function size(){
+ if(grid)return;const s=$('stage'),w=wide(page),mobile=s.clientWidth<510,dim=Math.min(s.clientWidth-(mobile?30:96),(s.clientHeight-(mobile?70:105))*(w?4/3:.75));
+ q('.device').style.width=(dim+2*parseFloat(getComputedStyle(q('.device')).paddingLeft)+2)+'px';
+}
+function bar(){
+ document.body.classList.toggle('still',!playing);document.body.classList.toggle('vert',!wide(page));document.body.classList.toggle('zoom',zoom);
+ q('.status').textContent=playing?(page===1||page===4&&!pr.running?'手动交互':'模拟运行中'):'已暂停';
+ $('grid').innerHTML=icon('M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z')+(grid?'返回单屏':'五屏总览');
+ $('pause').innerHTML=icon(playing?'M7 5H9V19H7ZM15 5H17V19H15Z':'M6 4L19 12L6 20Z');$('pause').title=playing?'暂停动态演示':'继续动态演示';$('pause').setAttribute('aria-label',$('pause').title);
+ $('zoom').innerHTML=icon(zoom?'M3 9H9V3M15 3V9H21M3 15H9V21M15 21V15H21':'M3 9V3H9M15 3H21V9M3 15V21H9M15 21H21V15');$('zoom').title=zoom?'退出放大':'放大预览';$('zoom').setAttribute('aria-label',$('zoom').title);
+ q('nav').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-current',!grid&&page===i+1));
+}
+function show(i,all=false){
+ page=i;grid=all;zoom=false;$('all').hidden=!grid;$('focus').hidden=grid;bar();
+ $('face').replaceChildren();$('all').replaceChildren();
+ if(grid)$('all').innerHTML=[1,5,2,3,4].map(k=>`<button data-page="${k}"><div class="row"><span>${pad(k)}　${tabs[k][2]}</span><span class="code">${wide(k)?'320 × 240':'240 × 320'}</span></div><svg viewBox="${box(k)}" id="g${k}"></svg></button>`).join('');
+ else{
+ $('face').setAttribute('viewBox',box(i));$('face').setAttribute('aria-label',tabs[i][2]);face.style.cursor=i===3?'default':'crosshair';q('.index').innerHTML='<em>'+pad(i)+'</em>　/　'+tabs[i][1];q('h2').textContent=tabs[i][2];$('desc').textContent=tabs[i][3];q('.meta').textContent=(wide(i)?'320 × 240':'240 × 320')+'　 /　 RGB565';controls();size();
+ }
+ paint();window.scrollTo(0,0)
+}
+q('nav').innerHTML=tabs.slice(1).map((s,i)=>`<button data-page="${i+1}">${icon(s[4])}${s[0]}</button>`).join('');
+document.addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)show(+b.dataset.page)});
+$('grid').onclick=()=>show(page,!grid);
+$('pause').onclick=()=>{playing=!playing;bar()};
+$('zoom').onclick=()=>{zoom=!zoom;bar();size();window.scrollTo(0,0)};
+window.addEventListener('resize',size);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&zoom)$('zoom').click();if(e.target.matches('input,select'))return;if(e.key==='ArrowRight'||e.key==='ArrowLeft')show((page-1+(e.key==='ArrowRight'?1:4))%5+1)});
+const face=$('face');
+function drag(e){
+ let b=face.getBoundingClientRect(),x=clamp((e.clientX-b.left)/b.width,0,1),y=clamp((e.clientY-b.top)/b.height,0,1);
+ if(page===5){ev.steer=Math.round(90*x-45);thrust(Math.round((1-y)*100))}
+ if(page===2){pv.auto=false;pv.hour=clamp((240*x-10)/220*24,0,23.99)}
+ if(page===4)tilt(clamp(Math.round((240*x-120)*2)/10,-6,6),clamp(Math.round((132-320*y)*2.5)/10,-6,6));
+ if(page===1){if(y>.835&&e.type==='pointerdown'){room=clamp(Math.floor((320*x-7)/101),0,2);controls()}else if(y>.71&&y<.835)settings.light[1](clamp(Math.round((320*x-13)/2.94),0,100))}
+ paint();readout();bar()
+}
+face.onpointerdown=e=>{face.setPointerCapture(e.pointerId);drag(e)};face.onpointermove=e=>{if(face.hasPointerCapture(e.pointerId))drag(e)};
+function advance(dt){
+ time+=dt;
+ if(grid||page===5){ev.speed+=(ev.power*2.16-ev.speed)*(1-Math.exp(-dt*3.4));if(ev.power>=55)ev.seconds=Math.max(0,ev.seconds-dt)}
+ if((grid||page===2)&&pv.auto)pv.hour=(pv.hour+dt*.5)%24;
+ if(grid||page===3){med.test=Math.max(0,med.test-dt);med.residual+=dt*42;while(med.residual>=1){sample();med.residual--}}
+ if((grid||page===4)&&pr.running){pr.progress=Math.min(1,pr.progress+dt/22);if(pr.progress>=1){pr.running=false;bar()}}
+}
+let last=performance.now();
+function tick(now){
+ if(now-last>=49){
+ if(playing&&!document.hidden){const wasPrinting=pr.running;advance(Math.min(.25,(now-last)*.001));if(grid||page!==1&&(page!==4||wasPrinting)){paint();readout()}}
+ last=now
+ }
+ requestAnimationFrame(tick)
+}
+const target=location.hash.slice(1);
+show(+target>=1&&+target<=5&&Number.isInteger(+target)?+target:5,target==='all');requestAnimationFrame(tick);
+</script></html>

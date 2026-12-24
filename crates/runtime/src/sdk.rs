@@ -72,11 +72,21 @@ pub trait Host {
     fn begin(&self, _: u32) -> Result<()> {
         Err("no surface".into())
     }
+    /// Optional preview diagnostics. No device ABI operation or allocation.
+    fn frame_plan(&self, _commands: Option<usize>, _fallback: Option<&'static str>) {}
     fn draw(&self, _: Draw) -> Result<()> {
         Err("no surface".into())
     }
     fn text(&self, _: i32, _: i32, _: &str, _: i32, _: u32) -> Result<()> {
         Err("no surface".into())
+    }
+    /// Optional, stable, conservative pixel bounds [left, top, right, bottom)
+    /// for an opaque non-rectangular command on this display lease. Return
+    /// None if bounds, validation or deterministic replay cannot be guaranteed.
+    /// This query must neither draw nor change the host state.
+    #[cfg(feature = "scene")]
+    fn scene_bounds(&self, _: &scene::Primitive) -> Option<[i32; 4]> {
+        None
     }
     async fn present(&self) -> Result<bool> {
         Err("no surface".into())
@@ -265,14 +275,37 @@ impl<H: Host> Screen<'_, H> {
         self.scene.set(None);
         self.host.begin(u32_value(color)?)
     }
+    pub fn report_plan(&self, commands: Option<usize>, fallback: Option<&'static str>) {
+        self.host.frame_plan(commands, fallback);
+    }
+
+    // The display ABI has no abort operation. An interrupted paint may have
+    // modified the only surface. Release its lease and invalidate all aliases
+    // before propagating the error. Never publish a partially painted frame.
+    pub(super) fn paint_checked(&self, paint: impl FnOnce() -> Result<()>) -> Result<()> {
+        paint().inspect_err(|_| self.close())
+    }
+
+    pub fn paint_frame(
+        &self,
+        clear: f64,
+        commands: Option<usize>,
+        fallback: &'static str,
+        paint: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.begin(clear)?;
+        self.report_plan(commands, Some(fallback));
+        self.paint_checked(paint)
+    }
+
     pub async fn present(&self) -> Result<bool> {
         self.live()?;
         self.host.present().await
     }
-    fn draw(&self, operation: i32, positions: [f64; 6], color: f64) -> Result<()> {
+    fn draw(&self, operation: i32, positions: &[f64], color: f64) -> Result<()> {
         self.live()?;
         let mut coordinates = [0; 6];
-        for (out, n) in coordinates.iter_mut().zip(positions) {
+        for (out, &n) in coordinates[..positions.len()].iter_mut().zip(positions) {
             *out = i32_value(n)?;
         }
         self.host.draw(Draw {
@@ -282,13 +315,13 @@ impl<H: Host> Screen<'_, H> {
         })
     }
     pub fn fill_rect(&self, x: f64, y: f64, w: f64, h: f64, color: f64) -> Result<()> {
-        self.draw(0, [x, y, w, h, 0.0, 0.0], color)
+        self.draw(0, &[x, y, w, h], color)
     }
     pub fn rect(&self, x: f64, y: f64, w: f64, h: f64, color: f64) -> Result<()> {
-        self.draw(1, [x, y, w, h, 0.0, 0.0], color)
+        self.draw(1, &[x, y, w, h], color)
     }
     pub fn line(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: f64) -> Result<()> {
-        self.draw(2, [x0, y0, x1, y1, 0.0, 0.0], color)
+        self.draw(2, &[x0, y0, x1, y1], color)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn waveform(
@@ -347,10 +380,10 @@ impl<H: Host> Screen<'_, H> {
         Ok(())
     }
     pub fn fill_circle(&self, x: f64, y: f64, r: f64, color: f64) -> Result<()> {
-        self.draw(3, [x, y, r, 0.0, 0.0, 0.0], color)
+        self.draw(3, &[x, y, r], color)
     }
     pub fn circle(&self, x: f64, y: f64, r: f64, color: f64) -> Result<()> {
-        self.draw(4, [x, y, r, 0.0, 0.0, 0.0], color)
+        self.draw(4, &[x, y, r], color)
     }
     pub fn fill_round_rect(
         &self,
@@ -361,20 +394,23 @@ impl<H: Host> Screen<'_, H> {
         r: f64,
         color: f64,
     ) -> Result<()> {
-        self.draw(6, [x, y, w, h, r, 0.0], color)
+        self.draw(6, &[x, y, w, h, r], color)
     }
     pub fn round_rect(&self, x: f64, y: f64, w: f64, h: f64, r: f64, color: f64) -> Result<()> {
-        self.draw(7, [x, y, w, h, r, 0.0], color)
+        self.draw(7, &[x, y, w, h, r], color)
     }
     pub fn fill_triangle(&self, positions: [f64; 6], color: f64) -> Result<()> {
-        self.draw(8, positions, color)
+        self.draw(8, &positions, color)
     }
     pub fn text(&self, x: f64, y: f64, text: String, opts: TextOptions) -> Result<()> {
+        self.text_ref(x, y, &text, opts)
+    }
+    pub fn text_ref(&self, x: f64, y: f64, text: &str, opts: TextOptions) -> Result<()> {
         self.live()?;
         self.host.text(
             i32_value(x)?,
             i32_value(y)?,
-            &text,
+            text,
             i32_value(opts.size)?,
             u32_value(opts.color)?,
         )
@@ -446,6 +482,12 @@ pub fn truth_number(n: f64) -> bool {
 
 pub trait StringValue {
     fn into_js_string(self) -> String;
+    fn append_to(self, output: &mut String)
+    where
+        Self: Sized,
+    {
+        output.push_str(&self.into_js_string());
+    }
 }
 impl StringValue for String {
     fn into_js_string(self) -> String {
@@ -453,11 +495,17 @@ impl StringValue for String {
     }
 }
 impl StringValue for bool {
+    fn append_to(self, output: &mut String) {
+        output.push_str(if self { "true" } else { "false" });
+    }
     fn into_js_string(self) -> String {
         self.to_string()
     }
 }
 impl StringValue for f64 {
+    fn append_to(self, output: &mut String) {
+        output.push_str(dragonbox_ecma::Buffer::new().format(self));
+    }
     fn into_js_string(self) -> String {
         // Use ECMAScript exponent thresholds and tie-breaking for both
         // interpolation and JSON. Rust Display can round the last digit up.
@@ -469,7 +517,7 @@ pub fn string(value: impl StringValue) -> String {
 }
 pub fn join(a: impl StringValue, b: impl StringValue) -> String {
     let mut text = string(a);
-    text.push_str(&string(b));
+    b.append_to(&mut text);
     text
 }
 pub fn concat<const N: usize>(parts: [String; N]) -> String {
@@ -716,9 +764,16 @@ fn index_error(prefix: &str, index: f64) -> String {
 }
 
 pub fn get_at<T: Clone>(array: &Array<T>, index: f64) -> Option<T> {
-    u32_value(index)
-        .ok()
-        .and_then(|i| array.0.borrow().get(i as usize).cloned())
+    u32_value(index).ok().and_then(|i| get_at_index(array, i))
+}
+
+// A proven nonnegative integer still needs a fresh array bounds check.
+pub fn get_at_index<T: Clone>(array: &Array<T>, index: u32) -> Option<T> {
+    array.0.borrow().get(index as usize).cloned()
+}
+
+pub fn at_index<T: Clone>(array: &Array<T>, index: u32) -> Result<T> {
+    get_at_index(array, index).ok_or_else(|| index_error("invalid array index ", f64::from(index)))
 }
 
 pub fn at<T: Clone>(array: &Array<T>, index: f64) -> Result<T> {

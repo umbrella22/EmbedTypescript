@@ -1,5 +1,24 @@
 # EmbedTS Changelog
 
+## 0.6.0-dev.6 — 2026-12-24
+
+- 工具链、运行时和 SDK 同步升级至 `0.6.0-dev.6`。请重新导出静态应用，并用同版 SDK 重建 S31 应用。动态宿主 ABI 4 和静态 C ABI 1 保持不变。
+- `embedts-ui-rslvgl 0.3.0` 仅接受 `rs_lvgl_sys 0.18.x`，可选诊断升级到 EmbedScope 0.8。请同步升级直接依赖，确保只有一个 LVGL 提供者。
+- 六屏示例通过 `PanelTransform` 统一旋转传输和触摸坐标，主机回放会校验实际打包后的像素。
+
+- [实战派 C3 六屏示例](examples/c3-pfd/GALLERY.md)新增 `PFD_SOURCE=gallery` 入口和同名板级 Cargo feature。默认停在实时姿态仪，亮屏后短按 BOOT 切页。家居和 EVA 使用横屏，家居、打印找平和 EVA 使用传感器输入，光伏和模拟监护自动播放。支持单点触控、中文子集、串口选页、自动轮播和逐页统计。默认回放和单独的传感器入口保持可用。
+
+- [实战派 C3 逐帧诊断](examples/c3-pfd/README.md#matched-frame-timing)可选记录同输入四轮对照，分别统计绘制、提交、DMA 等待与完成间隔。普通构建不启用，诊断固件也需串口指令启动回放。
+- AOT 可为[有界整数循环](docs/guides/typescript.md#有界整数循环)生成整数运算和数组读取代码。无屏 TS 与 TSX 共用，保留数组越界检查和 `number` 语义。请用配套的 dev.6 编译器与运行时重新生成并构建应用，宿主 ABI 不变。
+- 减少模板字符串的临时分配。全屏 TSX 同步绘制可以借用字面量、不可变局部文本和直接的只读参数值。图元只校验实际传入的坐标，未使用的槽位仍填零。使用配套的 dev.6 编译器和运行时重新构建即可生效，应用语法和宿主 ABI 不变。见[图形函数的文本开销](docs/knowledge/graphics-components.md#文本的分配与借用)。
+
+- 新增 `await screen.frame(clear, ctx => { … })`、借用的 `Frame` 和同步 `Draw` 图形函数。TSX 标签可与普通循环、条件和绘图方法混写。绘制中途失败会关闭本次屏幕租约。桌面预览报告完整重画的原因。手写开帧和提交、`<canvas screen>`、`<scene>` 与返回片段的函数仍可用。
+- `computed` 现在可以通过 `caption()` 读取可追踪的纯计算。保留 getter 和 `.get()`。类型迁移时只读信号可用 `{ get(): T }`，`Signal<T>` 不再继承可调用的 `Computed<T>`。见[响应式字段](docs/guides/tsx.md#局部求值)。
+- 新增[图形函数与标量字段](docs/knowledge/graphics-components.md)。全屏 Canvas 和 Scene 可以调用返回 JSX 片段的同步函数。编译器可复用纯局部计算与重复的格式化结果。直接绑定的 `reactive` 对象支持普通字段和只读标量 getter，保留现有信号 API。新增 `trackChanges()`，可在宿主支持保留时显式比较面板输入。需要配套的 dev.6 SDK 和编译器重新生成应用，宿主协议不变。
+- [整帧绘制](docs/guides/canvas.md)增加线段和实心三角形。自动场景展开后最多 32 条指令。单缓冲 RGB565 宿主能提供稳定像素边界时，文字、圆角和线面图元也能局部刷新。无法确定边界时完整重画。
+- 从 rs_lvgl 迁入[实战派 C3 姿态仪](examples/c3-pfd/README.md)。实时传感器和固定输入回放共用图形函数。静态宿主、Rust 对照和桌面检查可独立构建。
+- [C3 传感器版](examples/c3-pfd/README.md#live-frame-pacing)按 30 Hz 时间表调度，慢帧后限制追赶幅度。保留原来的固定回放节奏，另提供可选的同固件调度对照和串口分析工具。
+
 ## embedts-ui-rslvgl 0.2.0 — 2026-12-23
 
 - The standalone UI adapter requires `rs_lvgl_sys` 0.17.x and uses EmbedScope 0.7 for optional inspection. Upgrade the host's direct rs_lvgl dependencies together. Check `cargo tree -i rs_lvgl_sys` for a single provider.

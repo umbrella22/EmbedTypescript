@@ -16,7 +16,7 @@ pub(super) fn assignment_target(node: Ast) -> Ast {
 impl Lower<'_> {
     // Capture the array identity and index before the RHS can mutate either.
     // Only borrow the handle here, never the contents across a callback.
-    fn element_target(&mut self, node: Ast) -> Result<(String, P<Type>)> {
+    fn element_target(&mut self, node: Ast) -> Result<(String, Ast, P<Type>)> {
         let access = node.as_element_access_expression();
         let base = access.expression();
         let key = access.argument_expression();
@@ -35,11 +35,7 @@ impl Lower<'_> {
             Some(local) => local,
             None => self.expression(base)?,
         };
-        let index = self.expression(key)?;
-        Ok((
-            format!("let array = &({array}); let index = {index};"),
-            item,
-        ))
+        Ok((array, key, item))
     }
 
     pub(super) fn read_element(&mut self, node: Ast, required: bool) -> Result<String> {
@@ -74,11 +70,16 @@ impl Lower<'_> {
                 read
             });
         }
-        let (target, _) = self.element_target(node)?;
+        let (array, key, _) = self.element_target(node)?;
+        let (index, suffix) = match self.integer_index(key) {
+            Some(n) => (n, "_index"),
+            None => (self.expression(key)?, ""),
+        };
+        let target = format!("let array = &({array}); let index = {index};");
         if !required && self.kind_at(node) == ValueKind::Optional {
-            Ok(format!("{{ {target} sdk::get_at(array, index) }}"))
+            Ok(format!("{{ {target} sdk::get_at{suffix}(array, index) }}"))
         } else {
-            Ok(format!("{{ {target} sdk::at(array, index)? }}"))
+            Ok(format!("{{ {target} sdk::at{suffix}(array, index)? }}"))
         }
     }
 
@@ -90,7 +91,9 @@ impl Lower<'_> {
         prefix: bool,
     ) -> Result<String> {
         use Kind::*;
-        let (target, item) = self.element_target(node)?;
+        let (array, key, item) = self.element_target(node)?;
+        let index = self.expression(key)?;
+        let target = format!("let array = &({array}); let index = {index};");
         if operator == EqualsToken {
             let rhs = right.unwrap();
             // Preserve the expression's original value for (xs[i] = wide).y.

@@ -1,0 +1,16 @@
+{
+  "name": "@pfd/board",
+  "version": "1.0.0",
+  "private": true,
+  "exports": { "./sensors": "./index.d.ts", "./gallery": "./gallery.d.ts" },
+  "embedts": {
+    "services": {
+      "./gallery": {
+        "current": { "service": "pfd.gallery", "version": 1 }
+      },
+      "./sensors": {
+        "snapshot": { "service": "pfd.snapshot", "version": 1 }
+      }
+    }
+  }
+}

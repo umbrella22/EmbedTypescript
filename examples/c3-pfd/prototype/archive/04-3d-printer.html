@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>UI #4 · 3D 打印机 / CNC 控制器 (240×320 LVGL / EmbedTypeScript 压测原型)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #060a10; --bg-1: #0c121c; --bg-2: #121b29; --border: #233349; --border-hi: #38557c;
+      --text-0: #eef4fc; --text-1: #a4b8d1; --text-2: #6b829e;
+      --accent: #38bdf8; --accent-dim: #0c3552; --amber: #f8cc00; --green: #22e088; --red: #f84848; --cyan: #30c8f8;
+      --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --lv-font: "Montserrat", "Inter", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+      accent-color: var(--accent);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(1000px 520px at 15% -10%, rgba(167,139,250,.08), transparent 60%), var(--bg-0); color: var(--text-0); font-family: var(--sans); font-size: 13px; line-height: 1.5; }
+    .shell { max-width: 1380px; margin: 0 auto; padding: 16px 20px 44px; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .sub { font-family: var(--mono); font-size: 11.5px; color: var(--text-1); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-a { text-decoration: none; font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text-1); }
+    .nav-a.cur { border-color: var(--accent); background: var(--accent-dim); color: #e0f2fe; }
+    .grid { display: grid; grid-template-columns: minmax(500px, 1.05fr) minmax(380px, 0.95fr); gap: 16px; align-items: start; }
+    @media (max-width: 1020px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: linear-gradient(180deg, rgba(19,29,44,.94), rgba(11,17,27,.97)); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .card-hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: rgba(17,26,39,.88); border-bottom: 1px solid var(--border); }
+    .card-title { font-size: 12px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--text-1); }
+    .card-body { padding: 14px; }
+    .stage-row { display: grid; grid-template-columns: auto 190px; gap: 16px; justify-content: center; align-items: start; }
+    @media (max-width: 720px) { .stage-row { grid-template-columns: 1fr; justify-items: center; } }
+    .bezel { padding: 14px; border-radius: 16px; background: linear-gradient(160deg, #1b2432, #0d121a); border: 1px solid #30445d; box-shadow: 0 16px 40px rgba(0,0,0,.55); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .bezel-bar { width: 100%; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .screen-frame { background: #020407; padding: 4px; border-radius: 6px; border: 1px solid #26364b; }
+    .scale-box { position: relative; width: calc(240px * var(--s, 1.5)); height: calc(320px * var(--s, 1.5)); overflow: hidden; }
+    .lv-screen { position: absolute; top: 0; left: 0; width: 240px; height: 320px; transform-origin: top left; transform: scale(var(--s, 1.5)); background: #080c12; color: #eef4fc; font-family: var(--lv-font); display: flex; flex-direction: column; overflow: hidden; user-select: none; }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; }
+    .stats { width: 190px; display: flex; flex-direction: column; gap: 8px; }
+    .stat { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .stat-k { font-size: 10px; color: var(--text-2); text-transform: uppercase; }
+    .stat-v { font-family: var(--mono); font-size: 13.5px; font-weight: 700; margin-top: 2px; }
+    .stat-s { font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .seg { display: inline-flex; background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; }
+    .btn { border: 0; background: transparent; color: var(--text-1); font-size: 11.5px; padding: 4px 9px; border-radius: 4px; cursor: pointer; }
+    .btn[aria-pressed="true"] { background: var(--accent-dim); color: #e0f2fe; box-shadow: inset 0 0 0 1px rgba(56,189,248,.45); }
+    .chip { border: 1px solid var(--border); background: var(--bg-1); color: var(--text-1); font-size: 11.5px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+    .chip[aria-pressed="true"] { background: rgba(56,189,248,.15); border-color: rgba(56,189,248,.6); color: #e0f2fe; }
+    .row-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+    /* Printer 240x320 LVGL styles */
+    .p-top { height: 28px; flex: 0 0 28px; background: #0c131e; border-bottom: 1px solid #1e2c3e; padding: 0 7px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 700; }
+    .p-tabs { height: 26px; flex: 0 0 26px; display: grid; grid-template-columns: repeat(3,1fr); gap: 3px; padding: 2px 4px; background: #0a1019; border-bottom: 1px solid #1e2c3e; }
+    .lv-b { border: 1px solid #2a3d56; background: #131e2e; color: #dbeafe; border-radius: 5px; font-size: 9.5px; font-weight: 700; padding: 3px 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    .lv-b.on { background: #0e4a73; border-color: #38bdf8; color: #fff; }
+    .p-body { flex: 1; padding: 6px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+    .p-bar { height: 6px; border-radius: 3px; background: #172334; overflow: hidden; }
+    .p-bar > div { height: 100%; border-radius: 3px; }
+    .p-vlist { flex: 1; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+    .p-row { height: 24px; padding: 0 6px; border-radius: 4px; background: #0e1623; border: 1px solid #1c2a3e; display: flex; align-items: center; justify-content: space-between; font-size: 10px; cursor: pointer; }
+    .p-row.sel { border-color: #38bdf8; background: #10263e; color: #fff; }
+    .p-jog { display: grid; grid-template-columns: repeat(3,1fr); gap: 5px; }
+    .p-jog .lv-b { height: 34px; font-size: 11px; }
+    .p-foot { height: 24px; flex: 0 0 24px; background: #06090f; border-top: 1px solid #1e2c3e; padding: 0 7px; display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; font-weight: 700; }
+
+    .ctrl { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+    .ctrl-hd { display: flex; justify-content: space-between; font-size: 12px; }
+    .ctrl-hd output { font-family: var(--mono); font-weight: 700; }
+    input[type="range"] {
+      --slider-track-size: 5px; --slider-thumb-size: 14px; --slider-track-color: #243449; --slider-fill-color: #38bdf8;
+      --attr-min: 0; --attr-max: 100; --control-value: 50;
+      --p: calc((var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%);
+      appearance: none; inline-size: 100%; block-size: 24px; margin: 0; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track { block-size: var(--slider-track-size); border-radius: 99px; background: linear-gradient(to right, var(--slider-fill-color) var(--p), var(--slider-track-color) var(--p)); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #e0f2fe; }
+    input[type="range"]::-moz-range-track { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-track-color); }
+    input[type="range"]::-moz-range-progress { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-fill-color); }
+    input[type="range"]::-moz-range-thumb { inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #e0f2fe; }
+
+    .callout { padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: rgba(7,11,17,.62); margin-top: 10px; }
+    .callout h3 { margin: 0 0 6px; font-size: 13px; }
+    .callout ul, .callout p { margin: 0; color: var(--text-1); font-size: 12px; }
+    .callout ul { padding-left: 18px; margin-top: 4px; }
+    .spec { margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--text-2); font-size: 11px; text-transform: uppercase; background: rgba(7,11,17,.5); }
+    code { font-family: var(--mono); font-size: 11.5px; background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.22); padding: 1px 5px; border-radius: 4px; color: #bae6fd; }
+    pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: #05080d; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; color: #d7e7f9; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 880px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>UI #4 · 3D 打印机 / CNC 控制器（240×320 LVGL / EmbedTypeScript）</h1>
+        <div class="sub">压测维度：3-Tab 整树切页挂载回收 · 120 项 VirtualList 跳跃滚动防 OOM · ButtonMatrix 点动键盘</div>
+      </div>
+      <nav class="nav-links" aria-label="套件导航">
+        <a class="nav-a" href="../index.html">#0 PFD</a>
+        <a class="nav-a" href="01-smart-home.html">#1 智能家居</a>
+        <a class="nav-a" href="02-industrial-ess.html">#2 工业储能</a>
+        <a class="nav-a" href="03-medical-monitor.html">#3 医疗监护</a>
+        <a class="nav-a cur" href="04-3d-printer.html">#4 3D打印机</a>
+        <a class="nav-a" href="05-eva-nerv-cluster.html">#5 EVA极限仪表</a>
+      </nav>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-hd">
+          <span class="card-title">240×320 打印机控制屏（可点切 3 个 Tab、120 行列表跳跃、XYZ 点动）</span>
+          <div class="seg">
+            <button type="button" class="btn" data-s="1" aria-pressed="false">1:1</button>
+            <button type="button" class="btn" data-s="1.5" aria-pressed="true">1.5×</button>
+            <button type="button" class="btn" data-s="2" aria-pressed="false">2×</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="stage-row">
+            <div class="bezel">
+              <div class="bezel-bar"><span>240 × 320 · LVGL 9.6</span><span id="sLbl">1.5× (360×480)</span></div>
+              <div class="screen-frame">
+                <div class="scale-box" id="scaleBox" style="--s:1.5">
+                  <div class="lv-screen" id="lvScreen"></div>
+                  <canvas id="overlay" width="360" height="480"></canvas>
+                </div>
+              </div>
+              <div class="bezel-bar"><span>VLIST 7/120 · 3-TAB TEARDOWN</span><span id="xyLbl">xy: --, --</span></div>
+            </div>
+            <aside class="stats">
+              <div class="stat"><div class="stat-k">当前激活页</div><div class="stat-v" id="stTab" style="color:var(--cyan)">DASH</div><div class="stat-s" id="stSw">tab switches: 0</div></div>
+              <div class="stat"><div class="stat-k">虚拟列表窗口</div><div class="stat-v" id="stWin" style="color:var(--amber)">0..7 / 120</div><div class="stat-s">活跃槽位恒定 ≤ 9 行</div></div>
+              <div class="stat"><div class="stat-k">估算挂载节点</div><div class="stat-v" id="stNodes">21 nodes</div><div class="stat-s">禁止一次挂 120 行!</div></div>
+              <div class="stat"><div class="stat-k">C3 连续堆红线</div><div class="stat-v" style="color:var(--green)">&lt; 6 KiB</div><div class="stat-s">远低于 30.7 KiB 上限</div></div>
+              <div class="stat"><div class="stat-k">跳跃滚动目标</div><div class="stat-v" style="color:var(--green)">&lt; 25 ms</div><div class="stat-s">disjoint jump (0→113)</div></div>
+            </aside>
+          </div>
+          <div class="row-wrap">
+            <button type="button" class="chip" id="tDirty" aria-pressed="false">LVGL 脏区 Tile</button>
+            <button type="button" class="chip" id="tZones" aria-pressed="false">Astra 坐标分区框</button>
+            <button type="button" class="chip" id="tJumpStress" aria-pressed="false">自动跳跃 + 切 Tab 压测</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-hd"><span class="card-title">压测激励 &amp; EmbedTypeScript 优化目标</span></div>
+        <div class="card-body">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+            <button type="button" class="chip" data-pt="dash">切到: 状态仪表</button>
+            <button type="button" class="chip" data-pt="files">切到: 120项虚拟列表</button>
+            <button type="button" class="chip" data-pt="jog">切到: XYZ 点动键盘</button>
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slScr">120 项文件列表跳跃滚动 (0..113)</label><output id="oScr">Row #0</output></div>
+            <input id="slScr" type="range" min="0" max="113" step="1" value="0">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slProg">打印进度 (%)</label><output id="oProg">68%</output></div>
+            <input id="slProg" type="range" min="0" max="100" step="1" value="68">
+          </div>
+          <div class="callout" style="border-color:rgba(56,189,248,.4);background:rgba(12,53,82,.2)">
+            <h3>直接对应 <code>c3-depth016</code> 痛点的真实业务场景</h3>
+            <ul>
+              <li><strong>120 项 G-code 列表跳跃滚动</strong>：把 <code>c3-depth016</code> 的合成 99 行翻转/256 行跳跃换成真实业务页面；校验窗口复用（仅挂 7–9 行），彻底杜绝 30.7 KiB 连续堆分配失败。</li>
+              <li><strong>3-Tab 整树卸载/重建</strong>：每次切换 Tab 会卸载一整页控件树再挂载另一页；反复切 60 次检验 <code>created == deleted</code>、堆无碎片累积。</li>
+              <li><strong><code>ButtonMatrix</code> 降节点数</strong>：9 键点动盘使用单个 LVGL <code>ButtonMatrix</code> 而非 9 个独立 <code>Button + Label</code>（省 17 个 LVGL 对象）。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="card spec">
+      <div class="card-hd">
+        <span class="card-title">Astra 工程规格：3 页结构表 + TSX 骨架</span>
+        <button type="button" class="chip" id="copyBtn">复制 TSX 骨架</button>
+      </div>
+      <div class="card-body two-col">
+        <div>
+          <table>
+            <thead><tr><th>分区 / 页面</th><th>Rect (x,y,w,h)</th><th>LVGL 控件</th><th>压测核心</th></tr></thead>
+            <tbody>
+              <tr><td>Status + Tabs</td><td><code>0, 0, 240, 54</code></td><td>2×<code>Row</code> + 3×<code>Button</code> (`10pt`)</td><td>常驻不卸载骨架</td></tr>
+              <tr><td>Page 1: Dash</td><td><code>0, 54, 240, 242</code></td><td><code>Arc(96×96)</code> + 2×<code>ProgressBar</code> + <code>Label</code></td><td>温控与进度条平滑刷新</td></tr>
+              <tr><td>Page 2: Files</td><td><code>0, 54, 240, 242</code></td><td><strong><code>VirtualTextList(120, row=26px)</code></strong></td><td>顶/中/底非连续跳跃、槽位复用</td></tr>
+              <tr><td>Page 3: Jog</td><td><code>0, 54, 240, 242</code></td><td>3×坐标卡 + <code>ButtonMatrix(3×3)</code></td><td>单对象多键输入分发</td></tr>
+              <tr><td>Footer</td><td><code>0, 296, 240, 24</code></td><td><code>Row</code> + 3×<code>Label(10pt)</code></td><td>实时显示切页次数与节点平衡</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <pre id="tsxPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      const st = {
+        scale: 1.5, showDirty: false, showZones: false, stress: false,
+        tab: 'dash', printing: true, progress: 68, layer: 142, total: 210,
+        nozzle: 215, bed: 60, fan: 80, speed: 100,
+        scroll: 0, sel: 3, favOnly: false, step: 1.0,
+        x: 112.4, y: 84.0, z: 28.4, switches: 0, tick: 0,
+        files: Array.from({length:120}, (_,i)=>({
+          id: i,
+          name: ['benchy_0.2_pla','case_esp32c3','gear_18t','bracket_240x320','fan_duct_5015','cable_chain'][i%6]+`_${String(i+1).padStart(3,'0')}.gcode`,
+          mb: (1.2 + (i%19)*.65).toFixed(1), fav: i%5===0
+        }))
+      };
+      const ZONES = [
+        { l:'STATUS 240×28', x:0, y:0, w:240, h:28, c:'#22e088' },
+        { l:'3-TAB BAR 240×26', x:0, y:28, w:240, h:26, c:'#30c8f8' },
+        { l:'TAB BODY 240×242', x:0, y:54, w:240, h:242, c:'#f8cc00' },
+        { l:'FOOTER 240×24', x:0, y:296, w:240, h:24, c:'#a78bfa' }
+      ];
+
+      function render() {
+        const root = document.getElementById('lvScreen');
+        const list = st.favOnly ? st.files.filter(f=>f.fav) : st.files;
+        const maxS = Math.max(0, list.length - 7);
+        st.scroll = Math.max(0, Math.min(maxS, st.scroll));
+        const vis = list.slice(st.scroll, st.scroll + 7);
+
+        let body = '';
+        if (st.tab === 'dash') {
+          const r = 38, cx = 48, cy = 48, circ = 2*Math.PI*r, fill = circ*(st.progress/100);
+          body = `
+            <div style="display:flex;align-items:center;gap:8px;background:#0d1522;border:1px solid #1e2d42;border-radius:7px;padding:6px">
+              <div style="position:relative;width:96px;height:96px;flex-shrink:0">
+                <svg width="96" height="96" viewBox="0 0 96 96">
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#182436" stroke-width="7"/>
+                  <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#38bdf8" stroke-width="7" stroke-dasharray="${fill.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" stroke-linecap="round"/>
+                </svg>
+                <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
+                  <span style="font-size:20px;font-weight:800">${Math.round(st.progress)}%</span>
+                  <span style="font-size:8.5px;color:#7f97b4">L${st.layer}/${st.total}</span>
+                </div>
+              </div>
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+                <div style="font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e0f2fe">benchy_0.2_pla_001.gcode</div>
+                <div style="font-size:9.5px;color:#8aa2bf">剩余 <strong style="color:#eef4fc">01:18</strong> · 速度 <strong style="color:#f8cc00">${st.speed}%</strong></div>
+                <div style="display:flex;gap:4px"><button type="button" class="lv-b on" style="flex:1;height:22px" id="pPause">${st.printing?'暂停':'继续'}</button><button type="button" class="lv-b" style="height:22px;color:#f8cc00" id="pSpd">+20%</button></div>
+              </div>
+            </div>
+            <div style="background:#0d1522;border:1px solid #1e2d42;border-radius:7px;padding:8px;display:flex;flex-direction:column;gap:8px">
+              <div><div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;margin-bottom:3px"><span style="color:#f97316">喷嘴 (NOZZLE)</span><span>${st.nozzle}° / 215°C</span></div><div class="p-bar"><div style="width:${(st.nozzle/260)*100}%;background:#f97316"></div></div></div>
+              <div><div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;margin-bottom:3px"><span style="color:#30c8f8">热床 (BED)</span><span>${st.bed}° / 60°C</span></div><div class="p-bar"><div style="width:${(st.bed/100)*100}%;background:#30c8f8"></div></div></div>
+            </div>`;
+        } else if (st.tab === 'files') {
+          body = `
+            <div style="display:flex;justify-content:space-between;gap:4px">
+              <button type="button" class="lv-b ${st.favOnly?'on':''}" id="pFav" style="font-size:9px;height:20px">${st.favOnly?'仅收藏':`全部 (${list.length})`}</button>
+              <div style="display:flex;gap:3px">
+                <button type="button" class="lv-b" data-j="0" style="font-size:9px;height:20px">顶</button>
+                <button type="button" class="lv-b" data-j="${Math.floor(maxS/2)}" style="font-size:9px;height:20px">中</button>
+                <button type="button" class="lv-b" data-j="${maxS}" style="font-size:9px;height:20px">底</button>
+                <button type="button" class="lv-b" data-d="-6" style="font-size:9px;height:20px">▲</button>
+                <button type="button" class="lv-b" data-d="6" style="font-size:9px;height:20px">▼</button>
+              </div>
+            </div>
+            <div class="p-vlist">${vis.map(f=>`<div class="p-row ${st.sel===f.id?'sel':''}" data-f="${f.id}"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:166px">${f.fav?'★ ':''}${f.name}</span><span style="color:#7c95b3;font-family:var(--mono);font-size:9px">${f.mb}M</span></div>`).join('')}</div>
+            <div style="font-size:9px;color:#7f97b4;display:flex;justify-content:space-between;font-family:var(--mono)"><span>WIN: ${st.scroll}..${st.scroll+vis.length}/${list.length}</span><span>SLOTS: 7</span></div>`;
+        } else {
+          body = `
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-family:var(--mono);font-size:10px">
+              <div style="background:#0d1522;border:1px solid #1e2d42;border-radius:5px;padding:4px;text-align:center"><div style="color:#7f97b4;font-size:8.5px">X</div><strong>${st.x.toFixed(1)}</strong></div>
+              <div style="background:#0d1522;border:1px solid #1e2d42;border-radius:5px;padding:4px;text-align:center"><div style="color:#7f97b4;font-size:8.5px">Y</div><strong>${st.y.toFixed(1)}</strong></div>
+              <div style="background:#0d1522;border:1px solid #1e2d42;border-radius:5px;padding:4px;text-align:center"><div style="color:#7f97b4;font-size:8.5px">Z</div><strong>${st.z.toFixed(1)}</strong></div>
+            </div>
+            <div class="p-jog">
+              <button type="button" class="lv-b" data-g="z+">Z +</button><button type="button" class="lv-b on" data-g="y+">Y +</button><button type="button" class="lv-b" data-g="z-">Z −</button>
+              <button type="button" class="lv-b on" data-g="x-">X −</button><button type="button" class="lv-b" data-g="home" style="color:#f8cc00">HOME</button><button type="button" class="lv-b on" data-g="x+">X +</button>
+              <button type="button" class="lv-b ${st.step===0.1?'on':''}" data-st="0.1">0.1</button><button type="button" class="lv-b on" data-g="y-">Y −</button><button type="button" class="lv-b ${st.step===10?'on':''}" data-st="10">10mm</button>
+            </div>
+            <div style="background:#0d1522;border:1px solid #1e2d42;border-radius:6px;padding:6px;font-size:9.5px;color:#94a3b8">步距 <strong style="color:#38bdf8">${st.step} mm</strong> · ButtonMatrix 仅 1 个 LVGL 对象</div>`;
+        }
+
+        root.innerHTML = `
+          <div class="p-top"><span style="color:${st.printing?'#22e088':'#f8cc00'}">● ${st.printing?'PRINTING':'PAUSED'}</span><span style="font-family:var(--mono)">N:${st.nozzle}° B:${st.bed}°</span></div>
+          <div class="p-tabs">
+            <button type="button" class="lv-b ${st.tab==='dash'?'on':''}" data-t="dash">状态</button>
+            <button type="button" class="lv-b ${st.tab==='files'?'on':''}" data-t="files">文件(120)</button>
+            <button type="button" class="lv-b ${st.tab==='jog'?'on':''}" data-t="jog">轴/点动</button>
+          </div>
+          <div class="p-body">${body}</div>
+          <div class="p-foot"><span style="color:#30c8f8">TAB SW: ${st.switches}</span><span style="color:#22e088">BAL: OK</span><span style="color:#f8cc00">VLIST: 7/120</span></div>
+        `;
+
+        root.querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>{ st.tab=b.dataset.t; st.switches++; render(); }));
+        const pp = root.querySelector('#pPause'); if (pp) pp.addEventListener('click',()=>{ st.printing=!st.printing; render(); });
+        const ps = root.querySelector('#pSpd'); if (ps) ps.addEventListener('click',()=>{ st.speed = st.speed>=160?80:st.speed+20; render(); });
+        const pf = root.querySelector('#pFav'); if (pf) pf.addEventListener('click',()=>{ st.favOnly=!st.favOnly; st.scroll=0; render(); });
+        root.querySelectorAll('[data-j]').forEach(b=>b.addEventListener('click',()=>{ st.scroll=Number(b.dataset.j); syncSl(); render(); }));
+        root.querySelectorAll('[data-d]').forEach(b=>b.addEventListener('click',()=>{ st.scroll+=Number(b.dataset.d); syncSl(); render(); }));
+        root.querySelectorAll('[data-f]').forEach(r=>r.addEventListener('click',()=>{ st.sel=Number(r.dataset.f); render(); }));
+        root.querySelectorAll('[data-st]').forEach(b=>b.addEventListener('click',()=>{ st.step=Number(b.dataset.st); render(); }));
+        root.querySelectorAll('[data-g]').forEach(b=>b.addEventListener('click',()=>{
+          const g=b.dataset.g, s=st.step;
+          if(g==='x+') st.x+=s; if(g==='x-') st.x=Math.max(0,st.x-s);
+          if(g==='y+') st.y+=s; if(g==='y-') st.y=Math.max(0,st.y-s);
+          if(g==='z+') st.z+=s; if(g==='z-') st.z=Math.max(0,st.z-s);
+          if(g==='home') st.x=st.y=st.z=0;
+          render();
+        }));
+
+        document.getElementById('stTab').textContent = st.tab.toUpperCase();
+        document.getElementById('stSw').textContent = `tab switches: ${st.switches}`;
+        document.getElementById('stWin').textContent = `${st.scroll}..${st.scroll+vis.length} / ${list.length}`;
+        document.getElementById('stNodes').textContent = `${st.tab==='files'?19:st.tab==='jog'?14:21} nodes`;
+        drawOverlay();
+      }
+
+      function drawOverlay() {
+        const cvs = document.getElementById('overlay'), S = st.scale;
+        cvs.width = Math.round(240*S); cvs.height = Math.round(320*S);
+        const ctx = cvs.getContext('2d'); ctx.clearRect(0,0,cvs.width,cvs.height);
+        if (st.showDirty) {
+          for (let t = 3; t < 19; t++) {
+            ctx.fillStyle = 'rgba(248,204,0,.09)'; ctx.fillRect(0, t*16*S, cvs.width, 16*S);
+            ctx.strokeStyle = 'rgba(248,204,0,.5)'; ctx.strokeRect(.5, t*16*S+.5, cvs.width-1, 16*S-1);
+          }
+        }
+        if (st.showZones) {
+          ctx.font = `bold ${Math.round(9*S)}px ui-monospace, monospace`;
+          for (const z of ZONES) {
+            ctx.strokeStyle = z.c; ctx.lineWidth = 1.5; ctx.strokeRect(z.x*S+1, z.y*S+1, z.w*S-2, z.h*S-2);
+            const tw = ctx.measureText(z.l).width+8, lh = Math.round(13*S);
+            ctx.fillStyle = 'rgba(5,8,13,.88)'; ctx.fillRect(z.x*S+2, z.y*S+2, tw, lh);
+            ctx.fillStyle = z.c; ctx.fillText(z.l, z.x*S+6, z.y*S+lh-Math.round(3*S));
+          }
+        }
+      }
+
+      const slScr = document.getElementById('slScr'), slProg = document.getElementById('slProg');
+      function syncSl() {
+        slScr.value = st.scroll; slScr.style.setProperty('--attr-min', 0); slScr.style.setProperty('--attr-max', 113); slScr.style.setProperty('--control-value', st.scroll);
+        document.getElementById('oScr').textContent = `Row #${st.scroll}`;
+        slProg.value = st.progress; slProg.style.setProperty('--attr-min', 0); slProg.style.setProperty('--attr-max', 100); slProg.style.setProperty('--control-value', st.progress);
+        document.getElementById('oProg').textContent = `${Math.round(st.progress)}%`;
+      }
+      slScr.addEventListener('input', () => { st.tab = 'files'; st.scroll = Number(slScr.value); syncSl(); render(); });
+      slProg.addEventListener('input', () => { st.progress = Number(slProg.value); st.layer = Math.round(st.progress/100*st.total); syncSl(); render(); });
+      document.querySelectorAll('[data-pt]').forEach(b=>b.addEventListener('click',()=>{ st.tab=b.dataset.pt; st.switches++; render(); }));
+      document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>{
+        st.scale=Number(b.dataset.s);
+        document.querySelectorAll('[data-s]').forEach(x=>x.setAttribute('aria-pressed', String(x===b)));
+        document.getElementById('scaleBox').style.setProperty('--s', st.scale);
+        document.getElementById('sLbl').textContent = `${st.scale}× (${240*st.scale}×${320*st.scale})`;
+        drawOverlay();
+      }));
+      document.getElementById('tDirty').addEventListener('click', e=>{ st.showDirty=!st.showDirty; e.target.setAttribute('aria-pressed', String(st.showDirty)); drawOverlay(); });
+      document.getElementById('tZones').addEventListener('click', e=>{ st.showZones=!st.showZones; e.target.setAttribute('aria-pressed', String(st.showZones)); drawOverlay(); });
+      document.getElementById('tJumpStress').addEventListener('click', e=>{ st.stress=!st.stress; e.target.setAttribute('aria-pressed', String(st.stress)); });
+      document.getElementById('scaleBox').addEventListener('pointermove', e => {
+        const r = e.currentTarget.getBoundingClientRect();
+        document.getElementById('xyLbl').textContent = `xy: ${Math.floor((e.clientX-r.left)/r.width*240)}, ${Math.floor((e.clientY-r.top)/r.height*320)}`;
+      });
+
+      const TSX = `// UI #4 PrinterController (240x320) — EmbedTypeScript TSX Contract
+// Target: 120-item VirtualTextList disjoint jumps + 3-Tab full subtree teardown balance.
+// Features: alloc, components, widget-arc, widget-bar, widget-buttonmatrix, font-montserrat-10/14
+
+interface PrinterState {
+  tab: 'dash' | 'files' | 'jog';
+  progress: number; nozzle: number; bed: number;
+  scrollY: number; selectedId: number;
+  posX10: number; posY10: number; posZ10: number;
+}
+// Redline: VirtualTextList keeps <= 9 mounted rows on 0->113 jumps;
+// 60x tab switches -> created_nodes == deleted_nodes, largest alloc < 6 KiB.`;
+      document.getElementById('tsxPre').textContent = TSX;
+      document.getElementById('copyBtn').addEventListener('click', async e => {
+        try { await navigator.clipboard.writeText(TSX); e.target.textContent = '已复制'; setTimeout(() => e.target.textContent = '复制 TSX 骨架', 1200); } catch {}
+      });
+
+      setInterval(() => {
+        if (!st.stress) return;
+        st.tick++;
+        if (st.tick % 6 === 0) {
+          const order = ['dash', 'files', 'jog'];
+          st.tab = order[(order.indexOf(st.tab) + 1) % 3];
+          st.switches++;
+        } else if (st.tab === 'files') {
+          st.scroll = [0, 56, 113, 24, 91][st.tick % 5];
+          syncSl();
+        }
+        render();
+      }, 260);
+
+      syncSl(); render();
+    })();
+  </script>
+</body>
+</html>

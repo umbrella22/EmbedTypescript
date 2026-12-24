@@ -1,5 +1,7 @@
 # 应用与示例
 
+[实战派 C3 姿态仪](c3-pfd/README.md)使用源码版编译器。可以从[实时入口](c3-pfd/tsx/scripts/live.tsx)读起，也可以用桌面固定输入对照 TSX 和原生 Rust。还可以选择[BOOT 切页与六屏轮播](c3-pfd/GALLERY.md)，对照姿态仪、家居、储能、监护、打印机和 EVA 仪表。它独立构建 ESP-IDF 固件，不走 S31 启动器。
+
 [无屏抄表](water-meter/README.md)是单独的静态链接示例。它用 TS 编写一次唤醒的业务，Rust 或 C 模拟外设计数和待发送队列，不在下面的八个 S31 应用包中。
 
 `hello` 是最小 S31 原生应用，`games/snake` 使用 framebuffer、计时器与游戏辅助函数。`system-demo` 使用声明式 View、类型化按钮事件和应用私有存储。[Motion Lab](../docs/guides/motion-lab.md) 用多文件 TS、二进制输入与局部刷新做三轴采样、记录、回放和导出，需要新版服务。复杂绘图样例 [Particle Radar](../tests/integration/benchmarks/particle-display) 位于集成测试目录。

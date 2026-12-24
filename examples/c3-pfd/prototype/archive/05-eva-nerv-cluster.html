@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>UI #5 · EVA (NERV / MAGI-01) 320×240 横屏车机仪表盘 (iDrive7-EVAHUD / NERV 风格)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #050506; --bg-1: #0c0a09; --bg-2: #15100e; --border: #3a1f10; --border-hi: #ff6a00;
+      --text-0: #fff3e6; --text-1: #d4a882; --text-2: #8a6448;
+      --eva-orange: #ff6a00; --eva-amber: #ffaa00; --eva-green: #00ff66; --eva-red: #ff002b; --eva-cyan: #00e5ff;
+      --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --lv-font: "Montserrat", "Eurostile", "DIN Alternate", "Inter", system-ui, sans-serif;
+      accent-color: var(--eva-orange);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh;
+      background:
+        radial-gradient(1100px 540px at 14% -8%, rgba(255,106,0,.14), transparent 60%),
+        radial-gradient(850px 460px at 88% 4%, rgba(255,0,43,.10), transparent 55%),
+        var(--bg-0);
+      color: var(--text-0); font-family: var(--sans); font-size: 13px; line-height: 1.5;
+    }
+    .shell { max-width: 1460px; margin: 0 auto; padding: 16px 20px 48px; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .topbar h1 { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: .3px; color: #ff8c2a; }
+    .sub { font-family: var(--mono); font-size: 11.5px; color: var(--text-1); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-a { text-decoration: none; font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid #352016; background: #140e0b; color: var(--text-1); }
+    .nav-a:hover { border-color: var(--eva-orange); color: #fff; }
+    .nav-a.cur { border-color: var(--eva-red); background: rgba(255,0,43,.22); color: #ffd4dc; font-weight: 700; }
+
+    .grid { display: grid; grid-template-columns: minmax(600px, 1.15fr) minmax(360px, 0.85fr); gap: 16px; align-items: start; }
+    @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: linear-gradient(180deg, rgba(22,15,12,.95), rgba(10,8,8,.98)); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .card-hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: rgba(28,16,10,.9); border-bottom: 1px solid var(--border); }
+    .card-title { font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: #ffb067; }
+    .card-body { padding: 14px; }
+
+    .stage-col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .bezel { padding: 14px 16px 15px; border-radius: 14px; background: linear-gradient(160deg, #1f1410, #0b0808); border: 1px solid #592e16; box-shadow: 0 18px 46px rgba(0,0,0,.68), 0 0 32px rgba(255,106,0,.09); display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; }
+    .bezel-bar { width: 100%; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .screen-frame { background: #000; padding: 5px; border-radius: 5px; border: 1px solid #5a2a12; overflow: hidden; }
+    .scale-box { position: relative; width: calc(320px * var(--s, 1.5)); height: calc(240px * var(--s, 1.5)); overflow: hidden; }
+
+    /* EXACT 320x240 LANDSCAPE EVA NERV CLUSTER */
+    .lv-screen {
+      position: absolute; top: 0; left: 0; width: 320px; height: 240px;
+      transform-origin: top left; transform: scale(var(--s, 1.5));
+      background: #020203; color: #ff7a00; font-family: var(--lv-font);
+      display: flex; flex-direction: column; overflow: hidden; user-select: none;
+    }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; }
+
+    .stats-strip { width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    @media (max-width: 720px) { .stats-strip { grid-template-columns: repeat(2, 1fr); } }
+    .stat { background: #100b09; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+    .stat-k { font-size: 9.5px; color: var(--text-2); text-transform: uppercase; }
+    .stat-v { font-family: var(--mono); font-size: 13px; font-weight: 800; margin-top: 2px; }
+    .stat-s { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); }
+
+    .seg { display: inline-flex; background: #070505; border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; }
+    .btn { border: 0; background: transparent; color: var(--text-1); font-size: 11.5px; padding: 4px 9px; border-radius: 4px; cursor: pointer; }
+    .btn[aria-pressed="true"] { background: rgba(255,106,0,.24); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,106,0,.6); }
+    .chip { border: 1px solid var(--border); background: #120c0a; color: var(--text-1); font-size: 11.5px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+    .chip[aria-pressed="true"] { background: rgba(255,0,43,.22); border-color: #ff002b; color: #ffe4e8; }
+    .row-wrap { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+    /* EVA 320x240 Widescreen Cluster Primitives */
+    .eva-top {
+      height: 22px; flex: 0 0 22px; padding: 0 5px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1.5px solid var(--p-col, #ff6a00);
+      background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--haz, rgba(255,106,0,.22)) 6px 12px), #070404;
+    }
+    .eva-tag { background: #020203; border: 1px solid var(--p-col, #ff6a00); color: var(--p-col, #ff6a00); padding: 1px 5px; font-family: var(--mono); font-size: 8.5px; font-weight: 800; letter-spacing: .4px; }
+    .eva-gears { display: flex; gap: 2px; background: #020203; padding: 1px 4px; border: 1px solid #3c1e10; font-family: var(--mono); font-size: 8.5px; font-weight: 800; }
+    .eva-g { padding: 0 3px; color: #6e452b; cursor: pointer; }
+    .eva-g.on { background: var(--p-col, #ff6a00); color: #020203; }
+
+    .eva-cockpit { height: 150px; flex: 0 0 150px; display: flex; border-bottom: 1px solid #351b0e; background: #030203; }
+    .eva-wing-l { width: 98px; flex: 0 0 98px; border-right: 1px solid #351b0e; padding: 4px 5px; display: flex; flex-direction: column; justify-content: space-between; }
+    .eva-center { width: 124px; flex: 0 0 124px; position: relative; border-right: 1px solid #351b0e; overflow: hidden; }
+    .eva-wing-r { width: 98px; flex: 0 0 98px; padding: 4px 5px; display: flex; flex-direction: column; justify-content: space-between; }
+
+    .magi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+    .magi-hex {
+      border: 1px solid #4d2612; background: #0b0504; padding: 2px 1px; text-align: center;
+      font-family: var(--mono); font-size: 7px; font-weight: 800; line-height: 1.1;
+      clip-path: polygon(12% 0, 88% 0, 100% 25%, 100% 75%, 88% 100%, 12% 100%, 0 75%, 0 25%);
+    }
+    .eva-timer { border: 1px solid var(--t-col, #ffaa00); background: #090404; padding: 2px 4px; }
+    .eva-timer-v { font-family: var(--mono); font-size: 16px; font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .eq8 { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; height: 24px; align-items: end; }
+    .eq8-c { display: flex; flex-direction: column-reverse; gap: 1.5px; height: 100%; }
+    .eq8-s { height: 3.5px; background: #1e100a; }
+
+    .eva-telem {
+      height: 46px; flex: 0 0 46px; padding: 4px 5px;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; background: #040203;
+    }
+    .eva-cell { border: 1px solid #442211; background: #0a0504; padding: 3px 4px; display: flex; flex-direction: column; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    .eva-ck { font-family: var(--mono); font-size: 7px; color: #a8714a; font-weight: 700; line-height: 1; }
+    .eva-cv { font-family: var(--mono); font-size: 11px; font-weight: 900; line-height: 1.05; }
+
+    .eva-foot {
+      height: 22px; flex: 0 0 22px; padding: 0 6px;
+      background: #090404; border-top: 1.5px solid var(--p-col, #ff6a00);
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--mono); font-size: 8.5px; font-weight: 800;
+    }
+
+    .eva-emerg {
+      position: absolute; inset: 66px 0 66px 0; z-index: 35;
+      background: repeating-linear-gradient(-45deg, #ff002b 0 10px, #120004 10px 20px);
+      border-top: 3px solid #ff002b; border-bottom: 3px solid #ff002b;
+      display: flex; align-items: center; justify-content: center; padding: 8px 18px;
+    }
+    .eva-emerg-box { width: 100%; background: #050001; border: 2px solid #ff002b; padding: 6px; text-align: center; box-shadow: 0 0 24px rgba(255,0,43,.8); }
+
+    /* Host Sliders */
+    .ctrl { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+    .ctrl-hd { display: flex; justify-content: space-between; font-size: 12px; }
+    .ctrl-hd output { font-family: var(--mono); font-weight: 700; }
+    input[type="range"] {
+      --slider-track-size: 5px; --slider-thumb-size: 14px; --slider-track-color: #361d12; --slider-fill-color: #ff6a00;
+      --attr-min: 0; --attr-max: 100; --control-value: 50;
+      --p: calc((var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%);
+      appearance: none; inline-size: 100%; block-size: 24px; margin: 0; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track { block-size: var(--slider-track-size); border-radius: 99px; background: linear-gradient(to right, var(--slider-fill-color) var(--p), var(--slider-track-color) var(--p)); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #ffe4cc; }
+    input[type="range"]::-moz-range-track { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-track-color); }
+    input[type="range"]::-moz-range-progress { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-fill-color); }
+    input[type="range"]::-moz-range-thumb { inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #ffe4cc; }
+
+    .callout { padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: rgba(16,8,6,.72); margin-top: 10px; }
+    .callout h3 { margin: 0 0 6px; font-size: 13px; color: #ffae66; }
+    .callout ul, .callout p { margin: 0; color: var(--text-1); font-size: 12px; }
+    .callout ul { padding-left: 18px; margin-top: 4px; }
+    .spec { margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--text-2); font-size: 11px; text-transform: uppercase; background: rgba(14,7,5,.6); }
+    code { font-family: var(--mono); font-size: 11.5px; background: rgba(255,106,0,.13); border: 1px solid rgba(255,106,0,.3); padding: 1px 5px; border-radius: 4px; color: #ffd4ad; }
+    pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: #070404; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; color: #ffe2c8; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>UI #5 · EVA (NERV / MAGI-01) 320×240 横屏宽幅仪表盘（iDrive7-EVAHUD / NERV 融合版）</h1>
+        <div class="sub">三栏式宽屏车机座舱：左 16段转速+MAGI · 中 双六边20段车速+同步率 · 右 百分秒活动限界+双谐波+8路能量柱 · 5路底栏遥测</div>
+      </div>
+      <nav class="nav-links" aria-label="套件导航">
+        <a class="nav-a" href="00-pfd.html">#0 PFD</a>
+        <a class="nav-a" href="01-smart-home.html">#1 智能家居 (横)</a>
+        <a class="nav-a" href="02-industrial-ess.html">#2 工业储能</a>
+        <a class="nav-a" href="03-medical-monitor.html">#3 医疗监护</a>
+        <a class="nav-a" href="04-3d-printer.html">#4 3D打印机</a>
+        <a class="nav-a cur" href="05-eva-nerv-cluster.html">#5 EVA仪表 (横)</a>
+      </nav>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-hd">
+          <span class="card-title">320×240 横屏 EVA 车机仪表（可点顶部 P/R/N/D/S 换挡 + 转向灯 + 4 级暴走）</span>
+          <div class="seg">
+            <button type="button" class="btn" data-s="1" aria-pressed="false">1:1</button>
+            <button type="button" class="btn" data-s="1.5" aria-pressed="true">1.5×</button>
+            <button type="button" class="btn" data-s="2" aria-pressed="false">2×</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="stage-col">
+            <div class="bezel">
+              <div class="bezel-bar"><span>320 × 240 WIDESCREEN · NERV-01 CLUSTER</span><span id="sLbl">1.5× (480×360)</span></div>
+              <div class="screen-frame">
+                <div class="scale-box" id="scaleBox" style="--s:1.5">
+                  <div class="lv-screen" id="lvScreen"></div>
+                  <canvas id="overlay" width="480" height="360"></canvas>
+                </div>
+              </div>
+              <div class="bezel-bar"><span id="bzMode">MODE: INTERNAL · 52 NODES · 0B CANVAS</span><span id="xyLbl">xy: --, --</span></div>
+            </div>
+
+            <div class="stats-strip">
+              <div class="stat"><div class="stat-k">负载阶梯</div><div class="stat-v" id="stLvl" style="color:var(--eva-amber)">L3 INTERNAL</div><div class="stat-s" id="stGear">GEAR: D4</div></div>
+              <div class="stat"><div class="stat-k">每帧活跃变更</div><div class="stat-v" id="stChurn" style="color:var(--eva-orange)">30 / 52</div><div class="stat-s">并发多区域</div></div>
+              <div class="stat"><div class="stat-k">估算脏区</div><div class="stat-v" id="stDirty" style="color:var(--eva-red)">64%</div><div class="stat-s">49,152 px</div></div>
+              <div class="stat"><div class="stat-k">16L 刷新带</div><div class="stat-v" id="stTiles">12 / 15</div><div class="stat-s">320×16 = 10KB</div></div>
+              <div class="stat"><div class="stat-k">C3 帧时估算</div><div class="stat-v" id="stMs" style="color:var(--eva-amber)">~42 ms</div><div class="stat-s">20–25 FPS 压测</div></div>
+            </div>
+
+            <div class="row-wrap">
+              <button type="button" class="chip" id="tTurnL" aria-pressed="false">◀ 左转向灯</button>
+              <button type="button" class="chip" id="tTurnR" aria-pressed="false">右转向灯 ▶</button>
+              <button type="button" class="chip" id="tEmerg" aria-pressed="false">EMERGENCY 全幅告警</button>
+              <button type="button" class="chip" id="tDirty" aria-pressed="false">LVGL 脏区 Tile</button>
+              <button type="button" class="chip" id="tZones" aria-pressed="false">Astra 坐标分区框</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-hd"><span class="card-title">4 级探底控制 &amp; 给 Astra 的合理边界</span></div>
+        <div class="card-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px">
+            <button type="button" class="chip" data-lvl="1" aria-pressed="false">L1 · EXTERNAL (巡航基线)</button>
+            <button type="button" class="chip" data-lvl="2" aria-pressed="false">L2 · SPORT (高转动态)</button>
+            <button type="button" class="chip" data-lvl="3" aria-pressed="true">L3 · INTERNAL (5分倒计时)</button>
+            <button type="button" class="chip" data-lvl="4" aria-pressed="false">L4 · BERSERK (暴走极限)</button>
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slSpd">车速 (0–220 KM/H · 20段六边表盘)</label><output id="oSpd">128 KM/H</output></div>
+            <input id="slSpd" type="range" min="0" max="220" step="1" value="128">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slRpm">转速 (0–9000 RPM · 左翼16段阶梯条)</label><output id="oRpm">5420 RPM</output></div>
+            <input id="slRpm" type="range" min="0" max="9000" step="100" value="5420">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slSync">同步率 SYNC RATIO (%)</label><output id="oSync">94.2%</output></div>
+            <input id="slSync" type="range" min="0" max="120" step="0.5" value="94.2">
+          </div>
+
+          <div class="callout" style="border-color:rgba(255,106,0,.5);background:rgba(48,20,6,.32)">
+            <h3>参考开源社区 + 拿捏好“上压力但不离谱”的平衡</h3>
+            <ul>
+              <li><strong>社区参考</strong>：融合了 <code>idrive7-EVAHUD</code>（宝马横屏车机三栏仪表架构）、<code>ryuenma/lily-launcher</code>（NERV 车机六边形与速度联动色板）与 <code>anomius/nerv-magi</code>（活动限界倒计时 + MAGI 三节点表决）。</li>
+              <li><strong>横屏 320×240 天然更友好</strong>：横屏 16 行 Tile 只有 <strong>15 条</strong>（比竖屏 20 条少 25% 遍历），16×320 RGB565 局部缓冲仅 <strong>10 KiB</strong>，远离 C3 30.7 KiB 连续堆悬崖。</li>
+              <li><strong>只保留 2 块精简 <code>Custom(DRAW_MAIN)</code></strong>：中栏六边分段车速表 + 右下双谐波示波器；其余 <strong>左翼 16 段转速、MAGI、百分秒倒计时、5 路底栏遥测、挡位/转向灯</strong> 全是干净标准控件（或可 A/B 合批的 8 柱矩阵），Astra 写起来结构清晰，不会被拍扁～</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="card spec">
+      <div class="card-hd">
+        <span class="card-title">Astra 工程规格：320×240 三栏式坐标表 + TSX 骨架</span>
+        <button type="button" class="chip" id="copyBtn">复制 TSX 骨架</button>
+      </div>
+      <div class="card-body two-col">
+        <div>
+          <table>
+            <thead><tr><th>分区</th><th>Rect (x,y,w,h)</th><th>视觉内容</th><th>LVGL 实现与压测点</th></tr></thead>
+            <tbody>
+              <tr><td>Hazard Top</td><td><code>0, 0, 320, 22</code></td><td>斜纹条 + <code>NERV</code> + <code>◀ ▶</code> 转向灯 + <code>P R N D S</code> + 模式</td><td>顶栏常驻；测转向灯 2Hz 局部闪烁</td></tr>
+              <tr><td>Left Wing</td><td><code>0, 22, 98, 150</code></td><td>16 段阶梯转速条 + <code>RPM</code> + Boost + <strong>MAGI 三节点</strong></td><td>阶梯 <code>Bar</code> 组 + 3 块状态卡</td></tr>
+              <tr><td>Center Pod</td><td><code>98, 22, 124, 150</code></td><td>双六边形 + 20 段径向车速弧 + <code>28pt</code> 车速 + <code>D4</code> + 同步条</td><td><code>Custom(DRAW_MAIN)</code> + 居中 <code>Label</code></td></tr>
+              <tr><td>Right Wing</td><td><code>222, 22, 98, 150</code></td><td><strong><code>04:58:73</code> 百分秒倒计时</strong> + 双谐波示波器 + 8×5 能量柱</td><td>30Hz 字符串零分配 + 8柱 A/B 合批对比</td></tr>
+              <tr><td>Telemetry 5</td><td><code>0, 172, 320, 46</code></td><td><code>AT FIELD / CORE TEMP / OIL / BATT / ODO</code> 5 格横排</td><td><code>Row(5)</code> 慢频 1Hz 数值 + 红框阈值告警</td></tr>
+              <tr><td>Footer + Emerg</td><td><code>0, 218, 320, 22</code></td><td>负载档位/脏区状态 + 全幅 <code>EMERGENCY</code> 闪烁横幅</td><td>L1→L4 暴走主题原子翻转 + 100% 脏区上限</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <pre id="tsxPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      const st = {
+        scale: 1.5, lvl: 3, emerg: false, showDirty: false, showZones: false,
+        turnL: false, turnR: false, gear: 'D', subGear: 4,
+        speed: 128, rpm: 5420, sync: 94.2, boost: 1.24, timeCs: 29873,
+        atField: 84.2, core: 78.4, oil: 3.4, batt: 14.2, odo: 48291,
+        eq: [3, 4, 5, 4, 3, 5, 4, 2], magi: ['OK','OK','WARN'], tick: 0, sec: 0
+      };
+      const ZONES = [
+        { l:'HAZARD+GEAR 320×22', x:0, y:0, w:320, h:22, c:'#ff6a00' },
+        { l:'RPM+MAGI 98×150', x:0, y:22, w:98, h:150, c:'#00ff66' },
+        { l:'HEX SPEEDO 124×150', x:98, y:22, w:124, h:150, c:'#ffaa00' },
+        { l:'TIMER+SCOPE 98×150', x:222, y:22, w:98, h:150, c:'#00e5ff' },
+        { l:'5-CELL TELEM 320×46', x:0, y:172, w:320, h:46, c:'#ff002b' }
+      ];
+
+      function fmtTime(cs) {
+        const c = Math.max(0, Math.floor(cs));
+        return `${String(Math.floor(c/6000)).padStart(2,'0')}:${String(Math.floor((c%6000)/100)).padStart(2,'0')}:${String(c%100).padStart(2,'0')}`;
+      }
+
+      function render() {
+        const root = document.getElementById('lvScreen');
+        const berserk = st.lvl === 4, internal = st.lvl >= 3, blink = (st.tick % 8) < 5;
+        const pCol = berserk ? '#ff002b' : (internal ? '#ff6a00' : '#00ff66');
+        const sCol = berserk ? '#ff3355' : '#ffaa00';
+        root.style.setProperty('--p-col', pCol);
+        root.style.setProperty('--t-col', berserk ? '#ff002b' : (internal ? '#ffaa00' : '#00ff66'));
+        root.style.setProperty('--haz', berserk ? 'rgba(255,0,43,.32)' : 'rgba(255,106,0,.24)');
+
+        // Left Wing: 16-segment angled RPM Tachometer
+        const rpmSegs = [];
+        const litRpm = Math.round((st.rpm / 9000) * 16);
+        for (let i = 0; i < 16; i++) {
+          const y = 76 - i * 4.5;
+          const w = 20 + i * 3.1;
+          const on = i < litRpm;
+          const c = !on ? '#1f110a' : (berserk ? '#ff002b' : (i >= 13 ? '#ff002b' : (i >= 8 ? '#ff6a00' : '#00ff66')));
+          rpmSegs.push(`<rect x="2" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="3" fill="${c}"/>`);
+        }
+
+        // Center Pod: 20-segment Radial Speedometer inside Double Hexagon
+        const spdSegs = [];
+        const cx = 62, cy = 68, r = 50, litSpd = Math.round((st.speed / 220) * 20);
+        for (let i = 0; i < 20; i++) {
+          const a0 = (140 + i * 13.0) * Math.PI / 180, a1 = (140 + i * 13.0 + 9.5) * Math.PI / 180;
+          const x0 = cx + Math.cos(a0)*r, y0 = cy + Math.sin(a0)*r, x1 = cx + Math.cos(a1)*r, y1 = cy + Math.sin(a1)*r;
+          const on = i < litSpd;
+          const c = !on ? '#21120b' : (berserk ? '#ff002b' : (i >= 15 ? '#ff002b' : (i >= 10 ? '#ff6a00' : '#00ff66')));
+          spdSegs.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${c}" stroke-width="6"/>`);
+        }
+
+        // Right Wing: Dual Harmonic Sync Oscilloscope
+        const w1 = [], w2 = [];
+        const jit = berserk ? 3.8 : (st.lvl >= 2 ? 1.0 : 0.2);
+        for (let x = 0; x <= 84; x += 3) {
+          const ph = x * 0.11 + st.sec * (berserk ? 9.5 : 4.2);
+          const j = Math.sin(x * 0.8 + st.tick) * jit;
+          w1.push(`${x+2},${Math.max(3,Math.min(39, 21 - Math.sin(ph)*(berserk?15:11)+j)).toFixed(1)}`);
+          w2.push(`${x+2},${Math.max(3,Math.min(39, 21 - Math.sin(ph*1.4+1.1)*(berserk?13:9)-j*.7)).toFixed(1)}`);
+        }
+
+        // 8-ch x 5-seg Energy Matrix
+        const eqHtml = st.eq.map(lv => {
+          let s = '';
+          for (let k = 0; k < 5; k++) {
+            const c = k >= lv ? '#1c0f09' : (berserk ? '#ff002b' : (k >= 4 ? '#ff002b' : (k >= 2 ? '#ff6a00' : '#00ff66')));
+            s += `<div class="eq8-s" style="background:${c}"></div>`;
+          }
+          return `<div class="eq8-c">${s}</div>`;
+        }).join('');
+
+        const magiHtml = ['MEL-1','BAL-2','CAS-3'].map((n,i)=>{
+          const v = st.magi[i], c = v==='DENY'?'#ff002b':(v==='WARN'?'#ffaa00':'#00ff66');
+          return `<div class="magi-hex" style="border-color:${c};color:${c}"><div>${n}</div><div>${v}</div></div>`;
+        }).join('');
+
+        const modeTxt = berserk ? 'BERSERK' : (internal ? 'INTERNAL' : (st.lvl===2?'SPORT':'EXTERNAL'));
+        const gLabel = (st.gear==='D'||st.gear==='S') ? `${st.gear}${st.subGear}` : st.gear;
+
+        root.innerHTML = `
+          <div class="eva-top">
+            <span class="eva-tag">NERV // EVA-01</span>
+            <div style="display:flex;align-items:center;gap:6px;background:#020203;padding:0 5px;border:1px solid #3c1e10">
+              <span style="font-size:10px;color:${st.turnL&&blink?'#00ff66':'#2c1a12'}">◀</span>
+              <div class="eva-gears" style="border:0;padding:0">
+                ${['P','R','N','D','S'].map(g=>`<span class="eva-g ${st.gear===g?'on':''}" data-g="${g}">${g}</span>`).join('')}
+              </div>
+              <span style="font-size:10px;color:${st.turnR&&blink?'#00ff66':'#2c1a12'}">▶</span>
+            </div>
+            <span class="eva-tag" style="background:${berserk&&blink?'#ff002b':'#020203'};color:${berserk&&blink?'#000':pCol}">${modeTxt}</span>
+          </div>
+
+          <div class="eva-cockpit">
+            <div class="eva-wing-l">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:7.5px;font-weight:800;color:${sCol}"><span>RPM ×1K</span><span>${Math.round(st.rpm)}</span></div>
+                <svg width="88" height="82" viewBox="0 0 88 82" style="display:block">${rpmSegs.join('')}</svg>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:8px;font-weight:800;border-top:1px solid #2c160c;padding-top:2px">
+                <span style="color:#a8714a">BOOST</span><span style="color:#00e5ff">+${st.boost.toFixed(2)}B</span>
+              </div>
+              <div>
+                <div style="font-family:var(--mono);font-size:7px;color:#a8714a;font-weight:800;display:flex;justify-content:space-between;margin-bottom:2px"><span>MAGI-01</span><span style="color:${pCol}">${berserk?'REJECT':'AGREE'}</span></div>
+                <div class="magi-row">${magiHtml}</div>
+              </div>
+            </div>
+
+            <div class="eva-center">
+              <svg width="124" height="150" viewBox="0 0 124 150" style="display:block">
+                <polygon points="62,4 116,35 116,99 62,130 8,99 8,35" fill="none" stroke="${berserk?'#6a0a1a':'#3b1e0e'}" stroke-width="1"/>
+                <polygon points="62,10 110,38 110,96 62,124 14,96 14,38" fill="none" stroke="${berserk?'#420710':'#231209'}" stroke-width="1"/>
+                ${spdSegs.join('')}
+                <text x="62" y="64" fill="#ffffff" font-size="27" font-weight="900" text-anchor="middle" font-family="ui-monospace,monospace">${Math.round(st.speed)}</text>
+                <text x="62" y="77" fill="${sCol}" font-size="8" font-weight="800" text-anchor="middle">KM/H · GEAR ${gLabel}</text>
+                <text x="62" y="109" fill="${pCol}" font-size="8.5" font-weight="800" text-anchor="middle">SYNC ${st.sync.toFixed(1)}%</text>
+                <rect x="20" y="135" width="84" height="6" fill="#1d0f09" stroke="#3c1e10"/>
+                <rect x="21" y="136" width="${Math.min(82, Math.round(st.sync/120*82))}" height="4" fill="${pCol}"/>
+              </svg>
+            </div>
+
+            <div class="eva-wing-r">
+              <div class="eva-timer">
+                <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:7px;font-weight:800;color:${sCol}"><span>ACTIVE LIMIT</span><span>${internal?'INT':'EXT'}</span></div>
+                <div class="eva-timer-v" style="color:${berserk?'#ff002b':(internal?'#ffaa00':'#00ff66')}">${fmtTime(st.timeCs)}</div>
+                <div style="height:3px;background:#1e0f09;margin-top:2px"><div style="height:100%;width:${(st.timeCs/30000*100).toFixed(1)}%;background:${pCol}"></div></div>
+              </div>
+              <div style="border:1px solid #351b0e;background:#050303;padding:2px">
+                <div style="font-family:var(--mono);font-size:6.5px;font-weight:800;display:flex;justify-content:space-between"><span style="color:${pCol}">HARMONICS</span><span style="color:#00e5ff">30Hz</span></div>
+                <svg width="86" height="42" viewBox="0 0 86 42" style="display:block">
+                  <line x1="0" y1="21" x2="86" y2="21" stroke="#2a150b" stroke-dasharray="2 2"/>
+                  <polyline points="${w1.join(' ')}" fill="none" stroke="${berserk?'#ff002b':'#00ff66'}" stroke-width="1.4"/>
+                  <polyline points="${w2.join(' ')}" fill="none" stroke="${berserk?'#ffaa00':'#00e5ff'}" stroke-width="1.2"/>
+                </svg>
+              </div>
+              <div>
+                <div style="font-family:var(--mono);font-size:6.5px;color:${sCol};font-weight:800;display:flex;justify-content:space-between;margin-bottom:2px"><span>A.T. EQ</span><span>8CH</span></div>
+                <div class="eq8">${eqHtml}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="eva-telem">
+            <div class="eva-cell" style="border-color:${berserk?'#ff002b':'#442211'}"><span class="eva-ck">A.T.FIELD</span><span class="eva-cv" style="color:${pCol}">+${st.atField.toFixed(0)}%</span></div>
+            <div class="eva-cell" style="border-color:${st.core>88?'#ff002b':'#442211'}"><span class="eva-ck">CORE °C</span><span class="eva-cv" style="color:${st.core>88?'#ff002b':'#fff'}">${st.core.toFixed(1)}</span></div>
+            <div class="eva-cell"><span class="eva-ck">OIL/LCL</span><span class="eva-cv" style="color:#ffaa00">${st.oil.toFixed(1)}B</span></div>
+            <div class="eva-cell"><span class="eva-ck">BATT V</span><span class="eva-cv" style="color:#00ff66">${st.batt.toFixed(1)}V</span></div>
+            <div class="eva-cell"><span class="eva-ck">ODO KM</span><span class="eva-cv" style="color:#00e5ff">${st.odo}</span></div>
+          </div>
+
+          <div class="eva-foot">
+            <span style="color:${pCol}">LVL:L${st.lvl}</span>
+            <span style="color:#ffaa00">320×240 · 52N</span>
+            <span style="color:#00e5ff">TILES:${st.emerg||berserk?15:[5,10,12,15][st.lvl-1]}/15</span>
+            <span style="color:${berserk?'#ff002b':'#00ff66'}">${berserk?'LIMIT!':'NOMINAL'}</span>
+          </div>
+
+          ${st.emerg && blink ? `<div class="eva-emerg"><div class="eva-emerg-box">
+            <div style="font-family:var(--mono);font-size:16px;font-weight:900;color:#ff002b;letter-spacing:1.4px">EMERGENCY</div>
+            <div style="font-family:var(--mono);font-size:9px;font-weight:800;color:#ffaa00;margin-top:2px">PATTERN: BLUE // FULL-SCREEN STRESS</div>
+          </div></div>` : ''}
+        `;
+
+        root.querySelectorAll('[data-g]').forEach(el=>el.addEventListener('click',()=>{ st.gear=el.dataset.g; render(); }));
+
+        const info = {
+          1: ['L1 EXTERNAL', '12 / 52', 22, 5, 17],
+          2: ['L2 SPORT',    '24 / 52', 46, 10, 29],
+          3: ['L3 INTERNAL', '30 / 52', 64, 12, 42],
+          4: ['L4 BERSERK',  '52 / 52', 94, 15, 58]
+        }[st.lvl];
+        const dp = st.emerg ? 100 : info[2];
+        document.getElementById('stLvl').textContent = info[0];
+        document.getElementById('stGear').textContent = `GEAR: ${gLabel}`;
+        document.getElementById('stChurn').textContent = info[1];
+        document.getElementById('stDirty').textContent = `${dp}%`;
+        document.getElementById('stTiles').textContent = `${st.emerg?15:info[3]} / 15`;
+        document.getElementById('stMs').textContent = `~${st.emerg?info[4]+12:info[4]} ms`;
+        document.getElementById('bzMode').textContent = `MODE: ${modeTxt} · 52 NODES · 0B CANVAS`;
+        drawOverlay();
+      }
+
+      function drawOverlay() {
+        const cvs = document.getElementById('overlay'), S = st.scale;
+        cvs.width = Math.round(320*S); cvs.height = Math.round(240*S);
+        const ctx = cvs.getContext('2d'); ctx.clearRect(0,0,cvs.width,cvs.height);
+        if (st.showDirty) {
+          const maxT = st.emerg || st.lvl===4 ? 15 : (st.lvl===3 ? 12 : 10);
+          for (let t = 0; t < maxT; t++) {
+            ctx.fillStyle = 'rgba(255,106,0,.1)'; ctx.fillRect(0, t*16*S, cvs.width, 16*S);
+            ctx.strokeStyle = 'rgba(255,170,0,.55)'; ctx.strokeRect(.5, t*16*S+.5, cvs.width-1, 16*S-1);
+          }
+        }
+        if (st.showZones) {
+          ctx.font = `bold ${Math.round(9*S)}px ui-monospace, monospace`;
+          for (const z of ZONES) {
+            ctx.strokeStyle = z.c; ctx.lineWidth = 1.5; ctx.strokeRect(z.x*S+1, z.y*S+1, z.w*S-2, z.h*S-2);
+            const tw = ctx.measureText(z.l).width+8, lh = Math.round(13*S);
+            ctx.fillStyle = 'rgba(5,4,4,.9)'; ctx.fillRect(z.x*S+2, z.y*S+2, tw, lh);
+            ctx.fillStyle = z.c; ctx.fillText(z.l, z.x*S+6, z.y*S+lh-Math.round(3*S));
+          }
+        }
+      }
+
+      const slS=document.getElementById('slSpd'), slR=document.getElementById('slRpm'), slSy=document.getElementById('slSync');
+      function syncSl() {
+        [[slS,0,220,st.speed,'oSpd',v=>`${Math.round(v)} KM/H`],[slR,0,9000,st.rpm,'oRpm',v=>`${Math.round(v)} RPM`],[slSy,0,120,st.sync,'oSync',v=>`${v.toFixed(1)}%`]].forEach(([el,mn,mx,v,oid,fn])=>{
+          el.value=v; el.style.setProperty('--attr-min',mn); el.style.setProperty('--attr-max',mx); el.style.setProperty('--control-value',v);
+          document.getElementById(oid).textContent=fn(v);
+        });
+      }
+      slS.addEventListener('input',()=>{ st.speed=Number(slS.value); st.subGear=Math.max(1,Math.min(6,Math.ceil(st.speed/35))); syncSl(); render(); });
+      slR.addEventListener('input',()=>{ st.rpm=Number(slR.value); syncSl(); render(); });
+      slSy.addEventListener('input',()=>{ st.sync=Number(slSy.value); syncSl(); render(); });
+
+      document.querySelectorAll('[data-lvl]').forEach(b=>b.addEventListener('click',()=>{
+        st.lvl = Number(b.dataset.lvl);
+        document.querySelectorAll('[data-lvl]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+        if (st.lvl===4) { st.gear='S'; st.magi=['DENY','DENY','WARN']; st.core=93.6; }
+        else if (st.lvl===3) { st.gear='D'; st.magi=['OK','OK','WARN']; st.core=78.4; }
+        else { st.gear='D'; st.magi=['OK','OK','OK']; st.core=64.0; }
+        render();
+      }));
+      const wire=(id,k)=>document.getElementById(id).addEventListener('click',e=>{ st[k]=!st[k]; e.target.setAttribute('aria-pressed',String(st[k])); render(); });
+      wire('tTurnL','turnL'); wire('tTurnR','turnR'); wire('tEmerg','emerg'); wire('tDirty','showDirty'); wire('tZones','showZones');
+      document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>{
+        st.scale=Number(b.dataset.s);
+        document.querySelectorAll('[data-s]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+        document.getElementById('scaleBox').style.setProperty('--s',st.scale);
+        document.getElementById('sLbl').textContent=`${st.scale}× (${320*st.scale}×${240*st.scale})`;
+        drawOverlay();
+      }));
+      document.getElementById('scaleBox').addEventListener('pointermove',e=>{
+        const r=e.currentTarget.getBoundingClientRect();
+        document.getElementById('xyLbl').textContent=`xy: ${Math.floor((e.clientX-r.left)/r.width*320)}, ${Math.floor((e.clientY-r.top)/r.height*240)}`;
+      });
+
+      const TSX = `// UI #5 EvaNervCluster 320x240 Landscape — EmbedTypeScript TSX Contract
+// Inspired by: idrive7-EVAHUD (widescreen 3-pod cluster), lily-launcher, nerv-magi.
+// Balanced for C3: 320x240 = only 15 x 16-line tiles (10 KiB RGB565 partial buf), 0 B Canvas.
+// Only 2 Custom(DRAW_MAIN) widgets (Center Hex Speedo + Right Harmonic Scope); rest are standard LVGL nodes!
+
+type Level = 1 | 2 | 3 | 4; // L1 EXTERNAL -> L2 SPORT -> L3 INTERNAL -> L4 BERSERK
+interface EvaClusterState {
+  level: Level; gear: 'P'|'R'|'N'|'D'|'S'; subGear: number;
+  turnL: boolean; turnR: boolean;
+  speedKmh: number; rpm: number; boostCenti: number; sync10: number;
+  activeTimeCs: number; // 25-30Hz centisecond countdown
+  magi: [0|1|2, 0|1|2, 0|1|2];
+  eq8: number[];        // 8ch x 5seg -> A/B test: 8 ProgressBars vs 1 batched DRAW_MAIN
+  emergency: boolean;
+}
+// Shootout for Astra: measure L1..L4 frame_ms, text_writes, style_deltas, and 8-Bar vs batched draw.`;
+      document.getElementById('tsxPre').textContent = TSX;
+      document.getElementById('copyBtn').addEventListener('click',async e=>{
+        try { await navigator.clipboard.writeText(TSX); e.target.textContent='已复制'; setTimeout(()=>e.target.textContent='复制 TSX 骨架',1200); } catch {}
+      });
+
+      setInterval(() => {
+        st.tick++; st.sec += 0.04;
+        if (st.lvl >= 3) st.timeCs = st.timeCs <= 4 ? 29999 : st.timeCs - 4;
+        if (st.lvl >= 2) {
+          st.speed = Math.max(0, Math.min(220, (st.lvl===4?178:124) + Math.sin(st.sec*(st.lvl===4?2.2:1.0))*(st.lvl===4?34:38)));
+          st.rpm = Math.max(900, Math.min(8900, 1800 + st.speed * 34 + Math.sin(st.sec*3.1)*450));
+          st.subGear = Math.max(1, Math.min(6, Math.ceil(st.speed / 35)));
+          st.boost = Math.max(0, (st.rpm / 9000) * (st.lvl===4?1.95:1.45));
+          st.sync = Math.max(0, Math.min(120, (st.lvl===4?108:92) + Math.cos(st.sec*1.8)*(st.lvl===4?10:5)));
+          st.atField = 78 + Math.sin(st.sec*2.0)*15;
+          for (let i = 0; i < 8; i++) {
+            const w = (Math.sin(st.sec*(st.lvl===4?11:5.5) + i*.75) + 1) * .5;
+            st.eq[i] = Math.max(1, Math.min(5, Math.round(w * (st.lvl===4?5:4) + (st.lvl===4?1:0))));
+          }
+          if (st.tick % 6 === 0) syncSl();
+        }
+        render();
+      }, 40);
+
+      syncSl(); render();
+    })();
+  </script>
+</body>
+</html>

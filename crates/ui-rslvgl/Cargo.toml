@@ -2,7 +2,7 @@
 
 [package]
 name = "embedts-ui-rslvgl"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/umbrella22/EmbedTypescript"
@@ -13,8 +13,8 @@ escope = ["dep:escope-lvgl", "dep:escope-protocol"]
 
 [dependencies]
 embedts-device = { path = "../device", version = "0.1.2", features = ["view"] }
-rs_lvgl_sys = { version = "0.17.0", default-features = false, features = [
+rs_lvgl_sys = { version = "0.18.0", default-features = false, features = [
     "widget-bar", "widget-slider", "widget-switch", "widget-image",
 ] }
-escope-lvgl = { version = "0.7", default-features = false, optional = true }
-escope-protocol = { version = "0.7", default-features = false, optional = true }
+escope-lvgl = { version = "0.8", default-features = false, optional = true }
+escope-protocol = { version = "0.8", default-features = false, optional = true }

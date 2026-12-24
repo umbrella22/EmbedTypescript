@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>UI #3 · 便携多参数生命体征监护仪 (240×320 LVGL / EmbedTypeScript 压测原型)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #060a10; --bg-1: #0c121c; --bg-2: #121b29; --border: #233349; --border-hi: #38557c;
+      --text-0: #eef4fc; --text-1: #a4b8d1; --text-2: #6b829e;
+      --accent: #38bdf8; --accent-dim: #0c3552; --amber: #f8cc00; --green: #22e088; --red: #f84848; --cyan: #30c8f8;
+      --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --lv-font: "Montserrat", "Inter", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+      accent-color: var(--green);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(1000px 520px at 15% -10%, rgba(34,224,136,.08), transparent 60%), var(--bg-0); color: var(--text-0); font-family: var(--sans); font-size: 13px; line-height: 1.5; }
+    .shell { max-width: 1380px; margin: 0 auto; padding: 16px 20px 44px; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .topbar h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .sub { font-family: var(--mono); font-size: 11.5px; color: var(--text-1); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav-a { text-decoration: none; font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text-1); }
+    .nav-a.cur { border-color: var(--green); background: rgba(34,224,136,.16); color: #dcfce7; }
+    .grid { display: grid; grid-template-columns: minmax(500px, 1.05fr) minmax(380px, 0.95fr); gap: 16px; align-items: start; }
+    @media (max-width: 1020px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: linear-gradient(180deg, rgba(19,29,44,.94), rgba(11,17,27,.97)); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .card-hd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: rgba(17,26,39,.88); border-bottom: 1px solid var(--border); }
+    .card-title { font-size: 12px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--text-1); }
+    .card-body { padding: 14px; }
+    .stage-row { display: grid; grid-template-columns: auto 190px; gap: 16px; justify-content: center; align-items: start; }
+    @media (max-width: 720px) { .stage-row { grid-template-columns: 1fr; justify-items: center; } }
+    .bezel { padding: 14px; border-radius: 16px; background: linear-gradient(160deg, #1b2432, #0d121a); border: 1px solid #30445d; box-shadow: 0 16px 40px rgba(0,0,0,.55); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .bezel-bar { width: 100%; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .screen-frame { background: #020407; padding: 4px; border-radius: 6px; border: 1px solid #26364b; }
+    .scale-box { position: relative; width: calc(240px * var(--s, 1.5)); height: calc(320px * var(--s, 1.5)); overflow: hidden; }
+    .lv-screen { position: absolute; top: 0; left: 0; width: 240px; height: 320px; transform-origin: top left; transform: scale(var(--s, 1.5)); background: #04070b; color: #eef4fc; font-family: var(--lv-font); display: flex; flex-direction: column; overflow: hidden; user-select: none; }
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; }
+    .stats { width: 190px; display: flex; flex-direction: column; gap: 8px; }
+    .stat { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .stat-k { font-size: 10px; color: var(--text-2); text-transform: uppercase; }
+    .stat-v { font-family: var(--mono); font-size: 13.5px; font-weight: 700; margin-top: 2px; }
+    .stat-s { font-family: var(--mono); font-size: 10px; color: var(--text-2); }
+    .seg { display: inline-flex; background: var(--bg-0); border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; }
+    .btn { border: 0; background: transparent; color: var(--text-1); font-size: 11.5px; padding: 4px 9px; border-radius: 4px; cursor: pointer; }
+    .btn[aria-pressed="true"] { background: var(--accent-dim); color: #e0f2fe; box-shadow: inset 0 0 0 1px rgba(56,189,248,.45); }
+    .chip { border: 1px solid var(--border); background: var(--bg-1); color: var(--text-1); font-size: 11.5px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+    .chip[aria-pressed="true"] { background: rgba(34,224,136,.15); border-color: rgba(34,224,136,.6); color: #dcfce7; }
+    .row-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+    /* Medical 240x320 LVGL styles */
+    .m-top { height: 28px; flex: 0 0 28px; border-bottom: 1px solid #1e2c3e; padding: 0 7px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 700; }
+    .lv-b { border: 1px solid #2a3d56; background: #131e2e; color: #dbeafe; border-radius: 5px; font-size: 9.5px; font-weight: 700; padding: 3px 7px; cursor: pointer; }
+    .m-strip { display: flex; align-items: stretch; border-bottom: 1px solid #162231; background: #03060a; }
+    .m-wave { flex: 1; position: relative; overflow: hidden; }
+    .m-num { width: 74px; flex: 0 0 74px; padding: 5px 6px; border-left: 1px solid #162231; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; font-variant-numeric: tabular-nums; }
+    .m-big { font-size: 26px; font-weight: 800; line-height: .95; }
+    .m-cards { flex: 1; padding: 6px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 5px; background: #070b11; }
+    .m-card { background: #0d1521; border: 1px solid #1e2d42; border-radius: 6px; padding: 5px 7px; display: flex; flex-direction: column; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    .m-foot { height: 24px; flex: 0 0 24px; background: #06090f; border-top: 1px solid #1e2c3e; padding: 0 7px; display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; font-weight: 700; }
+
+    .ctrl { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+    .ctrl-hd { display: flex; justify-content: space-between; font-size: 12px; }
+    .ctrl-hd output { font-family: var(--mono); font-weight: 700; }
+    input[type="range"] {
+      --slider-track-size: 5px; --slider-thumb-size: 14px; --slider-track-color: #243449; --slider-fill-color: #22e088;
+      --attr-min: 0; --attr-max: 100; --control-value: 50;
+      --p: calc((var(--control-value) - var(--attr-min)) / (var(--attr-max) - var(--attr-min)) * 100%);
+      appearance: none; inline-size: 100%; block-size: 24px; margin: 0; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track { block-size: var(--slider-track-size); border-radius: 99px; background: linear-gradient(to right, var(--slider-fill-color) var(--p), var(--slider-track-color) var(--p)); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #dcfce7; }
+    input[type="range"]::-moz-range-track { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-track-color); }
+    input[type="range"]::-moz-range-progress { block-size: var(--slider-track-size); border-radius: 99px; background: var(--slider-fill-color); }
+    input[type="range"]::-moz-range-thumb { inline-size: var(--slider-thumb-size); block-size: var(--slider-thumb-size); border: 2px solid var(--slider-fill-color); border-radius: 50%; background: #dcfce7; }
+
+    .callout { padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: rgba(7,11,17,.62); margin-top: 10px; }
+    .callout h3 { margin: 0 0 6px; font-size: 13px; }
+    .callout ul, .callout p { margin: 0; color: var(--text-1); font-size: 12px; }
+    .callout ul { padding-left: 18px; margin-top: 4px; }
+    .spec { margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--text-2); font-size: 11px; text-transform: uppercase; background: rgba(7,11,17,.5); }
+    code { font-family: var(--mono); font-size: 11.5px; background: rgba(34,224,136,.1); border: 1px solid rgba(34,224,136,.25); padding: 1px 5px; border-radius: 4px; color: #bbf7d0; }
+    pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: #05080d; border: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; color: #d7e7f9; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 880px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>UI #3 · 便携多参数生命体征监护仪（240×320 LVGL / EmbedTypeScript）</h1>
+        <div class="sub">压测维度：30Hz 窄条扫描擦除波形 · 1Hz 大字号 (Montserrat 28) 隔离 · 连续 1000 帧零 GC 漂移</div>
+      </div>
+      <nav class="nav-links" aria-label="套件导航">
+        <a class="nav-a" href="../index.html">#0 PFD</a>
+        <a class="nav-a" href="01-smart-home.html">#1 智能家居</a>
+        <a class="nav-a" href="02-industrial-ess.html">#2 工业储能</a>
+        <a class="nav-a cur" href="03-medical-monitor.html">#3 医疗监护</a>
+        <a class="nav-a" href="04-3d-printer.html">#4 3D打印机</a>
+        <a class="nav-a" href="05-eva-nerv-cluster.html">#5 EVA极限仪表</a>
+      </nav>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-hd">
+          <span class="card-title">240×320 监护仪预览（观察 30Hz 扫频窄条 vs 1Hz 静止大字号）</span>
+          <div class="seg">
+            <button type="button" class="btn" data-s="1" aria-pressed="false">1:1</button>
+            <button type="button" class="btn" data-s="1.5" aria-pressed="true">1.5×</button>
+            <button type="button" class="btn" data-s="2" aria-pressed="false">2×</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="stage-row">
+            <div class="bezel">
+              <div class="bezel-bar"><span>240 × 320 · LVGL 9.6</span><span id="sLbl">1.5× (360×480)</span></div>
+              <div class="screen-frame">
+                <div class="scale-box" id="scaleBox" style="--s:1.5">
+                  <div class="lv-screen" id="lvScreen"></div>
+                  <canvas id="overlay" width="360" height="480"></canvas>
+                </div>
+              </div>
+              <div class="bezel-bar"><span>30Hz SWEEP STRIP · 0B GC DRIFT</span><span id="xyLbl">xy: --, --</span></div>
+            </div>
+            <aside class="stats">
+              <div class="stat"><div class="stat-k">波形扫描光标 X</div><div class="stat-v" id="stCursor" style="color:var(--green)">0 / 152</div><div class="stat-s">单帧仅脏 10×144 px!</div></div>
+              <div class="stat"><div class="stat-k">30Hz 帧脏像素</div><div class="stat-v" style="color:var(--green)">1.9%</div><div class="stat-s">1,440 / 76,800 px</div></div>
+              <div class="stat"><div class="stat-k">累计连续帧</div><div class="stat-v" id="stFrames">0</div><div class="stat-s">目标: 1000 帧 0 漂移</div></div>
+              <div class="stat"><div class="stat-k">大字号刷新频率</div><div class="stat-v" style="color:var(--cyan)">1 Hz</div><div class="stat-s">Montserrat 28 (HR/SpO2)</div></div>
+              <div class="stat"><div class="stat-k">p95 帧抖动红线</div><div class="stat-v" style="color:var(--green)">&lt; 2.0 ms</div><div class="stat-s">拒绝 GC Stop-The-World</div></div>
+            </aside>
+          </div>
+          <div class="row-wrap">
+            <button type="button" class="chip" id="tDirty" aria-pressed="true">高亮 10px 扫描窄脏条</button>
+            <button type="button" class="chip" id="tZones" aria-pressed="false">Astra 坐标分区框</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-hd"><span class="card-title">压测激励 &amp; EmbedTypeScript 优化目标</span></div>
+        <div class="card-body">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+            <button type="button" class="chip" id="bAlarm" aria-pressed="false">模拟心动过速告警 (红闪)</button>
+            <button type="button" class="chip" id="bNibp">触发按需测压 (NIBP)</button>
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slHr">心率 HR (BPM · 改变波形周期)</label><output id="oHr">74 BPM</output></div>
+            <input id="slHr" type="range" min="45" max="150" step="1" value="74">
+          </div>
+          <div class="ctrl">
+            <div class="ctrl-hd"><label for="slSp">血氧 SpO2 (%)</label><output id="oSp">98%</output></div>
+            <input id="slSp" type="range" min="82" max="100" step="1" value="98">
+          </div>
+          <div class="callout" style="border-color:rgba(34,224,136,.4);background:rgba(16,78,52,.16)">
+            <h3>为什么这是测「多频调度 &amp; 零 GC」的最佳试金石？</h3>
+            <ul>
+              <li><strong>窄条局部失效（Medical Sweep Bar）</strong>：真实监护仪从不整幅滚动波形，而是用 10px 擦除条从左往右扫描；每帧只失效 <code>10×144 = 1,440 px</code>（不足 2% 屏幕！）。</li>
+              <li><strong>抓出“全树重跑”隐患</strong>：如果 EmbedTypeScript 在 30Hz 波形 tick 时把整棵 JSX 树重新 eval 并格式化右侧大号 HR/SpO2 和下方 NIBP，CPU 和堆分配会立刻飙升。</li>
+              <li><strong>长稳防抖动</strong>：连跑 1000 帧，如果运行时每帧都在堆上 alloc 临时字符串/波形数组，很容易在 C3 上暴露周期性 GC 尖刺或碎片化。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="card spec">
+      <div class="card-hd">
+        <span class="card-title">Astra 工程规格：精确坐标 + 多频调度表 + TSX 骨架</span>
+        <button type="button" class="chip" id="copyBtn">复制 TSX 骨架</button>
+      </div>
+      <div class="card-body two-col">
+        <div>
+          <table>
+            <thead><tr><th>分区</th><th>Rect (x,y,w,h)</th><th>更新频率</th><th>LVGL 控件 &amp; 脏区策略</th></tr></thead>
+            <tbody>
+              <tr><td>Alarm Bar</td><td><code>0, 0, 240, 28</code></td><td>仅告警时 2Hz</td><td><code>Row</code> + <code>Label(10pt)</code> + <code>Button</code></td></tr>
+              <tr><td>ECG Sweep</td><td><code>0, 28, 166, 76</code></td><td><strong>30 Hz</strong></td><td><code>Custom(DRAW_MAIN)</code> · 仅失效 <code>[x..x+10]</code></td></tr>
+              <tr><td>HR Big</td><td><code>166, 28, 74, 76</code></td><td>1 Hz</td><td><code>Label(Montserrat 28)</code> · 30Hz 时 0 脏区</td></tr>
+              <tr><td>Pleth + SpO2</td><td><code>0, 104, 240, 68</code></td><td>30Hz / 1Hz</td><td>左 <code>Custom</code> 窄条 + 右 <code>Montserrat 28</code></td></tr>
+              <tr><td>NIBP/RESP/T</td><td><code>0, 172, 240, 124</code></td><td>1Hz / 按需</td><td><code>Grid(2×2)</code> + <code>Button(测压)</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <pre id="tsxPre"></pre>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      const st = {
+        scale: 1.5, showDirty: true, showZones: false,
+        hr: 74, spo2: 98, sys: 118, dia: 76, resp: 16, temp: 36.6,
+        alarmSim: false, silenced: false, nibpBusy: 0, sweep: 0, frames: 0,
+        ecg: new Array(152).fill(0), pleth: new Array(152).fill(0)
+      };
+      const ZONES = [
+        { l: 'ALARM BAR 240×28', x:0, y:0, w:240, h:28, c:'#f84848' },
+        { l: 'ECG 30Hz (166×76)', x:0, y:28, w:166, h:76, c:'#22e088' },
+        { l: 'HR 28pt (1Hz)', x:166, y:28, w:74, h:76, c:'#22e088' },
+        { l: 'PLETH 30Hz + SpO2', x:0, y:104, w:240, h:68, c:'#30c8f8' },
+        { l: 'NIBP/RESP/TEMP (1Hz)', x:0, y:172, w:240, h:124, c:'#f8cc00' }
+      ];
+      function ecgFn(p) {
+        p = p % 1;
+        if (p > .12 && p < .20) return Math.sin(((p-.12)/.08)*Math.PI)*.22;
+        if (p >= .26 && p < .29) return -.18;
+        if (p >= .29 && p < .33) return 1.0 - Math.abs(p-.31)*45;
+        if (p >= .33 && p < .37) return -.32;
+        if (p >= .48 && p < .64) return Math.sin(((p-.48)/.16)*Math.PI)*.34;
+        return 0;
+      }
+      function plethFn(p) { p = (p + .85) % 1; return Math.sin(p*Math.PI*2)*.42 + Math.sin(p*Math.PI*4-.8)*.22; }
+      for (let i = 0; i < 152; i++) { st.ecg[i] = ecgFn(i / 38); st.pleth[i] = plethFn(i / 38); }
+
+      function render() {
+        const root = document.getElementById('lvScreen');
+        const alarm = st.alarmSim || st.hr > 120 || st.spo2 < 90;
+        const flash = alarm && (st.frames % 10) < 6;
+        const build = (buf, sc, mid) => {
+          const s1 = [], s2 = [];
+          for (let i = 0; i < buf.length; i++) {
+            if (((i - st.sweep + buf.length) % buf.length) < 10) continue;
+            const y = (mid - buf[i] * sc).toFixed(1);
+            (i < st.sweep ? s1 : s2).push(`${i+4},${y}`);
+          }
+          return [s1.join(' '), s2.join(' ')];
+        };
+        const [e1, e2] = build(st.ecg, 24, 42), [p1, p2] = build(st.pleth, 22, 34);
+
+        root.innerHTML = `
+          <div class="m-top" style="background:${flash?'#7f1d1d':'#0b111a'}">
+            <span>${alarm?'⚠ ALARM: HR/SPO2':'BED-04 · ADULT'}</span>
+            <button type="button" class="lv-b" id="sBtn">${st.silenced?'已消音':'静音'}</button>
+          </div>
+          <div class="m-strip" style="height:76px;flex:0 0 76px">
+            <div class="m-wave"><div style="position:absolute;top:3px;left:5px;font-size:8.5px;font-weight:700;color:#22e088">II · 25mm/s · 30Hz</div>
+              <svg width="166" height="76" viewBox="0 0 166 76"><polyline points="${e1}" fill="none" stroke="#22e088" stroke-width="1.6"/><polyline points="${e2}" fill="none" stroke="#22e088" stroke-width="1.6"/><line x1="${st.sweep+4}" y1="6" x2="${st.sweep+4}" y2="70" stroke="rgba(34,224,136,.4)"/></svg>
+            </div>
+            <div class="m-num"><span style="font-size:9px;color:#22e088;font-weight:700">HR BPM</span><span class="m-big" style="color:${st.hr>120?'#f84848':'#22e088'}">${Math.round(st.hr)}</span><span style="font-size:8.5px;color:#6b829e">60–120</span></div>
+          </div>
+          <div class="m-strip" style="height:68px;flex:0 0 68px">
+            <div class="m-wave"><div style="position:absolute;top:3px;left:5px;font-size:8.5px;font-weight:700;color:#30c8f8">PLETH · PI 4.2</div>
+              <svg width="166" height="68" viewBox="0 0 166 68"><polyline points="${p1}" fill="none" stroke="#30c8f8" stroke-width="1.6"/><polyline points="${p2}" fill="none" stroke="#30c8f8" stroke-width="1.6"/><line x1="${st.sweep+4}" y1="6" x2="${st.sweep+4}" y2="62" stroke="rgba(48,200,248,.4)"/></svg>
+            </div>
+            <div class="m-num"><span style="font-size:9px;color:#30c8f8;font-weight:700">SpO2 %</span><span class="m-big" style="color:${st.spo2<90?'#f84848':'#30c8f8'}">${Math.round(st.spo2)}</span><span style="font-size:8.5px;color:#6b829e">90–100</span></div>
+          </div>
+          <div class="m-cards">
+            <div class="m-card" style="grid-column:span 2;flex-direction:row;align-items:center">
+              <div><div style="font-size:9px;color:#f8cc00;font-weight:700">NIBP (mmHg) · 按需测压</div><div style="font-size:19px;font-weight:800">${st.nibpBusy>0?'测压中...':`${st.sys}/${st.dia}`} <span style="font-size:10px;color:#8aa2bf">MAP ${Math.round((st.sys+2*st.dia)/3)}</span></div></div>
+              <button type="button" class="lv-b" id="nBtn" style="height:26px">测压</button>
+            </div>
+            <div class="m-card"><span style="font-size:9px;color:#a78bfa;font-weight:700">RESP (rpm)</span><span style="font-size:19px;font-weight:800;color:#a78bfa">${st.resp}</span></div>
+            <div class="m-card"><span style="font-size:9px;color:#f97316;font-weight:700">TEMP (°C)</span><span style="font-size:19px;font-weight:800;color:#f97316">${st.temp.toFixed(1)}</span></div>
+          </div>
+          <div class="m-foot"><span style="color:#22e088">WAVE 30Hz</span><span style="color:#30c8f8">NUM 1Hz</span><span style="color:#f8cc00">GC DRIFT: 0B</span></div>
+        `;
+        root.querySelector('#sBtn').addEventListener('click', () => { st.silenced = !st.silenced; render(); });
+        root.querySelector('#nBtn').addEventListener('click', () => { st.nibpBusy = 20; render(); });
+        document.getElementById('stCursor').textContent = `${st.sweep} / 152`;
+        document.getElementById('stFrames').textContent = String(st.frames);
+        drawOverlay();
+      }
+
+      function drawOverlay() {
+        const cvs = document.getElementById('overlay'), S = st.scale;
+        cvs.width = Math.round(240*S); cvs.height = Math.round(320*S);
+        const ctx = cvs.getContext('2d'); ctx.clearRect(0,0,cvs.width,cvs.height);
+        if (st.showDirty) {
+          // Exact 10px narrow vertical sweep-dirty strip!
+          ctx.fillStyle = 'rgba(34,224,136,.16)'; ctx.fillRect((st.sweep+4)*S, 28*S, 10*S, 144*S);
+          ctx.strokeStyle = 'rgba(34,224,136,.85)'; ctx.strokeRect((st.sweep+4)*S+.5, 28*S+.5, 10*S-1, 144*S-1);
+        }
+        if (st.showZones) {
+          ctx.font = `bold ${Math.round(9*S)}px ui-monospace, monospace`;
+          for (const z of ZONES) {
+            ctx.strokeStyle = z.c; ctx.lineWidth = 1.5; ctx.strokeRect(z.x*S+1, z.y*S+1, z.w*S-2, z.h*S-2);
+            const tw = ctx.measureText(z.l).width+8, lh = Math.round(13*S);
+            ctx.fillStyle = 'rgba(5,8,13,.88)'; ctx.fillRect(z.x*S+2, z.y*S+2, tw, lh);
+            ctx.fillStyle = z.c; ctx.fillText(z.l, z.x*S+6, z.y*S+lh-Math.round(3*S));
+          }
+        }
+      }
+
+      const slHr = document.getElementById('slHr'), slSp = document.getElementById('slSp');
+      function syncSl() {
+        slHr.value = st.hr; slHr.style.setProperty('--attr-min', 45); slHr.style.setProperty('--attr-max', 150); slHr.style.setProperty('--control-value', st.hr);
+        document.getElementById('oHr').textContent = `${Math.round(st.hr)} BPM`;
+        slSp.value = st.spo2; slSp.style.setProperty('--attr-min', 82); slSp.style.setProperty('--attr-max', 100); slSp.style.setProperty('--control-value', st.spo2);
+        document.getElementById('oSp').textContent = `${Math.round(st.spo2)}%`;
+      }
+      slHr.addEventListener('input', () => { st.hr = Number(slHr.value); syncSl(); });
+      slSp.addEventListener('input', () => { st.spo2 = Number(slSp.value); syncSl(); });
+      document.getElementById('bAlarm').addEventListener('click', e => {
+        st.alarmSim = !st.alarmSim; st.hr = st.alarmSim ? 134 : 74; st.spo2 = st.alarmSim ? 88 : 98;
+        e.target.setAttribute('aria-pressed', String(st.alarmSim)); syncSl();
+      });
+      document.getElementById('bNibp').addEventListener('click', () => { st.nibpBusy = 20; });
+      document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => {
+        st.scale = Number(b.dataset.s);
+        document.querySelectorAll('[data-s]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        document.getElementById('scaleBox').style.setProperty('--s', st.scale);
+        document.getElementById('sLbl').textContent = `${st.scale}× (${240*st.scale}×${320*st.scale})`;
+      }));
+      document.getElementById('tDirty').addEventListener('click', e => { st.showDirty = !st.showDirty; e.target.setAttribute('aria-pressed', String(st.showDirty)); });
+      document.getElementById('tZones').addEventListener('click', e => { st.showZones = !st.showZones; e.target.setAttribute('aria-pressed', String(st.showZones)); });
+      document.getElementById('scaleBox').addEventListener('pointermove', e => {
+        const r = e.currentTarget.getBoundingClientRect();
+        document.getElementById('xyLbl').textContent = `xy: ${Math.floor((e.clientX-r.left)/r.width*240)}, ${Math.floor((e.clientY-r.top)/r.height*320)}`;
+      });
+
+      const TSX = `// UI #3 MedicalVitalMonitor (240x320) — EmbedTypeScript TSX Contract
+// Target: 30Hz narrow sweep strip (10x144px dirty) decoupled from 1Hz big-font digits (28pt).
+// Features: alloc, font-montserrat-10/16/28 (zero Canvas; Custom DRAW_MAIN for sweep traces)
+
+interface VitalState {
+  sweepX: number;         // 30Hz high-rate cursor (0..151)
+  hr: number; spo2: number; // 1Hz slow-rate integers
+  sys: number; dia: number; // On-demand NIBP
+  alarmActive: boolean;
+}
+// Redline: during 30Hz waveform ticks, HR/SpO2/NIBP labels must see 0 native text_writes;
+// 1000-frame continuous soak -> 0 B heap drift, p95 frame jitter < 2ms.`;
+      document.getElementById('tsxPre').textContent = TSX;
+      document.getElementById('copyBtn').addEventListener('click', async e => {
+        try { await navigator.clipboard.writeText(TSX); e.target.textContent = '已复制'; setTimeout(() => e.target.textContent = '复制 TSX 骨架', 1200); } catch {}
+      });
+
+      let sec = 0;
+      setInterval(() => {
+        st.frames++; sec += 0.033;
+        const rate = st.hr / 60;
+        for (let k = 0; k < 2; k++) {
+          st.sweep = (st.sweep + 1) % 152;
+          st.ecg[st.sweep] = ecgFn((sec * rate + k * 0.02) % 1);
+          st.pleth[st.sweep] = plethFn((sec * rate + k * 0.02) % 1);
+        }
+        if (st.nibpBusy > 0) { st.nibpBusy--; if (st.nibpBusy === 0) { st.sys = 116 + (st.frames % 6); st.dia = 74 + (st.frames % 4); } }
+        render();
+      }, 40);
+
+      syncSl(); render();
+    })();
+  </script>
+</body>
+</html>
