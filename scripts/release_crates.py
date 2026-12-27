@@ -92,7 +92,7 @@ def prepare(root):
     # Only tracked engine files. Temporarily combine the separate adapter workspace
     # so Cargo's own dry-run registry can resolve not-yet-published dependencies.
     tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', 'Cargo.toml', 'Cargo.lock',
-                                       'crates'], cwd=ROOT).decode().split('\0')
+                                       'rust-toolchain.toml', 'crates'], cwd=ROOT).decode().split('\0')
     for path in filter(None, tracked):
         if (ROOT / path).is_symlink() or set(Path(path).parts) & {'learn', 'devdocs', 'artifacts'}:
             raise ValueError(f'not a release input: {path}')

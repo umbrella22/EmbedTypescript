@@ -48,6 +48,9 @@ export function main(): void {
     if (i === -2147483646) continue;
     print(`${i} ${i - 3}`);
   }
+  // The next value fits in i32 but already falls outside the loop bounds.
+  for (let i = 2147483645; i <= 2147483646; i += 2) print(`${i}`);
+  for (let i = -2147483646; i >= -2147483647; i -= 2) print(`${i}`);
   // A closure modifying the counter must keep the ordinary Number path.
   for (let i = 0; i < 5; i++) {
     function advance(): void { i++; }

@@ -206,8 +206,13 @@ impl Lower<'_> {
             // LLVM can narrow an f64 induction and lose this exit at i32::MAX.
             self.line(format!("{{ let mut cursor = Some({start}_i32);"));
             self.line(format!("{label} while let Some(int_{local}) = cursor {{"));
+            // At the type limit, checked_add alone detects the end of the loop.
+            let limit = if step > 0 { i32::MAX } else { i32::MIN };
+            if last != limit {
+                self.line(format!("if !(int_{local} {op} {last}_i32) {{ break; }}"));
+            }
             self.line(format!(
-                "if !(int_{local} {op} {last}_i32) {{ break; }} cursor = int_{local}.checked_add({step}_i32); {bind}"
+                "cursor = int_{local}.checked_add({step}_i32); {bind}"
             ));
         }
         let depth = self.integers.len();

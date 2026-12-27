@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The CLI runs Cargo in its cache, outside the checkout's rust-toolchain.toml.
+if command -v rustup >/dev/null && [[ -z "${RUSTUP_TOOLCHAIN:-}" ]]; then
+  RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)
+  export RUSTUP_TOOLCHAIN
+fi
 cargo fmt --all --check
 cargo test --workspace --locked --offline
 cargo build -p embedts-builder --locked --offline

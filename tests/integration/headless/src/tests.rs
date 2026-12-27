@@ -475,6 +475,8 @@ fn integer_fast_paths_preserve_number_semantics_and_checked_reads() {
             "2147483646 2147483649",
             "2147483647 2147483650",
             "-2147483648 -2147483651",
+            "2147483645",
+            "-2147483646",
             "1",
             "3",
             "5",
@@ -484,6 +486,8 @@ fn integer_fast_paths_preserve_number_semantics_and_checked_reads() {
         ]
     );
     let code = include_str!(concat!(env!("OUT_DIR"), "/integers.rs"));
+    assert!(!code.contains("<= 2147483647_i32"));
+    assert!(!code.contains(">= -2147483648_i32"));
     assert!(code.contains(".div_euclid("));
     assert!(code.contains("sdk::get_at_index("));
     assert!(code.contains("sdk::at_index("));

@@ -32,7 +32,7 @@ edition = "2024"
 name = "prepare"
 path = "$eeg_bench/prepare.rs"
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 eeg-dsp = { path = "$dango_root/firmware/eeg-dsp" }
 EOF
 cargo run --release --manifest-path "$eeg_run/prepare/Cargo.toml" -- \

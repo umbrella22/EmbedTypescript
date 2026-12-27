@@ -8,7 +8,7 @@
 
 ## 首次准备
 
-使用 Rust 1.100+（含 `rustfmt`）、Python 3.11+、C 工具链、libclang，以及 [package.json](../package.json) 指定的 Node.js 和 pnpm。从仓库根目录预取依赖；适配器和两个测试宿主各有独立锁文件。
+使用 Rust 1.101+（含 `rustfmt`）、Python 3.11+、C 工具链、libclang，以及 [package.json](../package.json) 指定的 Node.js 和 pnpm。请在仓库根目录安装目标和预取依赖。Rustup 按[工具链配置](../rust-toolchain.toml)选择版本，`check.sh` 会把当前选择传给在仓库外构建应用的 Cargo 子进程。适配器和两个测试宿主各有独立锁文件。
 
 ```sh
 rustup target add riscv32imafc-unknown-none-elf

@@ -16,6 +16,6 @@
   },
   "devDependencies": {
     "@embedts/builder": "workspace:*",
-    "tsrs": "7.1.0-rc.1"
+    "tsrs": "7.1.0"
   }
 }

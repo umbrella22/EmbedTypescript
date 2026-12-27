@@ -154,7 +154,7 @@ between blocks. See the [measured trade-offs](PERFORMANCE.md).
 
 ## Shared display helpers
 
-The current example uses [rs_lvgl transfer helpers](https://github.com/umbrella22/rs_lvgl/blob/v0.18.0/docs/display.md)
+The current example uses [rs_lvgl transfer helpers](https://github.com/umbrella22/rs_lvgl/blob/v0.19.0/docs/display.md)
 for two-span damage bands and outgoing window order. A single
 `PanelTransform` splits and packs RGB565 windows to fit each DMA slot
 and maps touch coordinates back into the logical scene. Portrait pages
@@ -195,8 +195,8 @@ cargo run --manifest-path native/Cargo.toml --release --locked
 
 For the combined check, build the CLI with
 `cargo build --locked -p embedts-builder` from the repository root.
-Return here. The example uses the registry versions of rs_lvgl 0.18
-and escope-protocol 0.8. No sibling checkouts are required.
+Return here. The example uses the registry versions of rs_lvgl 0.19
+and escope-protocol 0.9. No sibling checkouts are required.
 Export once to a fresh board/app. The verification script uses cached
 dependencies, so populate the cache first if needed.
 

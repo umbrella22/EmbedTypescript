@@ -36,6 +36,7 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$version" --profile minimal --target riscv32imafc-unknown-none-elf
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: cargo build -p embedts-builder --release --locked
       - run: python3 scripts/package_toolchain.py --standalone --binary target/release/embedts --out artifacts/toolchain
       - name: Verify and archive the standalone kit

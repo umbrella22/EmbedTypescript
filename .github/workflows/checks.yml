@@ -16,6 +16,7 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$version" --profile minimal --component rustfmt --target riscv32imafc-unknown-none-elf
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: cargo fetch --locked
       - name: Check the compiler without SDK or example sources
         run: |
@@ -109,7 +110,11 @@ jobs:
           pnpm test
           pnpm typecheck
           pnpm check:apps
-      - run: rustup target add riscv32imafc-unknown-none-elf
+      - name: Install pinned Rust for the detached CLI
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$version" --profile minimal --target riscv32imafc-unknown-none-elf
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: pnpm build:apps
       - name: Check the standalone npm SDK with the native CLI
         run: python3 scripts/pack_sdk.py --compiler .toolchain/embedts --out artifacts/npm-sdk

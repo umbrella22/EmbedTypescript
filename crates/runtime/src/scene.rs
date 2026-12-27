@@ -259,11 +259,11 @@ fn mixed_damage<H: Host>(
             if matches!(cmd, Primitive::Rect(_)) || expanded & (1 << i) != 0 {
                 continue;
             }
-            if let Some(r) = cmd.bounds(host)?.intersect(screen) {
-                if touches(&dirty, r) {
-                    dirty.add(r);
-                    expanded |= 1 << i;
-                }
+            if let Some(r) = cmd.bounds(host)?.intersect(screen)
+                && touches(&dirty, r)
+            {
+                dirty.add(r);
+                expanded |= 1 << i;
             }
         }
         if expanded == before {

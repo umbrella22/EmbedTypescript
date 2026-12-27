@@ -27,10 +27,10 @@ use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-pub const TSRS_VERSION: &str = "7.1.0-rc.1";
-pub const TSRS_COMMIT: &str = "44941eafaae0f862c47d99bc37908b2f20fdb53f";
-pub const TYPESCRIPT_VERSION: &str = "7.1.1-rc";
-pub const TYPESCRIPT_COMMIT: &str = "75280642094620aaa7fa01077be1f456d0178655";
+pub const TSRS_VERSION: &str = "7.1.0";
+pub const TSRS_COMMIT: &str = "a65767fabed748f84e7293abfa4c853a02f560be";
+pub const TYPESCRIPT_VERSION: &str = "7.1.2";
+pub const TYPESCRIPT_COMMIT: &str = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7";
 
 /// An explicit SDK overrides the nearest embedts.workspace.json SDK selection.
 /// SDK source is read during application compilation, never during the Rust build.

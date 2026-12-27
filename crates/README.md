@@ -28,7 +28,7 @@
 
 ## 本地开发
 
-构建器需要 Rust 1.100 或更新版本。工作区测试会编译 S31 样例，需先安装 `riscv32imafc-unknown-none-elf` 目标。LVGL 适配器测试另需 libclang。
+构建器、运行时和 LVGL 适配器需要 Rust 1.101 或更新版本。仓库通过 [rust-toolchain.toml](../rust-toolchain.toml) 固定本地开发和 CI 使用的工具链。工作区测试会编译 S31 样例，需为这套工具链安装 `riscv32imafc-unknown-none-elf` 目标。LVGL 适配器测试另需 libclang。
 
 ```sh
 cargo build -p embedts-builder --locked

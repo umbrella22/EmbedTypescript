@@ -1,5 +1,12 @@
 # EmbedTS Changelog
 
+## 0.6.0-dev.7 — 2026-12-27
+
+- 构建器、运行时和 `@embed-typescript/sdk` 同步到 `0.6.0-dev.7`。npm 预发布通道为 `next`。请用同版 SDK 重建 S31 应用，静态应用请重新导出并链接。动态宿主 ABI 4 和静态 C ABI 1 保持不变。
+- 构建器、运行时和 LVGL 适配器的最低 Rust 版本为 1.101。仓库固定使用 1.101.0。编译器升级到 tsrs 7.1.0 正式版，对应 TypeScript 7.1.2。独立的 `embedts-device 0.1.2` 保持不变。
+- `embedts-ui-rslvgl 0.4.0` 和 C3 示例使用 rs_lvgl 0.19，可选诊断使用 EmbedScope 0.9。请同步升级宿主中直接链接的 rs_lvgl 依赖，用 `cargo tree -i rs_lvgl_sys` 确认只有一个 0.19.x 实例。无屏应用无需引入显示依赖。
+- 有界整数循环在 `i32` 上下限使用 `checked_add` 判断结束，移除恒真的边界比较。新增正向、反向循环的边界回归测试。
+
 ## 0.6.0-dev.6 — 2026-12-24
 
 - 工具链、运行时和 SDK 同步升级至 `0.6.0-dev.6`。请重新导出静态应用，并用同版 SDK 重建 S31 应用。动态宿主 ABI 4 和静态 C ABI 1 保持不变。

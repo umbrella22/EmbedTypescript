@@ -6,7 +6,7 @@ this package is **not** a Node.js runtime, compiler or simulator.
 
 ## Start a project without a checkout
 
-With Rust 1.100+ and a host linker, run in an empty directory:
+With Rust 1.101+ and a host linker, run in an empty directory:
 
 ```sh
 cargo install embedts-builder --version '=VERSION' --locked

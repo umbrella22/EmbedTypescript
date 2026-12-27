@@ -6,7 +6,7 @@ version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"
 device=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/device/Cargo.toml", "rb"))["package"]["version"])')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git archive HEAD packages/sdk examples/headless tests/integration/headless | tar -xf - -C "$work"
+git archive HEAD rust-toolchain.toml packages/sdk examples/headless tests/integration/headless | tar -xf - -C "$work"
 echo '{"sdk":"packages/sdk"}' > "$work/embedts.workspace.json"
 cd "$work"
 export CARGO_TARGET_DIR="$work/target"
