@@ -24,6 +24,7 @@ fn main() {
             root.join("examples/system-demo/scripts/main.tsx"),
         ),
         ("inline", PathBuf::from("inline.tsx")),
+        ("actions", PathBuf::from("actions.tsx")),
         ("reactive", PathBuf::from("reactive.tsx")),
         ("dashboard", PathBuf::from("dashboard/scripts/main.tsx")),
         ("signals", PathBuf::from("signals.tsx")),

@@ -11,4 +11,11 @@ export function main(): void {
   } catch {
     print(`${i}`);
   }
+  function classify(name: string, other: string, maybe?: string): void {
+    print(`${name === "ready"} ${`off` !== (name)} ${name === other}`);
+    if (maybe !== undefined && maybe === "ready") print(maybe);
+    let mode = name;
+    print(`${mode === (mode = "off")} ${mode}`);
+  }
+  classify("ready", "ready", "ready");
 }

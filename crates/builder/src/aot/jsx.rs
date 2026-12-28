@@ -1,7 +1,7 @@
 //! Lower checked TSX directly. Layout exists only here; the target sees a flat
 //! native view, or ordered draw calls in a frame owned by the application.
 use super::reactive::Sources;
-use super::{field_name, Ast, Kind, Lower, ModifierFlags, SdkCapability, ValueKind};
+use super::{field_name, Ast, ClosureKind, Kind, Lower, ModifierFlags, SdkCapability, ValueKind};
 use crate::Result;
 use std::collections::{HashMap, HashSet};
 
@@ -237,18 +237,18 @@ impl Lower<'_> {
         {
             self.view_body(body, &mut tree)?
         } else {
-            let view = self.closure(view, false, None)?;
+            let view = self.closure(view, ClosureKind::Ordinary, None)?;
             format!("|_| ({view})().map(sdk::view::Frame::Full)")
         };
-        let action = self.closure(action, false, None)?;
+        let action = self.closure(action, ClosureKind::ViewAction, None)?;
         let action = if with_value {
             action
         } else {
             format!("|a,_| ({action})(a)")
         };
-        let wake = self.closure(wake, false, None)?;
+        let wake = self.closure(wake, ClosureKind::Ordinary, None)?;
         Ok(format!(
-            "{{ {} sdk::view::run_page(sdk, {view}, {action}, {wake}).await? }}",
+            "{{ {} sdk::view::run_page_borrowed(sdk, {view}, {action}, {wake}).await? }}",
             tree.setup
         ))
     }
@@ -275,7 +275,7 @@ impl Lower<'_> {
                 "inline runView needs an onClick callback; for components pass an action handler",
             ));
         }
-        Ok(format!("sdk::view::run(sdk, || Ok({render}), |action| match action.as_str() {{ {} _ => Err(String::from(\"unknown view action\")) }}).await?", handlers.join("")))
+        Ok(format!("sdk::view::run_borrowed(sdk, || Ok({render}), |action| match action {{ {} _ => Err(String::from(\"unknown view action\")) }}).await?", handlers.join("")))
     }
 
     fn handler(&mut self, cb: Ast) -> Result<String> {
@@ -289,7 +289,7 @@ impl Lower<'_> {
         if self.kind(result) != ValueKind::Void {
             return Err(self.error(cb, "event handler must return void; use a block body"));
         }
-        self.closure(cb, false, None)
+        self.closure(cb, ClosureKind::Ordinary, None)
     }
 
     fn view_body(&mut self, node: Ast, tree: &mut Tree) -> Result<String> {

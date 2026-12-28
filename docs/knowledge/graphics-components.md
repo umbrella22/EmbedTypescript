@@ -4,7 +4,7 @@
 
 [实战派 C3](../../examples/c3-pfd/README.md) 把这件事分成三处。先看 [live.tsx](../../examples/c3-pfd/tsx/scripts/live.tsx) 里的采样、开帧与提交，再看 [dashboard.tsx](../../examples/c3-pfd/tsx/scripts/dashboard.tsx) 怎么处理掉线，最后看 [readouts.tsx](../../examples/c3-pfd/tsx/scripts/components/readouts.tsx) 怎么复用一张读数卡。
 
-> 以下图形函数、`reactive` 和 `trackChanges` 需要配套的 `0.6.0-dev.7` CLI 和 SDK。已有应用可以继续使用 `signal` 和 `computed`。采用新写法时请重新生成应用。
+> 以下图形函数、`reactive` 和 `trackChanges` 需要配套的 `0.6.0-dev.8` CLI 和 SDK。已有应用可以继续使用 `signal` 和 `computed`。采用新写法时请重新生成应用。
 
 ## 从一个可运行的例子开始
 

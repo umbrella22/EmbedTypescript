@@ -17,7 +17,7 @@ impl Lower<'_> {
         let (_, name) = self.bind(name, storage)?;
         let value = match storage {
             Storage::Value => value,
-            Storage::Caught => unreachable!(),
+            Storage::Caught | Storage::Action => unreachable!(),
             Storage::Cell => format!("core::cell::Cell::new({value})"),
             Storage::RefCell => format!("core::cell::RefCell::new({value})"),
         };

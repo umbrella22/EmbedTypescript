@@ -1,6 +1,8 @@
 //! Compile scalar state to lexical Rust bindings. `None` is an unknown/effectful
 //! dependency, not an empty dependency list. Never skip such an expression.
-use super::{unparenthesized, Ast, Kind, Line, Lower, ModifierFlags, Storage, ValueKind};
+use super::{
+    unparenthesized, Ast, ClosureKind, Kind, Line, Lower, ModifierFlags, Storage, ValueKind,
+};
 use crate::Result;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -444,7 +446,7 @@ impl Lower<'_> {
             // For simple numeric projections, reuse the node's u64 guard slot
             // instead of retaining a second input snapshot and output revision.
             if !inputs.is_empty() && self.scalar_math(body) && self.direct_number(body) {
-                let read = self.closure(arg, false, None)?;
+                let read = self.closure(arg, ClosureKind::Ordinary, None)?;
                 let mut output = Sources::default();
                 output
                     .projections
@@ -460,7 +462,7 @@ impl Lower<'_> {
                         self.literal_returns(body)?
                     )
                 } else {
-                    self.closure(arg, false, None)?
+                    self.closure(arg, ClosureKind::Ordinary, None)?
                 };
                 let mut output = Sources::default();
                 output
@@ -476,7 +478,7 @@ impl Lower<'_> {
                 })));
                 return Ok(Some(output));
             }
-            let read = self.closure(arg, false, None)?;
+            let read = self.closure(arg, ClosureKind::Ordinary, None)?;
             (
                 format!("sdk::reactive::memo(|| {key}, {read})"),
                 Some(sources),
@@ -488,7 +490,7 @@ impl Lower<'_> {
                     "reactive getters require pure scalar expressions using data fields or earlier getters",
                 ));
             }
-            (self.closure(arg, false, None)?, None)
+            (self.closure(arg, ClosureKind::Ordinary, None)?, None)
         };
         self.line(format!("let {local} = {expr};"));
         Ok(binding)

@@ -432,12 +432,20 @@ fn templates_preserve_order_and_stop_at_the_first_error() {
             "温度 12° true false 0",
             "片段 2",
             "1e-7 / 1e+21 / Infinity / NaN",
-            "3"
+            "3",
+            "true true true",
+            "ready",
+            "false off"
         ]
     );
     let generated = include_str!(concat!(env!("OUT_DIR"), "/templates.rs"));
     assert!(!generated.contains("sdk::concat("));
     assert!(generated.contains("sdk::string("));
+    assert!(generated.contains(r#"_name.as_str() == "ready""#));
+    assert!(generated.contains(r#""off" != v"#));
+    assert!(generated.contains("_other.as_str()"));
+    assert!(!generated.contains("_maybe.as_str()"));
+    assert!(generated.contains("_mode.borrow().clone()"));
 }
 
 #[allow(unused_imports, unused_variables, unused_parens, non_snake_case)]

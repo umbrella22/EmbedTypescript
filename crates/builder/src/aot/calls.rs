@@ -1,4 +1,4 @@
-use super::{device, property, unparenthesized, Ast, Lower, ValueKind};
+use super::{device, property, unparenthesized, Ast, ClosureKind, Lower, ValueKind};
 use crate::Result;
 use tsrs_ast::{Kind, SymbolFlags};
 use tsrs_checker::Type;
@@ -339,9 +339,11 @@ impl Lower<'_> {
                     "runView requires synchronous () => view and (action) => void arrow functions",
                 ));
             }
-            let view = self.closure(args[0], false, None)?;
-            let update = self.closure(args[1], false, None)?;
-            return Ok(format!("sdk::view::run(sdk, {view}, {update}).await?"));
+            let view = self.closure(args[0], ClosureKind::Ordinary, None)?;
+            let update = self.closure(args[1], ClosureKind::ViewAction, None)?;
+            return Ok(format!(
+                "sdk::view::run_borrowed(sdk, {view}, {update}).await?"
+            ));
         }
         let mut values = self.arguments(args)?;
         let arity = values.len();
@@ -758,7 +760,7 @@ impl Lower<'_> {
             }
             _ => return Err(self.error(*length, "Array.from requires a length field")),
         };
-        let callback = self.closure(*callback, true, Some(output))?;
+        let callback = self.closure(*callback, ClosureKind::ArrayFrom, Some(output))?;
         Ok(format!("sdk::Array::from_length({length}, {callback})?"))
     }
 
@@ -778,7 +780,10 @@ impl Lower<'_> {
                 };
                 (declaration, self.bindings[&symbol].name.clone())
             }
-            Kind::ArrowFunction => (callback, self.closure(callback, false, output)?),
+            Kind::ArrowFunction => (
+                callback,
+                self.closure(callback, ClosureKind::Ordinary, output)?,
+            ),
             _ => return Err(self.error(callback, format!("unsupported {method} callback"))),
         };
         if declaration

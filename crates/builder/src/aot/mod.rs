@@ -70,9 +70,18 @@ impl ValueKind {
 #[derive(Clone, Copy)]
 enum Storage {
     Value,
+    // A view action is valid only during its synchronous callback.
+    Action,
     Cell,
     RefCell,
     Caught,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClosureKind {
+    Ordinary,
+    ArrayFrom,
+    ViewAction,
 }
 
 struct Binding {
@@ -670,6 +679,7 @@ impl Lower<'_> {
                 // A read yields an owned JS value. End the borrow before evaluating
                 // the next operand, a callback, or even a for-of loop body.
                 Storage::RefCell => format!("{{ let value = {name}.borrow().clone(); value }}"),
+                Storage::Action => format!("String::from({name})"),
                 Storage::Caught => return Err(self.error(
                     node,
                     "use String(error), narrow with instanceof Error, or rethrow the caught error",
@@ -680,7 +690,7 @@ impl Lower<'_> {
         Ok(value)
     }
 
-    fn immutable_local(&mut self, node: Ast) -> Option<String> {
+    fn immutable_binding(&mut self, node: Ast) -> Option<&Binding> {
         let node = unparenthesized(node);
         if node.kind() != Kind::Identifier {
             return None;
@@ -693,8 +703,34 @@ impl Lower<'_> {
         if self.optional_inner(declared).is_some() {
             return None;
         }
-        let binding = self.bindings.get(&symbol)?;
+        self.bindings
+            .get(&symbol)
+            .filter(|binding| matches!(binding.storage, Storage::Value | Storage::Action))
+    }
+
+    fn immutable_local(&mut self, node: Ast) -> Option<String> {
+        let binding = self.immutable_binding(node)?;
         matches!(binding.storage, Storage::Value).then(|| binding.name.clone())
+    }
+
+    // None falls back to normal expression lowering. In particular, never hold
+    // a RefCell borrow while evaluating an operand that can replace its value.
+    fn text_ref(&mut self, node: Ast) -> Option<String> {
+        let node = unparenthesized(node);
+        match node.kind() {
+            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
+                Some(format!("{:?}", node.text()))
+            }
+            Kind::Identifier => {
+                let binding = self.immutable_binding(node)?;
+                Some(if matches!(binding.storage, Storage::Action) {
+                    binding.name.clone()
+                } else {
+                    format!("{}.as_str()", binding.name)
+                })
+            }
+            _ => None,
+        }
     }
 
     fn truth(&self, value: &str, kind: ValueKind, node: Ast) -> Result<String> {
@@ -752,7 +788,7 @@ impl Lower<'_> {
             .get(&symbol)
             .ok_or_else(|| self.error(left, "only let locals support reassignment"))?;
         let update = match binding.storage {
-            Storage::Value | Storage::Caught => {
+            Storage::Value | Storage::Action | Storage::Caught => {
                 return Err(self.error(left, "only let locals support reassignment"))
             }
             Storage::Cell => format!("{}.set(assigned);", binding.name),
@@ -789,6 +825,12 @@ impl Lower<'_> {
                 let null = unparenthesized(tag).kind() == NullKeyword;
                 if null || self.undefined_literal(tag) {
                     return self.absence_test(input, null, equals);
+                }
+            }
+            if self.kind_at(left) == ValueKind::Text && self.kind_at(right) == ValueKind::Text {
+                if let (Some(lhs), Some(rhs)) = (self.text_ref(left), self.text_ref(right)) {
+                    let token = if equals { "==" } else { "!=" };
+                    return Ok(format!("({lhs} {token} {rhs})"));
                 }
             }
         }
@@ -1050,20 +1092,31 @@ impl Lower<'_> {
                 let mut bytes = head.len();
                 for &span in spans {
                     let span = span.as_template_span();
-                    if !self.kind_at(span.expression()).scalar() {
+                    let kind = self.kind_at(span.expression());
+                    if !kind.scalar() {
                         return Err(
                             self.error(span.expression(), "interpolation requires a scalar")
                         );
                     }
-                    let item = self.expression(span.expression())?;
                     let tail = span.literal().text();
                     if spans.len() == 1 && head.is_empty() && tail.is_empty() {
+                        let item = self.expression(span.expression())?;
                         return Ok(format!("sdk::string({item})"));
                     }
-                    // Evaluate once in source order, before borrowing the output.
-                    body.push_str(&format!(
-                        "let part = {item}; sdk::StringValue::append_to(part, &mut template); "
-                    ));
+                    let borrowed = if kind == ValueKind::Text {
+                        self.text_ref(span.expression())
+                    } else {
+                        None
+                    };
+                    if let Some(text) = borrowed {
+                        body.push_str(&format!("template.push_str({text}); "));
+                    } else {
+                        // Evaluate once in source order, before borrowing the output.
+                        let item = self.expression(span.expression())?;
+                        body.push_str(&format!(
+                            "let part = {item}; sdk::StringValue::append_to(part, &mut template); "
+                        ));
+                    }
                     if !tail.is_empty() {
                         bytes += tail.len();
                         body.push_str(&format!("template.push_str({tail:?}); "));
@@ -1084,12 +1137,14 @@ impl Lower<'_> {
             .get_return_type_of_signature_exported(signature)
     }
 
-    fn closure(&mut self, node: Ast, array_from: bool, output: Option<P<Type>>) -> Result<String> {
+    fn closure(&mut self, node: Ast, kind: ClosureKind, output: Option<P<Type>>) -> Result<String> {
         if self.drawing {
             return Err(self.error(node, "declare callbacks outside a drawing scope"));
         }
         let is_async = node.modifier_flags().intersects(ModifierFlags::Async);
-        if (is_async && (array_from || output.is_some())) || !node.type_parameters().is_empty() {
+        if (is_async && (kind != ClosureKind::Ordinary || output.is_some()))
+            || !node.type_parameters().is_empty()
+        {
             return Err(self.error(node, "requires a synchronous, non-generic function"));
         }
         let mut returned = output.unwrap_or_else(|| self.function_result(node));
@@ -1114,13 +1169,21 @@ impl Lower<'_> {
                     "callback parameters cannot be optional, defaulted or rest",
                 ));
             }
-            if array_from && index == 0 {
+            if kind == ClosureKind::ArrayFrom && index == 0 {
                 if name.kind() != Kind::Identifier {
                     return Err(self.error(name, "Array.from requires an unused first identifier"));
                 }
                 continue; // Array.from({ length }) supplies undefined for this unused value.
             }
             let ty = self.checker.get_type_at_location(name);
+            if kind == ClosureKind::ViewAction && index == 0 {
+                if name.kind() != Kind::Identifier || self.kind(ty) != ValueKind::Text {
+                    return Err(self.error(name, "expected a string action parameter"));
+                }
+                let (_, var) = self.bind(name, Storage::Action)?;
+                parameters.push(format!("{var}: &str"));
+                continue;
+            }
             if rest && self.kind(ty) != ValueKind::Array {
                 return Err(self.error(param, "rest parameters require a T[] array"));
             }
@@ -1249,7 +1312,7 @@ impl Lower<'_> {
                 if !list.flags().contains(NodeFlags::Const) {
                     return Err(self.error(name, "function bindings must be const"));
                 }
-                let body = self.closure(init, false, None)?;
+                let body = self.closure(init, ClosureKind::Ordinary, None)?;
                 let (symbol, name) = self.bind(name, Storage::Value)?;
                 self.functions.insert(symbol, init);
                 self.line(format!("let {name} = {body};"));
@@ -1334,7 +1397,7 @@ impl Lower<'_> {
                     self.line(format!("let {name} = {body};"));
                     return Ok(());
                 }
-                let body = self.closure(node, false, None)?;
+                let body = self.closure(node, ClosureKind::Ordinary, None)?;
                 let (symbol, name) = self.bind(name, Storage::Value)?;
                 self.functions.insert(symbol, node);
                 self.line(format!("let {name} = {body};"));

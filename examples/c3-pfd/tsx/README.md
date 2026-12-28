@@ -7,7 +7,7 @@ does not read sensors. One step represents 100 ms of simulated time.
 
 Build the compiler from this repository with
 `cargo build --locked -p embedts-builder` in its root. Use the matching
-0.6.0-dev.7 SDK and CLI for `Frame`, `Draw` and callable computed values. From this directory run `bash export.sh` to generate
+0.6.0-dev.8 SDK and CLI for `Frame`, `Draw` and callable computed values. From this directory run `bash export.sh` to generate
 the RV32IMC static Rust app for the [board host](../board/Cargo.toml).
 Set EMBEDTS_ROOT or override EMBEDTS_CLI and EMBEDTS_SDK separately
 when exporting from another location.

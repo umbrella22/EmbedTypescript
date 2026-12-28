@@ -260,29 +260,39 @@ pub async fn poll_actions<H: Host>(
     sdk: &Context<'_, H>,
     mounted: Mounted,
 ) -> Result<Array<String>> {
-    Ok(Array::from_vec(drain(sdk, &mounted).await?))
-}
-
-async fn drain<H: Host>(sdk: &Context<'_, H>, mounted: &Mounted) -> Result<Vec<String>> {
     drop(mounted.nodes()?);
     let events = sdk.host.request_view(&[wire::POLL_ACTIONS]).await?;
+    let nodes = mounted.nodes()?;
+    // The caller may retain this array beyond unmount.
+    let names = button_actions(&nodes, &events)?.map(String::from).collect();
+    Ok(Array::from_vec(names))
+}
+
+// Validate the entire batch before yielding any names. The two synchronous
+// passes share one snapshot, even when multiple buttons use the same action.
+fn button_actions<'a>(
+    nodes: &'a [Node],
+    events: &'a [u8],
+) -> Result<impl Iterator<Item = &'a str>> {
     if events.len() > wire::EVENTS_MAX {
         return Err("view reply exceeds its event limit".into());
     }
-    let nodes = mounted.nodes()?;
-    let actions = events
-        .into_iter()
-        .map(|index| {
-            nodes
-                .get(usize::from(index))
-                .and_then(|node| node.click.as_deref())
-                .map(String::from)
-                .ok_or_else(|| "invalid view action index".into())
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(actions)
+    for &index in events {
+        if nodes
+            .get(index as usize)
+            .and_then(|n| n.click.as_ref())
+            .is_none()
+        {
+            return Err("invalid view action index".into());
+        }
+    }
+    Ok(events
+        .iter()
+        .map(|&index| nodes[index as usize].click.as_deref().unwrap()))
 }
 
+// Keep diff encoding off the page poller's stack during action dispatch.
+#[inline(never)]
 fn updates<'a>(
     current: &[Node],
     edits: impl Iterator<Item = (usize, &'a Node)> + Clone,
@@ -366,12 +376,11 @@ impl Frame {
 
 // Poll in pairs only for pages with value-bearing controls. Track the actual
 // host value, so a handler can reject a change by leaving its signal alone.
-async fn dispatch_values<H: Host>(
-    sdk: &Context<'_, H>,
+fn dispatch_values(
+    events: &[u8],
     mounted: &Mounted,
-    action: &impl Fn(String, f64) -> Result<()>,
+    action: &impl Fn(&str, f64) -> Result<()>,
 ) -> Result<u32> {
-    let events = sdk.host.request_view(&[wire::POLL_VALUES]).await?;
     let (pairs, remainder) = events.as_chunks::<2>();
     if !remainder.is_empty() || pairs.len() > wire::EVENTS_MAX {
         return Err("invalid view event batch".into());
@@ -394,7 +403,7 @@ async fn dispatch_values<H: Host>(
             changed |= 1u32 << index;
         }
         node.value = value;
-        action(String::from(node.click.as_deref().unwrap()), value.into())?;
+        action(node.click.as_deref().unwrap(), value.into())?;
     }
     Ok(changed)
 }
@@ -403,8 +412,19 @@ async fn dispatch_values<H: Host>(
 /// boundary. No callback or pending future escapes the owner task.
 pub async fn run_page<H: Host>(
     sdk: &Context<'_, H>,
-    mut view: impl FnMut(u32) -> Result<Frame>,
+    view: impl FnMut(u32) -> Result<Frame>,
     action: impl Fn(String, f64) -> Result<()>,
+    wake: impl AsyncFn() -> Result<bool>,
+) -> Result<()> {
+    run_page_borrowed(sdk, view, |name, value| action(name.into(), value), wake).await
+}
+
+/// Generated callbacks borrow the mounted name until they return. The owned
+/// entry point above remains available to existing Rust callers.
+pub async fn run_page_borrowed<H: Host>(
+    sdk: &Context<'_, H>,
+    mut view: impl FnMut(u32) -> Result<Frame>,
+    action: impl Fn(&str, f64) -> Result<()>,
     wake: impl AsyncFn() -> Result<bool>,
 ) -> Result<()> {
     // Initial invalidation visits every slot, including constant nodes. Later
@@ -422,16 +442,27 @@ pub async fn run_page<H: Host>(
     let mounted = mount_nodes(sdk, nodes).await?;
     let result: Result<()> = async {
         for enter in hooks.iter().filter_map(|hook| hook.0) {
-            action(enter.into(), 0.)?;
+            action(enter, 0.)?;
         }
         loop {
-            let changed = if values {
-                dispatch_values(sdk, &mounted, &action).await?
-            } else {
-                for event in drain(sdk, &mounted).await? {
-                    action(event, 0.)?;
+            // Finish the batch and release its buffer before suspending in wake.
+            let changed = {
+                let poll = if values {
+                    &[wire::POLL_VALUES]
+                } else {
+                    &[wire::POLL_ACTIONS]
+                };
+                let events = sdk.host.request_view(poll).await?;
+                if events.is_empty() {
+                    0
+                } else if values {
+                    dispatch_values(&events, &mounted, &action)?
+                } else {
+                    for name in button_actions(&mounted.nodes()?, &events)? {
+                        action(name, 0.)?;
+                    }
+                    0
                 }
-                0
             };
             if !wake().await? {
                 break Ok(());
@@ -446,7 +477,7 @@ pub async fn run_page<H: Host>(
     result.and(released)?;
     for (_, exit) in hooks.into_iter().rev() {
         if let Some(exit) = exit {
-            action(exit.into(), 0.)?;
+            action(exit, 0.)?;
         }
     }
     Ok(())
@@ -457,13 +488,28 @@ pub async fn run<H: Host>(
     view: impl Fn() -> Result<Array<Node>>,
     on_action: impl Fn(String) -> Result<()>,
 ) -> Result<()> {
+    run_borrowed(sdk, view, |name| on_action(name.into())).await
+}
+
+pub async fn run_borrowed<H: Host>(
+    sdk: &Context<'_, H>,
+    view: impl Fn() -> Result<Array<Node>>,
+    on_action: impl Fn(&str) -> Result<()>,
+) -> Result<()> {
     let mounted = mount(sdk, view()?).await?;
     loop {
-        let actions = drain(sdk, &mounted).await?;
-        if !actions.is_empty() {
-            for action in actions {
-                on_action(action)?;
+        let refresh = {
+            let events = sdk.host.request_view(&[wire::POLL_ACTIONS]).await?;
+            if events.is_empty() {
+                false
+            } else {
+                for name in button_actions(&mounted.nodes()?, &events)? {
+                    on_action(name)?;
+                }
+                true
             }
+        };
+        if refresh {
             render(sdk, mounted.clone(), view()?).await?;
         }
         sdk.sleep(20.0).await?;
